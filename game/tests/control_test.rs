@@ -135,3 +135,20 @@ fn hold_mode_lets_player_run_off_the_ball() {
     println!("mit Ball-Taste: Abstand {gap2:.1} m");
     assert!(gap2 < 2.5, "mit gehaltener Taste dribbelt er");
 }
+
+#[test]
+fn interruption_freezes_and_can_be_skipped() {
+    let (mut m, _, _) = setup();
+    let ball = m.ball.pos;
+    m.interrupt("pyro", 15.0);
+    for _ in 0..120 { m.step(DT); }
+    assert!(m.hold > 12.0 && m.hold < 14.0, "läuft herunter: {}", m.hold);
+    assert_eq!(m.ball.pos, ball, "Spiel steht während der Unterbrechung");
+    m.command(Command::SkipInterruption { slot: 0 }).unwrap();
+    assert_eq!(m.hold, 0.0, "alle (ein) Spieler haben zugestimmt → weiter");
+    assert!(m.events.iter().any(|e| matches!(e, wkick::sim::events::GameEvent::Resume { skipped: true })));
+    // ohne Zustimmung endet sie nach Ablauf von selbst
+    m.interrupt("streaker", 1.0);
+    for _ in 0..70 { m.step(DT); }
+    assert_eq!(m.hold, 0.0);
+}

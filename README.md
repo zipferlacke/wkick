@@ -192,5 +192,6 @@ Die fertigen Pakete (.rpm/.deb/AppImage) liegen unter `src-tauri/target/release/
 
 - **Kommentator** auf Deutsch über die Sprachausgabe des Systems (Web Speech API) mit Untertiteln: Begrüßung, Schüsse, Paraden, Tore mit Spielstand/Ausgleich/Doppelpack, Fouls, Karten, Ecken, Wechsel, Halbzeit, Abpfiff, Füllsätze zu Ballbesitz/Wetter. Einstellungen → Allgemein: Sprache + Untertitel / nur Untertitel / aus, Stimme, Lautstärke. Unter Linux braucht WebKitGTK dafür eine installierte Sprachausgabe (z. B. speech-dispatcher mit deutscher Stimme); sonst erscheinen nur die Untertitel.
 - **Publikum:** Raunen bei Chancen, Pfiffe/Buhrufe bei Fouls der Gäste, Applaus, Gesänge mit Klatschen nach Toren und zwischendurch.
-- **Stimmung (zufällig je Spiel):** Choreografie in Vereinsfarben hinter dem Tor, Pyrotechnik mit Rauch beim Anpfiff/nach Toren, selten ein Flitzer mit zwei Ordnern (Spiel ruht so lange). Entwickler: `WKICK_ATMOS=all`.
+- **Stimmung (zufällig je Spiel):** Choreografie in Vereinsfarben hinter dem Tor, Pyrotechnik mit Rauch beim Anpfiff/nach Toren, selten ein Flitzer mit zwei Ordnern. Entwickler: `WKICK_ATMOS=all`.
+- **Spielunterbrechung** (Flitzer oder Fackel auf dem Platz): ca. 15 s, unten steht „Überspringen“ mit dem Bestätigen-Knopf jedes Spielers (= Pass-Taste: A/✕, J, . …). Haben alle gedrückt, geht es sofort weiter (online zählen beide Seiten).
 - **Schnellwechsel:** Bei Ecke, Einwurf, Abstoß, Freistoß oder Foul erscheinen Wechselvorschläge (verletzt, müde, Gelb-Rot-Gefahr). Bestätigen: Controller View/Share/− , Tastatur 1 Tab, Tastatur 2 Enter.

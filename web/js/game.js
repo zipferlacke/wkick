@@ -11,6 +11,7 @@ import * as replay from './replay.js';
 import * as ctlhelp from './ctlhelp.js';
 import * as commentary from './commentary.js';
 import * as quicksub from './quicksub.js';
+import * as interrupt from './interrupt.js';
 
 /** Plätze, die an diesem Bildschirm gesteuert werden (online nur der eigene) */
 function localAssigns() {
@@ -58,6 +59,7 @@ export async function startMatch(cfg, { mode = 'local', assignments = [], sessio
   if (mode !== 'guest') engine.setPaused(false);
   match.loading = false;
   hud.mount([cfg.home, cfg.away]);
+  interrupt.init({ match, sendCommand, localAssigns });
   quicksub.init({
     match,
     sendCommand,
@@ -217,6 +219,7 @@ function frame() {
   if (h) { match.hud = h; hud.update(h); if (!match.paused) commentary.tick(h); }
   // ab und zu stimmen die Fans einen Gesang an
   if (!match.paused && Math.random() < 1 / (60 * 55)) audio.chant(0.8);
+  if (!match.paused) interrupt.tick();
   if (!match.paused) ctlhelp.draw(engine.ctlScreen(), localAssigns(), match.hud?.possession);
   let evs = engine.events();
   if (match.mode !== 'guest') {
@@ -246,6 +249,7 @@ function frame() {
   for (const e of evs) {
     replay.onEvent(e, match.hud?.minute ?? 0);
     commentary.onEvent(e);
+    interrupt.onEvent(e);
     if ((e.t === 'set_piece' && ['corner', 'throw_in', 'goal_kick', 'free_kick', 'indirect_free_kick'].includes(e.kind)) || (e.t === 'foul' && !e.advantage)) quicksub.offer();
     else if (e.t === 'kick' || e.t === 'goal') quicksub.close();
   }

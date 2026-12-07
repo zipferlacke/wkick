@@ -31,8 +31,6 @@ pub struct Game {
     pub generation: u32,
     /// Wiederholung: eigene Anzeige-Simulation, gefüttert mit aufgezeichneten Zuständen
     pub replay: Option<Match>,
-    /// Spielunterbrechung (z. B. Flitzer): Simulation steht so viele Sekunden
-    pub hold: f32,
 }
 
 impl Game {
@@ -212,8 +210,6 @@ fn bridge_system(mut game: ResMut<Game>, mut fxq: ResMut<FxQueue>, time: Res<Tim
         if let Some(s) = snap_in {
             m.apply_snapshot(&s);
         }
-    } else if g.hold > 0.0 {
-        g.hold -= dt;
     } else {
         g.acc += dt;
         let mut n = 0;

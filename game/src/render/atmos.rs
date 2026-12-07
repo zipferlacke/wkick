@@ -20,6 +20,8 @@ struct Plan {
     tifo: [bool; 2],
     pyro_kickoff: bool,
     pyro_goal: f32,
+    /// Wahrscheinlichkeit, dass eine Fackel auf den Platz fliegt
+    pyro_throw: f32,
     streaker_minute: Option<u32>,
 }
 
@@ -54,6 +56,28 @@ struct Flare {
     life: f32,
     puff: f32,
 }
+#[derive(Component)]
+struct Thrown {
+    t: f32,
+    from: Vec3,
+    to: Vec3,
+    puff: f32,
+}
+
+fn spawn_thrown(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>, from: Vec3, to: Vec3) {
+    let ball = meshes.add(Sphere::new(0.18));
+    let mat = mats.add(StandardMaterial { base_color: Color::srgb(1.0, 0.3, 0.1), emissive: LinearRgba::rgb(80.0, 12.0, 2.0), ..default() });
+    commands
+        .spawn((Transform::from_translation(from), Visibility::default(), Thrown { t: 0.0, from, to, puff: 0.0 }))
+        .with_children(|f| {
+            f.spawn((Mesh3d(ball), MeshMaterial3d(mat), Transform::default()));
+            f.spawn((
+                PointLight { color: Color::srgb(1.0, 0.25, 0.08), intensity: 3_000_000.0, range: 16.0, shadows_enabled: false, ..default() },
+                Transform::from_xyz(0.0, 0.5, 0.0),
+            ));
+        });
+}
+
 #[derive(Component)]
 struct Smoke {
     t: f32,
@@ -92,7 +116,7 @@ fn plan(
     game: Res<Game>,
     mut at: ResMut<Atmos>,
     time: Res<Time>,
-    old: Query<Entity, Or<(With<Tifo>, With<Flare>, With<Smoke>, With<Streaker>)>>,
+    old: Query<Entity, Or<(With<Tifo>, With<Flare>, With<Smoke>, With<Streaker>, With<Thrown>)>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
@@ -116,12 +140,13 @@ fn plan(
         tifo: [at.rnd() < 0.6, at.rnd() < 0.25],
         pyro_kickoff: at.rnd() < if night { 0.45 } else { 0.3 },
         pyro_goal: 0.35,
+        pyro_throw: 0.4,
         streaker_minute: if at.rnd() < 0.15 { Some(15 + (at.rnd() * 60.0) as u32) } else { None },
     };
     // Entwickler: WKICK_ATMOS=all erzwingt alles sofort
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::var("WKICK_ATMOS").as_deref() == Ok("all") {
-        at.plan = Plan { tifo: [true, true], pyro_kickoff: true, pyro_goal: 1.0, streaker_minute: Some(0) };
+        at.plan = Plan { tifo: [true, true], pyro_kickoff: true, pyro_goal: 1.0, pyro_throw: 1.0, streaker_minute: Some(1) };
     }
     // Choreografie in Vereinsfarben hinter dem Tor
     for team in 0..2u8 {
@@ -252,8 +277,24 @@ fn pyro(
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut puff_assets: Local<Option<(Handle<Mesh>, Vec<Handle<StandardMaterial>>)>>,
+    mut thrown_q: Query<(Entity, &mut Transform, &mut Thrown), (Without<Flare>, Without<Smoke>)>,
 ) {
     let dt = time.delta_secs();
+    let (puff_mesh, puff_mats) = puff_assets.get_or_insert_with(|| {
+        let mesh = meshes.add(Sphere::new(1.0).mesh().ico(1).unwrap());
+        let mats_v = (0..6)
+            .map(|k| {
+                mats.add(StandardMaterial {
+                    base_color: Color::srgba(0.7, 0.68, 0.68, 0.26 - k as f32 * 0.04),
+                    alpha_mode: AlphaMode::Blend,
+                    perceptual_roughness: 1.0,
+                    unlit: false,
+                    ..default()
+                })
+            })
+            .collect();
+        (mesh, mats_v)
+    });
     let mut fire: Option<(f32, usize)> = None;
     if let Some(m) = game.m.as_ref() {
         if !game.remote || true {
@@ -275,25 +316,41 @@ fn pyro(
     }
     if let Some((side, n)) = fire {
         spawn_flares(&mut commands, &mut at, &mut meshes, &mut mats, side, n);
+        let thrown = !game.remote && at.rnd() < at.plan.pyro_throw;
         if let Some(m) = game.m.as_mut() {
             m.events.push(GameEvent::Message { text: "Pyrotechnik im Fanblock!".into() });
+            if thrown {
+                // eine Fackel fliegt auf den Rasen → Spielunterbrechung
+                let land = w(side * (HALF_L - 6.0 - at.rnd() * 8.0), (at.rnd() - 0.5) * 30.0, 0.0);
+                let (c, _) = end_stand(side);
+                spawn_thrown(&mut commands, &mut meshes, &mut mats, c + Vec3::Y * 4.0, land);
+                m.interrupt("pyro", 15.0);
+            }
         }
     }
-    let (puff_mesh, puff_mats) = puff_assets.get_or_insert_with(|| {
-        let mesh = meshes.add(Sphere::new(1.0).mesh().ico(1).unwrap());
-        let mats_v = (0..6)
-            .map(|k| {
-                mats.add(StandardMaterial {
-                    base_color: Color::srgba(0.7, 0.68, 0.68, 0.26 - k as f32 * 0.04),
-                    alpha_mode: AlphaMode::Blend,
-                    perceptual_roughness: 1.0,
-                    unlit: false,
-                    ..default()
-                })
-            })
-            .collect();
-        (mesh, mats_v)
-    });
+    // Fackeln auf dem Platz: Flugbahn, danach brennen bis die Unterbrechung endet
+    let holding = game.m.as_ref().map(|m| m.hold > 0.0).unwrap_or(false);
+    for (e, mut tf, mut fl) in &mut thrown_q {
+        fl.t += dt;
+        let k = (fl.t / 1.4).min(1.0);
+        let p = fl.from.lerp(fl.to, k) + Vec3::Y * (4.0 * k * (1.0 - k) * 10.0);
+        tf.translation = p;
+        if k >= 1.0 {
+            fl.puff += dt;
+            if fl.puff > 0.18 {
+                fl.puff = 0.0;
+                commands.spawn((
+                    Mesh3d(puff_mesh.clone()),
+                    MeshMaterial3d(puff_mats[0].clone()),
+                    Transform::from_translation(p + Vec3::Y * 0.3).with_scale(Vec3::splat(0.4)),
+                    Smoke { t: 0.0, vel: Vec3::new((fl.t * 3.3).sin() * 0.4, 1.1, (fl.t * 2.1).cos() * 0.4) },
+                ));
+            }
+        }
+        if fl.t > 2.0 && !holding {
+            commands.entity(e).despawn();
+        }
+    }
     for (e, mut f, tf) in &mut flares {
         f.t += dt;
         f.puff += dt;
@@ -373,10 +430,18 @@ fn streaker(
                         .spawn((Transform::from_translation(start), Visibility::default(), Streaker { role, t: if role == 0 { 0.0 } else { -1.8 }, target: to, caught: false }))
                         .with_children(|r| super::humans::spawn_human_free(r, &model, look));
                 }
-                game.hold = 13.0;
                 if let Some(m) = game.m.as_mut() {
-                    m.events.push(GameEvent::Message { text: "Ein Flitzer auf dem Platz!".into() });
+                    m.interrupt("streaker", 15.0);
                 }
+            }
+        }
+    }
+    // übersprungen / vorbei → Flitzer und Ordner weg
+    let holding = game.m.as_ref().map(|m| m.hold > 0.0).unwrap_or(false);
+    if !holding && !game.remote {
+        for (e, s, _) in &q {
+            if s.t > 0.5 {
+                commands.entity(e).despawn();
             }
         }
     }

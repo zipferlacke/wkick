@@ -90,4 +90,12 @@ pub enum GameEvent {
     Message {
         text: String,
     },
+    /// Spiel unterbrochen (streaker | pyro), überspringbar
+    Interruption {
+        kind: &'static str,
+        seconds: f32,
+    },
+    Resume {
+        skipped: bool,
+    },
 }

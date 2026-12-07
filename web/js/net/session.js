@@ -157,7 +157,7 @@ export class Session extends EventTarget {
         // Gast darf nur seine eigene Mannschaft steuern
         if (this.role === 'host' && m.cmd && m.cmd.team === 1 && m.cmd.t !== 'set_rules') engine.command(m.cmd);
         // eigene Steuerung (Passhilfe, Ball-Modus) darf der Gast für seinen Slot ändern
-        if (this.role === 'host' && m.cmd && ['set_assist', 'set_ball_mode'].includes(m.cmd.t) && m.cmd.slot === 1) engine.command(m.cmd);
+        if (this.role === 'host' && m.cmd && ['set_assist', 'set_ball_mode', 'skip_interruption'].includes(m.cmd.t) && m.cmd.slot === 1) engine.command(m.cmd);
         break;
       case 'pause':
         if (match.active && match.paused !== !!m.paused) setPaused(!!m.paused, { remote: true });

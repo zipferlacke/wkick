@@ -167,6 +167,10 @@ export function onEvent(e) {
   if (!enabled()) return;
   switch (e.t) {
     case 'kick': kick(e); break;
+    case 'interruption':
+      if (e.kind === 'pyro') say(pick(['Da fliegt eine Fackel auf den Platz! Das Spiel ist unterbrochen.', 'Pyrotechnik auf dem Rasen – der Schiedsrichter unterbricht.']), 3, 'hot');
+      break;
+    case 'resume': if (e.skipped) say(pick(['Weiter geht\'s.', 'Das Spiel läuft wieder.']), 1); break;
     case 'message':
       if (/Flitzer/.test(e.text)) say(pick(['Moment – da ist ein Flitzer auf dem Platz! Die Ordner nehmen die Verfolgung auf.', 'Ein Flitzer! Das Spiel ist unterbrochen.', 'Da läuft einer quer über den Rasen – ein Flitzer!']), 3, 'hot');
       else if (/Pyro/.test(e.text)) say(pick(['Bengalos im Fanblock – das wird teuer für den Verein.', 'Pyrotechnik in der Kurve, rauchig wird\'s.', 'Da brennen die Fackeln im Block.']), 2);

@@ -590,4 +590,16 @@
     & .qs-key { margin-top: .35rem; display: flex; align-items: center; gap: .35rem; font-size: .8rem; }
   }
   @keyframes qs-pop { from { transform: scale(.6) translateX(2rem); opacity: 0; } }
+
+  /* -------- Spielunterbrechung */
+  .hud-interrupt { position: absolute; left: 50%; bottom: 1.2rem; transform: translateX(-50%); pointer-events: none;
+    &[hidden] { display: none; }
+  }
+  .int-card { padding: .6rem .9rem; border-radius: .7rem; background: rgb(8 12 18 / .8); color: #fff; display: grid; gap: .45rem; justify-items: center;
+    animation: qs-pop .25s ease-out; border-top: 3px solid #ff7a2a;
+    & b { display: flex; align-items: center; gap: .35rem; & i { font-style: normal; color: #ffb27a; margin-left: .4rem; font-variant-numeric: tabular-nums; } }
+    & .int-skip { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; font-size: .85rem; }
+    & .int-dev { display: inline-flex; align-items: center; gap: .3rem; padding: .15rem .45rem; border-radius: .4rem; background: rgb(255 255 255 / .08);
+      &.ok { background: rgb(76 240 107 / .2); color: #7dff9a; } }
+  }
 }

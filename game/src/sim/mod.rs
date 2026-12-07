@@ -155,6 +155,8 @@ pub enum Command {
     SetAssist { slot: u8, assist: String },
     /// Modus „Ball-Taste halten“ ein/aus
     SetBallMode { slot: u8, hold: bool },
+    /// Spielunterbrechung (Flitzer, Pyro) überspringen – zählt, wenn alle Plätze zugestimmt haben
+    SkipInterruption { slot: u8 },
 }
 
 pub struct Match {
@@ -188,6 +190,10 @@ pub struct Match {
     /// Vorteil läuft (Team, Restzeit)
     pub advantage: Option<(u8, f32)>,
     pub stoppage_counter: f32,
+    /// Spielunterbrechung (Flitzer, Pyro auf dem Platz): Restzeit in s, Art, Zustimmungen zum Überspringen (Bitmaske Plätze)
+    pub hold: f32,
+    pub hold_kind: Option<&'static str>,
+    pub skip_votes: u32,
     pub paused: bool,
     /// true = nur Anzeige (Gast im Online-Spiel)
     pub remote: bool,
@@ -283,6 +289,9 @@ impl Match {
             advantage: None,
             stoppage_counter: 0.0,
             paused: false,
+            hold: 0.0,
+            hold_kind: None,
+            skip_votes: 0,
             remote: false,
             loose_t: 0.0,
             last_kick_power: 0.0,
@@ -401,8 +410,33 @@ impl Match {
 
     // ------------------------------------------------------------ Hauptschleife
 
+    /// Spielunterbrechung beginnen (Flitzer, Pyrotechnik auf dem Platz)
+    pub fn interrupt(&mut self, kind: &'static str, seconds: f32) {
+        if self.hold > 0.0 {
+            return;
+        }
+        self.hold = seconds;
+        self.hold_kind = Some(kind);
+        self.skip_votes = 0;
+        self.event(GameEvent::Interruption { kind, seconds });
+    }
+
+    fn end_interruption(&mut self, skipped: bool) {
+        self.hold = 0.0;
+        self.hold_kind = None;
+        self.skip_votes = 0;
+        self.event(GameEvent::Resume { skipped });
+    }
+
     pub fn step(&mut self, dt: f32) {
         if self.paused || self.remote {
+            return;
+        }
+        if self.hold > 0.0 {
+            self.hold -= dt;
+            if self.hold <= 0.0 {
+                self.end_interruption(false);
+            }
             return;
         }
         self.tick += 1;
@@ -629,6 +663,17 @@ impl Match {
 
     pub fn command(&mut self, cmd: Command) -> Result<(), String> {
         match cmd {
+            Command::SkipInterruption { slot } => {
+                if self.hold <= 0.0 {
+                    return Ok(());
+                }
+                self.skip_votes |= 1 << slot;
+                let need = self.controllers.iter().fold(0u32, |a, c| a | 1 << c.slot);
+                if need == 0 || self.skip_votes & need == need {
+                    self.end_interruption(true);
+                }
+                Ok(())
+            }
             Command::Substitute { team, off, on } => {
                 let t = &self.teams[team as usize];
                 if !t.bench.contains(&on) {
