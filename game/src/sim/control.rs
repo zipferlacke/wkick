@@ -120,7 +120,7 @@ impl HumanCtl {
         }
     }
 
-    fn pressed(&self, b: usize) -> bool {
+    pub(crate) fn pressed(&self, b: usize) -> bool {
         self.pad.presses[b] != self.prev.presses[b]
     }
     fn released(&self, b: usize) -> bool {

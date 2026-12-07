@@ -298,8 +298,9 @@
     }
     .is-split .side-panel { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 1rem 7.5rem;
       scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .25) transparent;
-      & .legend { position: sticky; bottom: calc(-1 * var(--panel-pad, 1rem)); z-index: 2; margin-bottom: calc(-1 * var(--panel-pad, 1rem));
-        padding-block: .5rem var(--panel-pad, 1rem); background: color-mix(in srgb, #10161d 92%, transparent); backdrop-filter: blur(6px); }
+      & > .legend, & .panel-foot { position: sticky; bottom: calc(-1 * var(--panel-pad, 1rem)); z-index: 2; margin-bottom: calc(-1 * var(--panel-pad, 1rem));
+        padding-block: .5rem var(--panel-pad, 1rem); background: color-mix(in srgb, #10161d 94%, transparent); backdrop-filter: blur(6px); }
+      & .panel-foot { display: grid; gap: .5rem; & .legend { position: static; margin: 0; padding: 0; background: none; backdrop-filter: none; } }
     }
   }
   .vs { align-self: center; font-size: 2.2rem; font-weight: 900; color: var(--wk-muted); }
@@ -344,7 +345,7 @@
   .lineup-card { display: grid; gap: .2rem; padding: .4rem; border: 0; border-radius: .7rem; background: rgb(255 255 255 / .04); cursor: pointer; color: var(--wk-text); font: inherit;
     & .hint { text-align: center; margin: 0; }
   }
-  .pitch.mini { max-width: 18rem; aspect-ratio: 68 / 62; margin: 0 auto; width: 100%;
+  .pitch.mini { max-width: min(18rem, 36vh); aspect-ratio: 68 / 62; margin: 0 auto; width: 100%;
     & .slot { min-width: 0; padding: .1rem .25rem; font-size: .62rem; & b { font-size: .55rem; } & small { display: none; } }
   }
   .pitch.big { max-width: 22rem; & .slot.pending { outline: 2px dotted #ffd93b; } }
@@ -607,6 +608,9 @@
     & b { display: flex; align-items: center; gap: .35rem; & i { font-style: normal; color: #ffb27a; margin-left: .4rem; font-variant-numeric: tabular-nums; } }
     & .int-skip { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; font-size: .85rem; }
     & .int-dev { display: inline-flex; align-items: center; gap: .3rem; padding: .15rem .45rem; border-radius: .4rem; background: rgb(255 255 255 / .08);
-      &.ok { background: rgb(76 240 107 / .2); color: #7dff9a; } }
+      & .int-ok { display: none; font-size: 1rem; }
+      &.ok { background: rgb(76 240 107 / .2); color: #7dff9a; & .int-ok { display: inline; } } }
   }
+
+  .foot-btns { display: grid; grid-template-columns: 2fr 1fr; gap: .5rem; & .button { margin: 0; min-height: 2.6rem; } }
 }

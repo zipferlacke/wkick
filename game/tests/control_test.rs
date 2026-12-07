@@ -152,3 +152,28 @@ fn interruption_freezes_and_can_be_skipped() {
     for _ in 0..70 { m.step(DT); }
     assert_eq!(m.hold, 0.0);
 }
+
+#[test]
+fn set_piece_players_offer_and_can_be_called() {
+    let (mut m, _, _) = setup();
+    m.set_piece(SetPieceKind::ThrowIn, 0, Vec2::new(-10.0, 34.0));
+    let Phase::SetPiece { taker: Some(tk), .. } = m.phase.clone() else { panic!("kein Einwurf") };
+    for _ in 0..60 { m.step(DT); }
+    let mates: Vec<usize> = m.on_pitch(0).into_iter().filter(|&j| j != tk && !m.players[j].is_gk).collect();
+    let before: Vec<Vec2> = mates.iter().map(|&j| m.players[j].pos).collect();
+    for _ in 0..90 { m.step(DT); }
+    let moved = mates.iter().zip(&before).filter(|(&j, b)| m.players[j].pos.distance(**b) > 0.6).count();
+    assert!(moved >= 2, "Mitspieler bieten sich an (bewegt: {moved})");
+    // Spieler rufen (Spielerwechsel-Taste) → einer läuft zum Einwerfer
+    let mut arr = vec![0.0f32; 13];
+    arr[1] = -1.0; // Stick ins Feld
+    arr[3 + B_SWITCH] = 1.0;
+    m.set_pad(0, Pad::from_slice(&arr));
+    for _ in 0..3 { m.step(DT); }
+    let (called, target) = m.sp_call.expect("Mitspieler gerufen");
+    let d0 = m.players[called].pos.distance(target);
+    for _ in 0..60 { m.step(DT); }
+    if matches!(m.phase, Phase::SetPiece { .. }) {
+        assert!(m.players[called].pos.distance(target) < d0.max(1.0), "läuft hin ({d0} → {})", m.players[called].pos.distance(target));
+    }
+}

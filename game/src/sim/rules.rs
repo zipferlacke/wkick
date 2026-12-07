@@ -583,6 +583,7 @@ impl Match {
         }
         let taker = self.choose_taker(kind, team, spot);
         let delay = self.rng.range(1.2, 2.4);
+        self.sp_call = None;
         self.phase = Phase::SetPiece {
             kind,
             team,
@@ -828,6 +829,51 @@ impl Match {
             _ => {
                 let poss = attacking;
                 let mut t = slot_target(&slot, spot, dir, poss, &self.teams[my as usize].tactics);
+                let nt = match self.phase { Phase::SetPiece { t, .. } => t, _ => 0.0 };
+                if attacking && kind != SetPieceKind::KickOff && !p.is_gk {
+                    // gerufener Spieler läuft zum gewünschten Punkt
+                    if let Some((ci, ct)) = self.sp_call {
+                        if ci == i {
+                            return ct;
+                        }
+                    }
+                    // die drei nächsten Mitspieler bieten sich an: kommen entgegen, lösen sich, laufen wieder weg
+                    let mut near: Vec<usize> = self
+                        .on_pitch(my)
+                        .into_iter()
+                        .filter(|&j| Some(j) != taker && !self.players[j].is_gk)
+                        .collect();
+                    near.sort_by(|&a, &b| {
+                        self.players[a].pos.distance(spot).partial_cmp(&self.players[b].pos.distance(spot)).unwrap()
+                    });
+                    if let Some(r) = near.iter().take(3).position(|&j| j == i) {
+                        let ph = nt * (0.7 + r as f32 * 0.17) + i as f32 * 1.7;
+                        let to = (t - spot).normalize_or(Vec2::new(dir, 0.0));
+                        let perp = Vec2::new(-to.y, to.x);
+                        let want = match kind {
+                            SetPieceKind::ThrowIn => 6.0 + r as f32 * 4.0,
+                            SetPieceKind::GoalKick => 12.0 + r as f32 * 6.0,
+                            _ => 9.0 + r as f32 * 5.0,
+                        };
+                        let dist = (want + ph.sin() * 3.0).max(4.0);
+                        t = spot + to * dist + perp * (ph * 0.8).cos() * 2.5;
+                    }
+                }
+                if !attacking && kind != SetPieceKind::KickOff && !p.is_gk && t.distance(spot) < 28.0 {
+                    // Gegenspieler decken: zwischen Gegner und eigenes Tor
+                    let og = self.own_goal(my);
+                    let opp = self
+                        .on_pitch(team)
+                        .into_iter()
+                        .filter(|&j| Some(j) != taker && !self.players[j].is_gk)
+                        .min_by(|&a, &b| self.players[a].pos.distance(t).partial_cmp(&self.players[b].pos.distance(t)).unwrap());
+                    if let Some(o) = opp {
+                        let op = self.players[o].pos;
+                        if op.distance(t) < 12.0 {
+                            t = op + (og - op).normalize_or_zero() * 1.7;
+                        }
+                    }
+                }
                 if !attacking {
                     let min = if kind == SetPieceKind::ThrowIn {
                         2.0
@@ -879,7 +925,8 @@ impl Match {
             let target = self.setpiece_target(i);
             let p = &mut self.players[i];
             let d = target.distance(p.pos);
-            if nt > 4.0 && d > 0.5 {
+            if nt > 6.0 && d > 14.0 {
+                // weit weg (z. B. nach Wechsel): hinstellen
                 p.pos = target;
                 p.vel = Vec2::ZERO;
             } else if d > 0.3 {
@@ -910,6 +957,24 @@ impl Match {
         for i in self.all_on_pitch() {
             let _ = self.players[i].update(&self.env, dt, game_dt, false, &mut self.rng);
         }
+        // wer steht, schaut zum Ball bzw. Schützen
+        for i in self.all_on_pitch() {
+            if Some(i) == taker {
+                continue;
+            }
+            let p = &mut self.players[i];
+            if p.vel.length() < 1.2 {
+                let want = angle_of(spot - p.pos);
+                let mut d = want - p.facing;
+                while d > std::f32::consts::PI {
+                    d -= std::f32::consts::TAU;
+                }
+                while d < -std::f32::consts::PI {
+                    d += std::f32::consts::TAU;
+                }
+                p.facing += d * (dt * 4.0).min(1.0);
+            }
+        }
         let _ = resolve_collisions(&mut self.players);
         // Torwart vor dem Elfmeter auf die Linie
         let Some(tk) = taker else {
@@ -917,7 +982,10 @@ impl Match {
             self.phase = Phase::Play;
             return;
         };
-        let ready = (all_ready && nt > 1.0) || nt > 4.2;
+        let ready = (all_ready && nt > 1.0) || nt > 3.0;
+        if let Some(ci) = self.controllers.iter().position(|c| c.team == team && c.active == Some(tk)) {
+            self.setpiece_call(ci, tk);
+        }
         if !ready {
             for c in &mut self.controllers {
                 c.consume_input();
@@ -942,6 +1010,34 @@ impl Match {
             }
         } else if nt > 1.0 + ai_delay {
             self.setpiece_ai(kind, team, tk);
+        }
+    }
+
+    /// Spielerwechsel-Taste beim eigenen Standard = Mitspieler rufen: der nächste in Stick-Richtung kommt entgegen
+    fn setpiece_call(&mut self, ci: usize, tk: usize) {
+        if self.controllers[ci].pressed(crate::sim::control::B_SWITCH) {
+            let c = &self.controllers[ci];
+            let aim = if c.pad.aim.length() > 0.35 { c.pad.aim } else { c.pad.mv };
+            let team = self.players[tk].team;
+            let from = self.ball.xy();
+            let dirn = if aim.length() > 0.3 { aim.normalize() } else { Vec2::new(self.teams[team as usize].dir, 0.0) };
+            let best = self
+                .on_pitch(team)
+                .into_iter()
+                .filter(|&j| j != tk && !self.players[j].is_gk)
+                .map(|j| {
+                    let v = self.players[j].pos - from;
+                    let cos = v.normalize_or_zero().dot(dirn);
+                    (j, v.length() * (1.6 - cos))
+                })
+                .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+            if let Some((j, _)) = best {
+                let v = self.players[j].pos - from;
+                let target = from + v.normalize_or(dirn) * (v.length() * 0.45).clamp(4.0, 8.0);
+                let target = Vec2::new(target.x.clamp(-HALF_L + 1.0, HALF_L - 1.0), target.y.clamp(-HALF_W + 1.0, HALF_W - 1.0));
+                self.sp_call = Some((j, target));
+                self.event(GameEvent::Message { text: format!("{} kommt!", self.players[j].name) });
+            }
         }
     }
 

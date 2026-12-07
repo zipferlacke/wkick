@@ -193,6 +193,8 @@ pub struct Match {
     /// Spielunterbrechung (Flitzer, Pyro auf dem Platz): Restzeit in s, Art, Zustimmungen zum Überspringen (Bitmaske Plätze)
     pub hold: f32,
     pub hold_kind: Option<&'static str>,
+    /// Standard: vom Menschen gerufener Mitspieler und sein Ziel
+    pub sp_call: Option<(usize, Vec2)>,
     pub skip_votes: u32,
     pub paused: bool,
     /// true = nur Anzeige (Gast im Online-Spiel)
@@ -291,6 +293,7 @@ impl Match {
             paused: false,
             hold: 0.0,
             hold_kind: None,
+            sp_call: None,
             skip_votes: 0,
             remote: false,
             loose_t: 0.0,

@@ -20,8 +20,10 @@ struct Plan {
     tifo: [bool; 2],
     pyro_kickoff: bool,
     pyro_goal: f32,
-    /// Wahrscheinlichkeit, dass eine Fackel auf den Platz fliegt
-    pyro_throw: f32,
+    /// Fackel auf den Platz: höchstens einmal im Spiel, selten (Minute)
+    pyro_pitch_minute: Option<u32>,
+    /// zusätzliches Zünden im Block zwischendurch (Minute)
+    pyro_mid_minute: Option<u32>,
     streaker_minute: Option<u32>,
 }
 
@@ -33,6 +35,8 @@ pub struct Atmos {
     t: f32,
     score: [u8; 2],
     pyro_done_kickoff: bool,
+    pyro_pitch_done: bool,
+    pyro_mid_done: bool,
     streaker_done: bool,
 }
 
@@ -120,6 +124,7 @@ fn plan(
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    mut focus: ResMut<CamFocus>,
 ) {
     if at.gen == game.generation {
         at.t += time.delta_secs();
@@ -127,6 +132,7 @@ fn plan(
     }
     let Some(m) = game.m.as_ref() else { return };
     at.gen = game.generation;
+    focus.target = None;
     for e in &old {
         commands.entity(e).despawn();
     }
@@ -134,19 +140,27 @@ fn plan(
     at.t = 0.0;
     at.score = [0, 0];
     at.pyro_done_kickoff = false;
+    at.pyro_pitch_done = false;
+    at.pyro_mid_done = false;
     at.streaker_done = false;
     let night = !matches!(m.cfg.weather.time, crate::data::TimeOfDay::Day);
+    // seltene Ereignisse: Ende der 1. Halbzeit oder in der 2. Halbzeit, höchstens einmal
+    let late_minute = |at: &mut Atmos| if at.rnd() < 0.35 { 35 + (at.rnd() * 9.0) as u32 } else { 58 + (at.rnd() * 27.0) as u32 };
+    let pitch = if at.rnd() < 0.12 { Some(late_minute(&mut at)) } else { None };
+    let streak = if at.rnd() < 0.05 { Some(late_minute(&mut at)) } else { None };
+    let mid = if at.rnd() < 0.5 { Some(15 + (at.rnd() * 65.0) as u32) } else { None };
     at.plan = Plan {
         tifo: [at.rnd() < 0.6, at.rnd() < 0.25],
-        pyro_kickoff: at.rnd() < if night { 0.45 } else { 0.3 },
-        pyro_goal: 0.35,
-        pyro_throw: 0.4,
-        streaker_minute: if at.rnd() < 0.15 { Some(15 + (at.rnd() * 60.0) as u32) } else { None },
+        pyro_kickoff: at.rnd() < if night { 0.55 } else { 0.4 },
+        pyro_goal: 0.5,
+        pyro_pitch_minute: pitch,
+        pyro_mid_minute: mid,
+        streaker_minute: streak,
     };
     // Entwickler: WKICK_ATMOS=all erzwingt alles sofort
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::var("WKICK_ATMOS").as_deref() == Ok("all") {
-        at.plan = Plan { tifo: [true, true], pyro_kickoff: true, pyro_goal: 1.0, pyro_throw: 1.0, streaker_minute: Some(1) };
+        at.plan = Plan { tifo: [true, true], pyro_kickoff: true, pyro_goal: 1.0, pyro_pitch_minute: Some(0), pyro_mid_minute: Some(0), streaker_minute: Some(2) };
     }
     // Choreografie in Vereinsfarben hinter dem Tor
     for team in 0..2u8 {
@@ -278,6 +292,7 @@ fn pyro(
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut puff_assets: Local<Option<(Handle<Mesh>, Vec<Handle<StandardMaterial>>)>>,
     mut thrown_q: Query<(Entity, &mut Transform, &mut Thrown), (Without<Flare>, Without<Smoke>)>,
+    mut focus: ResMut<CamFocus>,
 ) {
     let dt = time.delta_secs();
     let (puff_mesh, puff_mats) = puff_assets.get_or_insert_with(|| {
@@ -296,33 +311,47 @@ fn pyro(
         (mesh, mats_v)
     });
     let mut fire: Option<(f32, usize)> = None;
+    let mut throw_side: Option<f32> = None;
     if let Some(m) = game.m.as_ref() {
-        if !game.remote || true {
-            if at.plan.pyro_kickoff && !at.pyro_done_kickoff && at.t > 1.0 {
-                at.pyro_done_kickoff = true;
-                fire = Some((fan_side(m, 0), 6));
-            }
-            for team in 0..2 {
-                let s = m.teams[team].score;
-                if s > at.score[team] {
-                    at.score[team] = s;
-                    let r = at.rnd();
-                    if r < at.plan.pyro_goal {
-                        fire = Some((fan_side(m, team as u8), 4 + (at.rnd() * 5.0) as usize));
-                    }
+        if at.plan.pyro_kickoff && !at.pyro_done_kickoff && at.t > 1.0 {
+            at.pyro_done_kickoff = true;
+            fire = Some((fan_side(m, 0), 6));
+        }
+        for team in 0..2 {
+            let s = m.teams[team].score;
+            if s > at.score[team] {
+                at.score[team] = s;
+                if at.rnd() < at.plan.pyro_goal {
+                    fire = Some((fan_side(m, team as u8), 4 + (at.rnd() * 5.0) as usize));
                 }
+            }
+        }
+        let minute = m.minute();
+        if let Some(mm) = at.plan.pyro_mid_minute {
+            if !at.pyro_mid_done && minute >= mm {
+                at.pyro_mid_done = true;
+                let side = fan_side(m, (at.rnd() * 2.0) as u8);
+                fire = Some((side, 3 + (at.rnd() * 4.0) as usize));
+            }
+        }
+        // Fackel auf den Platz – nur bei ruhendem Ball, nie beim Anstoß, höchstens einmal
+        if let Some(mm) = at.plan.pyro_pitch_minute {
+            let dead = matches!(m.phase, Phase::SetPiece { kind, .. } if kind != crate::sim::SetPieceKind::KickOff && kind != crate::sim::SetPieceKind::Penalty);
+            if !at.pyro_pitch_done && !game.remote && minute >= mm && dead && m.hold <= 0.0 {
+                at.pyro_pitch_done = true;
+                let side = fan_side(m, (at.rnd() * 2.0) as u8);
+                fire = Some((side, 5));
+                throw_side = Some(side);
             }
         }
     }
     if let Some((side, n)) = fire {
         spawn_flares(&mut commands, &mut at, &mut meshes, &mut mats, side, n);
-        let thrown = !game.remote && at.rnd() < at.plan.pyro_throw;
         if let Some(m) = game.m.as_mut() {
             m.events.push(GameEvent::Message { text: "Pyrotechnik im Fanblock!".into() });
-            if thrown {
-                // eine Fackel fliegt auf den Rasen → Spielunterbrechung
-                let land = w(side * (HALF_L - 6.0 - at.rnd() * 8.0), (at.rnd() - 0.5) * 30.0, 0.0);
-                let (c, _) = end_stand(side);
+            if let Some(ts) = throw_side {
+                let land = w(ts * (HALF_L - 6.0 - at.rnd() * 8.0), (at.rnd() - 0.5) * 30.0, 0.0);
+                let (c, _) = end_stand(ts);
                 spawn_thrown(&mut commands, &mut meshes, &mut mats, c + Vec3::Y * 4.0, land);
                 m.interrupt("pyro", 15.0);
             }
@@ -347,8 +376,12 @@ fn pyro(
                 ));
             }
         }
+        // Kamera zeigt Flug und Landung
+        focus.target = Some(if k < 1.0 { p.lerp(fl.to, 0.35) } else { fl.to });
+        focus.dist = if k < 1.0 { 26.0 } else { 14.0 };
         if fl.t > 2.0 && !holding {
             commands.entity(e).despawn();
+            focus.target = None;
         }
     }
     for (e, mut f, tf) in &mut flares {
@@ -393,12 +426,13 @@ fn streaker(
     mut runners: Query<&mut super::humans::FreeRunner>,
     children: Query<&Children>,
     mut mats: ResMut<Assets<StandardMaterial>>,
+    mut focus: ResMut<CamFocus>,
 ) {
     let dt = time.delta_secs();
     // auslösen: geplante Minute erreicht, Ball ruht (Standard) – Spiel wird angehalten
     if !at.streaker_done && !game.remote && model.ready() {
         if let (Some(min), Some(m)) = (at.plan.streaker_minute, game.m.as_ref()) {
-            if m.minute() >= min && matches!(m.phase, Phase::SetPiece { .. }) {
+            if m.minute() >= min && m.hold <= 0.0 && matches!(m.phase, Phase::SetPiece { kind, .. } if kind != crate::sim::SetPieceKind::KickOff) {
                 at.streaker_done = true;
                 let sx = (at.rnd() - 0.5) * 40.0;
                 let from = w(sx, -(HALF_W + 3.0), 0.0);
@@ -497,6 +531,13 @@ fn streaker(
         if s.t > 26.0 {
             commands.entity(e).despawn();
         }
+    }
+    // Kamera folgt dem Flitzer
+    if let Some(rp) = q.iter().find(|(_, s, _)| s.role == 0).map(|(_, _, t)| t.translation) {
+        focus.target = Some(rp);
+        focus.dist = 17.0;
+    } else if q.is_empty() && focus.target.is_some() && game.m.as_ref().map(|m| m.hold_kind != Some("pyro")).unwrap_or(true) {
+        focus.target = None;
     }
     if caught_now {
         for (_, mut s, _) in &mut q {

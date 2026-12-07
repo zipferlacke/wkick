@@ -37,15 +37,22 @@ export function onEvent(e) {
 
 function render() {
   if (!el || !st) return;
-  const [icon, text] = KIND[st.kind] || ['pause', 'Spielunterbrechung'];
   const left = Math.max(0, Math.ceil((st.until - performance.now()) / 1000));
-  const devs = ctx.localAssigns();
-  el.innerHTML = `<div class="int-card">
-    <b><span class="msr">${icon}</span> ${esc(text)} <i>${left} s</i></b>
-    <div class="int-skip">Überspringen: ${devs.map((a) => `<span class="int-dev ${st.voted.has(a.device) ? 'ok' : ''}">${glyph(a.device)}
-      ${esc(input.list().find((d) => d.id === a.device)?.name || a.device)}${st.voted.has(a.device) ? ' <span class="msr">check</span>' : ''}</span>`).join('')}
-    </div></div>`;
-  el.hidden = false;
+  // einmal aufbauen, danach nur Countdown und Haken ändern (kein Flackern)
+  if (!st.built) {
+    const [icon, text] = KIND[st.kind] || ['pause', 'Spielunterbrechung'];
+    const devs = ctx.localAssigns();
+    el.innerHTML = `<div class="int-card">
+      <b><span class="msr">${icon}</span> ${esc(text)} <i class="int-left">${left} s</i></b>
+      <div class="int-skip">Überspringen: ${devs.map((a) => `<span class="int-dev" data-dev="${esc(a.device)}">${glyph(a.device)}
+        ${esc(input.list().find((d) => d.id === a.device)?.name || a.device)}<span class="msr int-ok">check</span></span>`).join('')}
+      </div></div>`;
+    el.hidden = false;
+    st.built = true;
+  }
+  const l = el.querySelector('.int-left');
+  if (l && l.textContent !== `${left} s`) l.textContent = `${left} s`;
+  el.querySelectorAll('.int-dev').forEach((d) => d.classList.toggle('ok', st.voted.has(d.dataset.dev)));
 }
 
 /** jedes Bild: Tastendrücke prüfen, Countdown aktualisieren */
@@ -60,6 +67,6 @@ export function tick() {
       changed = true;
     }
   }
-  if (changed || ctx.match.frame % 15 === 0) render();
+  if (changed || ctx.match.frame % 10 === 0) render();
   if (performance.now() > st.until + 3000) { st = null; if (el) el.hidden = true; }
 }

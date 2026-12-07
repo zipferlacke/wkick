@@ -10,7 +10,7 @@ mod stadium;
 
 use crate::bridge::{self, BridgeCmd};
 use crate::data::{TimeOfDay, WeatherKind};
-use crate::sim::{Match, DT};
+use crate::sim::{Match, Phase, DT};
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
 
@@ -19,6 +19,14 @@ pub use assets::*;
 /// Simulation → Bevy
 pub fn w(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, z, -y)
+}
+
+/// Kamera-Regie: zeigt besondere Momente (Fackel auf dem Platz, Flitzer) – von atmos.rs gesetzt
+#[derive(Resource, Default)]
+pub struct CamFocus {
+    pub target: Option<Vec3>,
+    /// Abstand der Kamera (kleiner = näher)
+    pub dist: f32,
 }
 
 #[derive(Resource, Default)]
@@ -92,6 +100,7 @@ pub fn run(canvas: Option<String>) {
     app.insert_resource(ClearColor(Color::srgb(0.45, 0.6, 0.8)))
         .init_resource::<Game>()
         .init_resource::<FxQueue>()
+        .init_resource::<CamFocus>()
         .add_plugins((
             assets::AssetsPlugin,
             stadium::StadiumPlugin,
@@ -390,9 +399,74 @@ fn ctl_screen_system(
     bridge::with(|b| b.ctl_screen = out);
 }
 
+/// Fernsehregie: folgt dem Ball mit Vorausschau, zoomt je nach Situation,
+/// zeigt Torschützen, Standards von der passenden Seite und besondere Momente.
+fn director(m: &Match, focus: &CamFocus, t: f32) -> (Vec3, Vec3, f32) {
+    // besondere Momente (Fackel, Flitzer)
+    if let Some(f) = focus.target {
+        let d = focus.dist.max(8.0);
+        return (f + Vec3::new(-d * 0.35, d * 0.42, d), f + Vec3::Y * 0.5, 2.2);
+    }
+    let b = m.ball.pos;
+    let ball = w(b.x, b.y, 0.0);
+    let vel = w(m.ball.vel.x, m.ball.vel.y, 0.0);
+    let speed = m.ball.vel.truncate().length();
+    match &m.phase {
+        Phase::Goal { team, t: gt } => {
+            // Torschütze jubelt: nah heran, leicht kreisend
+            let scorer = m.ball.last_touch.map(|i| &m.players[i]).filter(|p| p.team == *team);
+            let c = scorer.map(|p| w(p.pos.x, p.pos.y, 0.0)).unwrap_or(ball);
+            let a: f32 = 0.6 + gt * 0.12;
+            (c + Vec3::new(a.sin() * 9.0, 4.2, a.cos() * 9.0), c + Vec3::Y * 1.1, 2.0)
+        }
+        Phase::SetPiece { kind, team, spot, .. } => {
+            let s = w(spot.x, spot.y, 0.0);
+            let goal = m.goal_pos(*team);
+            let g = w(goal.x, goal.y, 0.0);
+            use crate::sim::SetPieceKind as K;
+            match kind {
+                K::Penalty => {
+                    // hinter dem Schützen, Blick aufs Tor
+                    let dirv = (g - s).normalize_or_zero();
+                    (s - dirv * 9.0 + Vec3::Y * 3.2, g + Vec3::Y * 1.0, 2.0)
+                }
+                K::Corner => {
+                    // Ecke und Strafraum zusammen im Bild
+                    let mid = s.lerp(g, 0.55);
+                    (mid + Vec3::new(0.0, 19.0, 30.0), mid, 2.0)
+                }
+                K::GoalKick => {
+                    let mid = s.lerp(Vec3::ZERO, 0.3);
+                    (mid + Vec3::new(0.0, 20.0, 34.0), mid, 2.0)
+                }
+                K::ThrowIn => {
+                    let l = s.lerp(Vec3::ZERO, 0.15);
+                    (Vec3::new(l.x, 13.0, l.z * 0.4 + 26.0), l, 2.0)
+                }
+                _ => {
+                    let l = Vec3::new(ball.x * 0.9, 0.0, ball.z * 0.6);
+                    (Vec3::new(ball.x * 0.86, 16.0, 34.0 + ball.z * 0.15), l, 2.0)
+                }
+            }
+        }
+        _ => {
+            // Spiel läuft: Vorausschau in Laufrichtung des Balls, langer Ball → weiter weg
+            let ahead = vel * 0.55;
+            let zoom = (speed / 22.0).clamp(0.0, 1.0);
+            let near_goal = ((b.x.abs() - 30.0) / 22.0).clamp(0.0, 1.0);
+            let l = Vec3::new((ball.x + ahead.x) * 0.9, 0.0, (ball.z + ahead.z) * 0.6);
+            let height = 15.0 + zoom * 7.0 - near_goal * 2.0;
+            let back = 32.0 + zoom * 12.0 - near_goal * 4.0;
+            let _ = t;
+            (Vec3::new(l.x * 0.95, height, back + l.z * 0.2), l, 2.6 + zoom * 0.8)
+        }
+    }
+}
+
 fn camera_system(
     game: Res<Game>,
     time: Res<Time>,
+    focus: Res<CamFocus>,
     mut cams: Query<(&mut Transform, &mut MainCamera)>,
 ) {
     let Ok((mut tf, mut cam)) = cams.single_mut() else {
@@ -401,6 +475,7 @@ fn camera_system(
     let dt = time.delta_secs().min(0.1);
     let (mode, intro) = bridge::with(|b| (b.camera.clone(), b.intro));
     let replay = game.replay.is_some();
+    let mut speed = 3.0;
     let (pos, look) = match game.view() {
         None if humans::preview_camera(time.elapsed_secs()).is_some() => humans::preview_camera(time.elapsed_secs()).unwrap(),
         None => {
@@ -431,6 +506,12 @@ fn camera_system(
                 Vec3::new(t.cos() * 70.0, 28.0 + (t * 0.7).sin() * 8.0, t.sin() * 55.0),
                 Vec3::new(0.0, 2.0, 0.0),
             )
+        }
+        // Regie (TV-Kamera) bzw. besondere Momente in jeder Kamera
+        Some(m) if mode.as_str() == "broadcast" || mode.is_empty() || focus.target.is_some() => {
+            let (p, l, sp) = director(m, &focus, time.elapsed_secs());
+            speed = sp;
+            (p, l)
         }
         Some(m) => {
             let b = m.ball.pos;
@@ -467,7 +548,7 @@ fn camera_system(
             }
         }
     };
-    let k = 1.0 - (-dt * 3.0).exp();
+    let k = 1.0 - (-dt * speed).exp();
     cam.pos = cam.pos.lerp(pos, k);
     cam.look = cam.look.lerp(look, k * 1.3);
     *tf = Transform::from_translation(cam.pos).looking_at(cam.look, Vec3::Y);

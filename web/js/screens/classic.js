@@ -664,11 +664,13 @@ function hubPanel(s, live) {
       ${live && m.suggestions.length ? raw(html`<div class="suggest"><h4><span class="msr">tips_and_updates</span> Wechselvorschläge</h4>
         ${m.suggestions.map((g) => html`<button class="suggest-btn" data-sugg="${g.off.key}:${g.on.key}" data-key="s${s}-sg${g.off.key}">
           <span class="msr">swap_horiz</span><span class="sg-text"><span><b>${g.on.name}</b> für <b>${g.off.name}</b></span><small>${g.reason}</small></span></button>`)}</div>`) : ''}
+      <div class="panel-foot">
       ${live
         ? ''
-        : raw(html`<button class="button ${ready ? '' : 'hightlight'}" data-shape="full" data-ready data-key="s${s}-ready"><span class="msr">${ready ? 'undo' : 'check'}</span> ${ready ? 'Bereit – warte auf Gegner' : 'Bereit'}</button>`)}
-      ${live ? '' : raw(html`<button class="button" data-shape="full" data-quit data-key="s${s}-quit"><span class="msr">logout</span> Beenden</button>`)}
-      ${raw(legend(live ? [['back', flow.done[s] ? 'Fertig – warte auf Gegner' : 'Fertig', 'data-done'], ['nav', 'Bewegen'], ['confirm', 'Auswählen']] : [['nav', 'Bewegen'], ['confirm', 'Auswählen']], String(s)))}`;
+        : raw(html`<div class="foot-btns"><button class="button ${ready ? '' : 'hightlight'}" data-shape="full" data-ready data-key="s${s}-ready"><span class="msr">${ready ? 'undo' : 'check'}</span> ${ready ? 'Bereit – warte auf Gegner' : 'Bereit'}</button>
+          <button class="button" data-shape="full" data-quit data-key="s${s}-quit"><span class="msr">logout</span> Beenden</button></div>`)}
+      ${raw(legend(live ? [['back', flow.done[s] ? 'Fertig – warte auf Gegner' : 'Fertig', 'data-done'], ['nav', 'Bewegen'], ['confirm', 'Auswählen']] : [['nav', 'Bewegen'], ['confirm', 'Auswählen']], String(s)))}
+      </div>`;
   }
   return html`<div class="side-panel hub card ${!live && flow.ready[s] ? 'confirmed' : ''}" data-side="${s}">
     <h3>${SIDE_NAMES[s]}${live && match.hud ? raw(html` <small>· ${match.hud.score[0]} : ${match.hud.score[1]} · ${match.hud.minute}.</small>`) : ''}</h3>${raw(head)}${raw(body)}</div>`;
