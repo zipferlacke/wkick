@@ -77,6 +77,8 @@ pub struct HumanCtl {
     pub assist: u8,
     /// Modus „Ball-Taste halten“: nur mit gehaltener Trick-Taste wird der Ball gespielt
     pub hold_ball: bool,
+    /// Ball-Taste gedrückt = Ball liegen lassen / Finten, losgelassen = automatisch dribbeln
+    pub leave_mode: bool,
 }
 
 impl HumanCtl {
@@ -96,6 +98,7 @@ impl HumanCtl {
             remote_power: None,
             assist: 1,
             hold_ball: false,
+            leave_mode: false,
         }
     }
 
@@ -241,17 +244,30 @@ impl Match {
         // Bewegung (bildschirmbezogen: rechts = +x, oben = +y)
         let skill = pad.is_held(B_SKILL);
         let hold_ball = self.controllers[ci].hold_ball;
+        let leave_mode = self.controllers[ci].leave_mode;
         if self.players[a].can_act() || matches!(self.players[a].state, PState::Kicking { .. }) {
             let p = &mut self.players[a];
-            p.sprint = pad.is_held(B_SPRINT) && (!skill || hold_ball);
+            p.sprint = pad.is_held(B_SPRINT) && (!skill || hold_ball || leave_mode);
             let top = p.top_speed(has_ball);
-            let slow = skill && !hold_ball;
+            let slow = skill && !hold_ball && !leave_mode;
             p.want_vel = pad.mv * top * if slow { 0.5 } else { 1.0 };
             // Absicht beim nächsten Ballkontakt
             let mv = pad.mv;
             let aim = pad.aim;
             let hold_mode = hold_ball;
-            p.intent = if hold_mode && !skill {
+            p.intent = if leave_mode && skill && aim.length() > 0.4 && aim.normalize().dot(p.facing_dir()) < -0.4 {
+                // Taste + rechter Stick zurück: Ball zurückziehen
+                Intent::DragBack(aim.length())
+            } else if leave_mode && skill {
+                // Taste gedrückt: Ball liegen lassen / vorbeilaufen (Finten mit den Aktionstasten)
+                Intent::Leave
+            } else if leave_mode {
+                if mv.length() > 0.25 {
+                    Intent::Dribble(mv.normalize(), if pad.is_held(B_SPRINT) { 1.0 } else { 0.25 })
+                } else {
+                    Intent::Trap
+                }
+            } else if hold_mode && !skill {
                 // Ball-Taste losgelassen: Spieler lässt den Ball in Ruhe
                 Intent::Leave
             } else if hold_mode {
@@ -337,6 +353,7 @@ impl Match {
             // „Ball-Taste halten“ → LT NICHT gehalten + Aktionstaste
             // ruhender Ball (Abstoß, Einwurf, Ecke …): immer echte Aktion, keine Finten
             let feint_mode = !dead && if self.controllers[ci].hold_ball { !skill } else { skill };
+            let _ = leave_mode; // im Modus „liegen lassen“: Taste gedrückt + Aktion = Finte (wie Standard)
             if feint_mode {
                 for b in [B_PASS, B_SHOOT, B_LOB, B_THROUGH] {
                     if self.controllers[ci].pressed(b) {

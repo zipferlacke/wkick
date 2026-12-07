@@ -402,6 +402,9 @@ pub struct ControllerAssign {
     /// Modus „Ball-Taste halten“
     #[serde(default)]
     pub hold_ball: Option<bool>,
+    /// Ball-Modus: "standard" | "hold" | "leave" (überschreibt hold_ball)
+    #[serde(default)]
+    pub ball_mode: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

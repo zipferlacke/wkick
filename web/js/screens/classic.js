@@ -13,7 +13,7 @@ import { selection, deviceSide, matchSettings, saveMatchSettings, rulesFrom, wea
 import { startMatch, match, setPaused, stopMatch, sendCommand } from '../game.js';
 import { engine } from '../engine.js';
 import { banner, confirm } from '../wuefl.js';
-import { controlsHtml, bindControls } from './controls.js';
+import { ballModeOf, controlsHtml, bindControls } from './controls.js';
 
 const SIDE_NAMES = ['Heim', 'Gast'];
 const flow = {
@@ -833,7 +833,7 @@ function kickoff() {
       weather: weatherFrom(matchSettings),
       seed: Math.floor(Math.random() * 1e9),
       difficulty: Number(matchSettings.difficulty),
-      controllers: assignments.map((a) => ({ slot: a.slot, team: a.team, assist: settings.assist?.[a.device] || 'semi', hold_ball: settings.ballMode?.[a.device] === 'hold' })),
+      controllers: assignments.map((a) => ({ slot: a.slot, team: a.team, assist: settings.assist?.[a.device] || 'semi', hold_ball: ballModeOf(a.device) === 'hold', ball_mode: ballModeOf(a.device) })),
     };
     flow.ready = [false, false];
     startMatch(cfg, { mode: 'local', assignments });

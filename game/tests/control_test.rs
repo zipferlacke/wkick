@@ -10,7 +10,8 @@ mod common;
 pub fn setup_pub() -> (Match, usize, usize) { setup() }
 fn setup() -> (Match, usize, usize) {
     let cfg = MatchConfig { home: common::team_pub("Heim", 80), away: common::team_pub("Gast", 70), rules: Rules::default(),
-        weather: WeatherConfig::default(), seed: 5, difficulty: 0.5, controllers: vec![ControllerAssign { slot: 0, team: 0, assist: Some("semi".into()), hold_ball: None }] };
+        weather: WeatherConfig::default(), seed: 5, difficulty: 0.5, controllers: vec![ControllerAssign { slot: 0, team: 0, assist: Some("semi".into()), hold_ball: None,
+            ball_mode: None }] };
     let mut m = Match::new(cfg);
     m.phase = Phase::Play;
     // alle Spieler weit weg, nur Ballführer + ein Mitspieler 15 m rechts

@@ -205,3 +205,15 @@ Die fertigen Pakete (.rpm/.deb/AppImage) liegen unter `src-tauri/target/release/
 - **Kraft:** Pass/Schuss/Flanke halten – nach ca. 0,5 s volle Kraft (überall im Spiel).
 - **Andrehen:** Effet-Taste (RB / E) beim Loslassen halten → der Ball bekommt Kurve (rechter Fuß nach links, linker nach rechts); die Linie zeigt die Kurve.
 - Beim ruhenden Ball gibt es keine Finten – Pass usw. führen immer aus, auch im Ball-Tasten-Modus. Jedes Gerät des Teams kann ausführen.
+
+## Ball-Modus (je Controller einstellbar)
+
+- **Liegen lassen (Vorgabe):** Ohne Taste dribbelt der Spieler automatisch. LT / F halten = Ball liegen lassen (vorbeilaufen, Ball durchlassen); dabei sind Pass/Schuss/Flanke/Steil Finten. LT + rechter Stick zurück = Ball zurückziehen.
+- **Standard:** LT halten = enge Ballführung, Tricks und Finten.
+- **Ball-Taste:** LT halten = am Ball, loslassen = liegen lassen / Finten.
+- Beim ruhenden Ball (Standards) führen die Tasten immer aus.
+
+## Mitspieler im Spiel
+
+- Bei eigenem Ballbesitz laufen sich die Mitspieler frei: Sie suchen Raum mit freier Passlinie zum Ballführenden, halten Abstand zueinander und bleiben aus dem Abseits. Ist der Ballführende bedrängt, kommen die zwei Nächsten entgegen.
+- Gegen den Ball decken Verteidiger und Mittelfeld ihre Gegenspieler und verfolgen Läufer in die Tiefe; stehende Spieler drehen sich zum Ball.

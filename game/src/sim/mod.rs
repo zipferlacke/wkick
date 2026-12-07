@@ -154,7 +154,12 @@ pub enum Command {
     /// Passhilfe eines Spielers ändern: "manual" | "semi" | "auto"
     SetAssist { slot: u8, assist: String },
     /// Modus „Ball-Taste halten“ ein/aus
-    SetBallMode { slot: u8, hold: bool },
+    SetBallMode {
+        slot: u8,
+        hold: bool,
+        #[serde(default)]
+        mode: Option<String>,
+    },
     /// Spielunterbrechung (Flitzer, Pyro) überspringen – zählt, wenn alle Plätze zugestimmt haben
     SkipInterruption { slot: u8 },
 }
@@ -186,6 +191,8 @@ pub struct Match {
     pub pass_target: Option<usize>,
     pub pass_from: Option<usize>,
     pub ai_timers: Vec<f32>,
+    /// Freilaufen: gewählter Punkt und Zeit bis zur Neubewertung je Spieler
+    pub ai_spot: Vec<(Vec2, f32)>,
     pub gk_hold_t: f32,
     /// Vorteil läuft (Team, Restzeit)
     pub advantage: Option<(u8, f32)>,
@@ -287,6 +294,7 @@ impl Match {
             pass_target: None,
             pass_from: None,
             ai_timers: vec![0.0; n],
+            ai_spot: Vec::new(),
             gk_hold_t: 0.0,
             advantage: None,
             stoppage_counter: 0.0,
@@ -320,6 +328,15 @@ impl Match {
                     _ => 1,
                 };
                 h.hold_ball = c.hold_ball.unwrap_or(false);
+                match c.ball_mode.as_deref() {
+                    Some("hold") => h.hold_ball = true,
+                    Some("leave") => {
+                        h.hold_ball = false;
+                        h.leave_mode = true;
+                    }
+                    Some(_) => h.hold_ball = false,
+                    None => {}
+                }
                 m.controllers.push(h);
                 m.teams[c.team as usize].cpu = false;
             }
@@ -744,7 +761,13 @@ impl Match {
                 self.rules = rules;
                 Ok(())
             }
-            Command::SetBallMode { slot, hold } => {
+            Command::SetBallMode { slot, hold, mode } => {
+                let leave = mode.as_deref() == Some("leave");
+                for c in &mut self.controllers {
+                    if c.slot == slot {
+                        c.leave_mode = leave;
+                    }
+                }
                 for c in &mut self.controllers {
                     if c.slot == slot {
                         c.hold_ball = hold;

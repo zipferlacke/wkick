@@ -7,6 +7,7 @@ import { match, setPaused, stopMatch, startMatch } from '../game.js';
 import { banner, confirm } from '../wuefl.js';
 import * as ui from '../ui.js';
 import { input } from '../input.js';
+import { ballModeOf } from '../screens/controls.js';
 import { settings } from '../state.js';
 import { buildSetup, seasonOf } from '../data.js';
 
@@ -68,7 +69,7 @@ export class Session extends EventTarget {
     this.connected = true;
     this.poller?.stop();
     if (this.role === 'host') lobby.state(this.lobbyId, this.token, 'playing').catch(() => {});
-    this.send({ t: 'hello', name: this.myName, assist: settings.assist?.[input.lastDevice] || 'semi', hold: settings.ballMode?.[input.lastDevice] === 'hold' });
+    this.send({ t: 'hello', name: this.myName, assist: settings.assist?.[input.lastDevice] || 'semi', hold: ballModeOf(input.lastDevice) === 'hold', mode: ballModeOf(input.lastDevice) });
     this.sendSel();
     if (this.role === 'host' && this.ms) this.send({ t: 'ms', ms: this.ms });
     this.emit('status', 'Verbunden');
@@ -117,7 +118,7 @@ export class Session extends EventTarget {
 
   async onMessage(m) {
     switch (m.t) {
-      case 'hello': this.oppName = m.name || this.oppName; this.oppAssist = m.assist; this.oppHold = m.hold; this.emit('change'); break;
+      case 'hello': this.oppName = m.name || this.oppName; this.oppAssist = m.assist; this.oppHold = m.hold; this.oppMode = m.mode || null; this.emit('change'); break;
       case 'sel': this.oppSel = m.sel; this.oppSetup = m.setup; this.oppAltKit = m.altKit; this.readyOpp = false; this.emit('change'); break;
       case 'ready': this.readyOpp = !!m.ready; this.emit('change'); break;
       case 'ms': this.ms = m.ms; this.emit('change'); break;
@@ -184,8 +185,8 @@ export class Session extends EventTarget {
   /** Host: Spiel starten (beide bereit) */
   start(cfg) {
     const me = input.lastDevice || 'kb1';
-    cfg.controllers = [{ slot: 0, team: 0, assist: settings.assist?.[me] || 'semi', hold_ball: settings.ballMode?.[me] === 'hold' },
-      { slot: 1, team: 1, assist: this.oppAssist || 'semi', hold_ball: !!this.oppHold }];
+    cfg.controllers = [{ slot: 0, team: 0, assist: settings.assist?.[me] || 'semi', hold_ball: ballModeOf(me) === 'hold', ball_mode: ballModeOf(me) },
+      { slot: 1, team: 1, assist: this.oppAssist || 'semi', hold_ball: !!this.oppHold, ball_mode: this.oppMode || (this.oppHold ? 'hold' : 'standard') }];
     this.send({ t: 'start', cfg });
     const devices = input.list().map((d) => ({ device: d.id, slot: 0, team: 0 }));
     const waitFor = new Promise((r) => { this._loaded = r; });

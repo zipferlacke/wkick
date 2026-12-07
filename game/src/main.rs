@@ -83,6 +83,7 @@ fn main() {
                 team: 0,
                 assist: None,
                 hold_ball: None,
+                ball_mode: None,
             }]
         },
     };

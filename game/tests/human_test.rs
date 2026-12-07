@@ -27,18 +27,21 @@ fn random_humans() {
                     team: 0,
                     assist: None,
                     hold_ball: None,
+            ball_mode: None,
                 },
                 ControllerAssign {
                     slot: 1,
                     team: 1,
                     assist: None,
                     hold_ball: None,
+            ball_mode: None,
                 },
                 ControllerAssign {
                     slot: 2,
                     team: 0,
                     assist: None,
                     hold_ball: None,
+            ball_mode: None,
                 },
             ],
         };

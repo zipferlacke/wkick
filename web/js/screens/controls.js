@@ -15,13 +15,19 @@ export function helpCfg(device) {
   const c = settings.ctlHelpDev?.[device] || {};
   return { panel: c.panel || 'on', above: c.above || 'actions' };
 }
-export const BALL_MODE = { standard: 'Standard – LT halten = Finten & Tricks', hold: 'Ball-Taste – LT halten = am Ball, loslassen = Finten' };
+export const BALL_MODE = {
+  leave: 'LT halten = Ball liegen lassen / Finten, sonst automatisch dribbeln',
+  standard: 'LT halten = Tricks & Finten (enge Ballführung)',
+  hold: 'LT halten = am Ball, loslassen = liegen lassen / Finten',
+};
+/** Ball-Modus eines Geräts (Vorgabe: liegen lassen) */
+export const ballModeOf = (device) => settings.ballMode?.[device] || 'leave';
 
 const isPad = (id) => id?.startsWith('gp');
 const devName = (id) => input.list().find((d) => d.id === id)?.name || deviceName(id || 'kb1');
 
 export function actionLabel(a, device) {
-  if (a === 'skill') return (settings.ballMode?.[device] || 'standard') === 'hold' ? 'Ball-Taste (halten = am Ball)' : 'Trick / Finten (halten)';
+  if (a === 'skill') return { hold: 'Ball-Taste (halten = am Ball)', leave: 'Ball liegen lassen / Finten (halten)', standard: 'Trick / Finten (halten)' }[ballModeOf(device)];
   return ACTION_LABELS[a];
 }
 
@@ -47,7 +53,7 @@ export function controlsHtml(device, keyPrefix = 'c') {
     <h4><span class="msr">${pad ? 'sports_esports' : 'keyboard'}</span> ${devName(device)}</h4>
     ${pad ? raw(stepper('profile', 'Profil', PAD_PROFILES[prof.profile].name, `${keyPrefix}-profile`)) : ''}
     ${raw(stepper('assist', 'Passhilfe', ASSIST[settings.assist?.[device] || 'semi'], `${keyPrefix}-assist`))}
-    ${raw(stepper('ballmode', 'Ball-Modus', BALL_MODE[settings.ballMode?.[device] || 'standard'], `${keyPrefix}-ballmode`))}
+    ${raw(stepper('ballmode', 'Ball-Modus', BALL_MODE[ballModeOf(device)], `${keyPrefix}-ballmode`))}
     ${raw(stepper('helppanel', 'Tastenhilfe', HELP_PANEL[helpCfg(device).panel], `${keyPrefix}-helppanel`))}
     ${raw(stepper('helpabove', 'Tastenhilfe am Spieler', HELP_ABOVE[helpCfg(device).above], `${keyPrefix}-helpabove`))}
     <div class="ctl-table">${rows}</div>
@@ -65,8 +71,8 @@ function applyLive(device) {
   const slot = match.mode === 'local' ? a?.slot : match.mode === 'host' ? 0 : 1;
   if (slot == null) return;
   const assist = settings.assist?.[device] || 'semi';
-  const hold = (settings.ballMode?.[device] || 'standard') === 'hold';
-  const cmds = [{ t: 'set_assist', slot, assist }, { t: 'set_ball_mode', slot, hold }];
+  const mode = ballModeOf(device);
+  const cmds = [{ t: 'set_assist', slot, assist }, { t: 'set_ball_mode', slot, hold: mode === 'hold', mode }];
   for (const c of cmds) {
     if (match.mode === 'guest') match.session?.send({ t: 'command', cmd: c });
     else engine.command(c);
@@ -96,7 +102,7 @@ export function bindControls(el, onChange) {
           settings.ctlHelpDev[device] = c;
           saveSettings();
         } else {
-          settings.ballMode[device] = cycle(BALL_MODE, settings.ballMode[device] || 'standard', d);
+          settings.ballMode[device] = cycle(BALL_MODE, ballModeOf(device), d);
           saveSettings(); applyLive(device);
         }
         onChange();

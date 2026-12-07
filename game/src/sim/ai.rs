@@ -223,15 +223,23 @@ impl Match {
                             && self.loose_t < 1.0);
                     target = slot_target(&slot, bx, dir, in_poss, &tac);
                     if in_poss {
+                        let base = target;
                         target = self.ai_support_run(i, target, &slot, dt);
                         sprint = self.players[i].run_target.is_some();
+                        if !sprint && poss == Some(team) {
+                            target = self.ai_get_open(i, base, dt);
+                            sprint = self.players[i].pos.distance(target) > 7.0;
+                        }
                     } else {
                         // Manndeckung im eigenen Bereich
                         let mark = opp_att
                             .iter()
                             .cloned()
                             .filter(|&j| {
-                                self.players[j].pos.distance(target) < 11.0
+                                (self.players[j].pos.distance(target) < 13.0
+                                    // Läufer in die Tiefe verfolgen
+                                    || (self.players[j].pos.distance(p.pos) < 9.0
+                                        && self.players[j].vel.dot((self.own_goal(team) - self.players[j].pos).normalize_or_zero()) > 3.0))
                                     && Some(j) != self.ball.owner
                             })
                             .min_by(|&a, &b| {
@@ -279,8 +287,104 @@ impl Match {
                     (d * 1.4).min(max)
                 };
                 pl.want_vel = to.normalize_or_zero() * speed;
+                // wer kaum läuft, schaut zum Ball (Körper offen zum Spiel)
+                if speed < 1.5 && pl.vel.length() < 1.8 {
+                    let want = angle_of(bx - pl.pos);
+                    let mut d = want - pl.facing;
+                    while d > std::f32::consts::PI {
+                        d -= std::f32::consts::TAU;
+                    }
+                    while d < -std::f32::consts::PI {
+                        d += std::f32::consts::TAU;
+                    }
+                    pl.facing += d * (dt * 5.0).min(1.0);
+                }
             }
         }
+    }
+
+    /// Abstand eines Punktes zum nächsten Gegner von `team`
+    fn space_at(&self, team: u8, pt: Vec2) -> f32 {
+        self.on_pitch(1 - team).iter().map(|&j| self.players[j].pos.distance(pt)).fold(12.0, f32::min)
+    }
+
+    /// Freilaufen: besten Punkt um `base` suchen (Raum, freie Passlinie zum Ballführenden, nicht im Abseits).
+    /// Unter Druck kommen die zwei nächsten Mitspieler dem Ballführenden entgegen.
+    fn ai_get_open(&mut self, i: usize, base: Vec2, dt: f32) -> Vec2 {
+        if self.ai_spot.len() < self.players.len() {
+            self.ai_spot.resize(self.players.len(), (Vec2::ZERO, 0.0));
+        }
+        let (spot, t) = self.ai_spot[i];
+        if t > 0.0 && spot != Vec2::ZERO {
+            self.ai_spot[i].1 -= dt;
+            // Grundposition hat sich stark verschoben → neu wählen
+            if spot.distance(base) < 14.0 {
+                return spot;
+            }
+        }
+        let team = self.players[i].team;
+        let dir = self.teams[team as usize].dir;
+        let carrier = self.ball.owner.filter(|&c| self.players[c].team == team);
+        let cp = carrier.map(|c| self.players[c].pos).unwrap_or(self.ball.xy());
+        let line = self.offside_line(team);
+        // entgegenkommen, wenn der Ballführende bedrängt ist und ich zu den zwei Nächsten gehöre
+        let mut center = base;
+        let mut radii = [0.0f32, 5.0, 9.0];
+        if let Some(c) = carrier {
+            if self.pressure_on(c) > 0.35 {
+                let mut near: Vec<usize> = self
+                    .on_pitch(team)
+                    .into_iter()
+                    .filter(|&j| j != c && !self.players[j].is_gk)
+                    .collect();
+                near.sort_by(|&a, &b| self.players[a].pos.distance(cp).partial_cmp(&self.players[b].pos.distance(cp)).unwrap());
+                if near.iter().take(2).any(|&j| j == i) {
+                    center = cp;
+                    radii = [9.0, 11.5, 14.0];
+                }
+            }
+        }
+        let mut best = base;
+        let mut best_s = f32::MIN;
+        for (ri, r) in radii.iter().enumerate() {
+            let n = if *r == 0.0 { 1 } else { 10 };
+            for k in 0..n {
+                let a = k as f32 / n as f32 * std::f32::consts::TAU + ri as f32 * 0.3;
+                let pt = center + Vec2::new(a.cos(), a.sin()) * *r;
+                if pt.x.abs() > HALF_L - 2.0 || pt.y.abs() > HALF_W - 2.0 {
+                    continue;
+                }
+                let mut sc = self.space_at(team, pt).min(10.0);
+                if carrier.is_some() && pt.distance(cp) > 3.0 {
+                    sc += 4.0 * (-self.lane_blocked(cp, pt, team, 2.2)).exp();
+                    let dcp = pt.distance(cp);
+                    if dcp < 6.0 {
+                        sc -= (6.0 - dcp) * 0.8; // nicht auf den Ballführenden draufstellen
+                    }
+                }
+                sc -= pt.distance(base) * if center == base { 0.22 } else { 0.05 };
+                sc += (pt.x - base.x) * dir * 0.06;
+                if pt.x * dir > line - 0.3 && pt.x * dir > 0.0 {
+                    sc -= 8.0;
+                }
+                // Abstand zu Mitspielern halten
+                for j in self.on_pitch(team) {
+                    if j != i {
+                        let d = self.players[j].pos.distance(pt);
+                        if d < 5.0 {
+                            sc -= (5.0 - d) * 0.6;
+                        }
+                    }
+                }
+                if sc > best_s {
+                    best_s = sc;
+                    best = pt;
+                }
+            }
+        }
+        let hold = 0.6 + self.rng.f32() * 0.6;
+        self.ai_spot[i] = (best, hold);
+        best
     }
 
     /// x-Koordinate (teamrelativ) des vorletzten Gegenspielers
