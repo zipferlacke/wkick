@@ -3,6 +3,7 @@
 //! Koordinaten: Simulation (x, y, z-oben) → Bevy (x, z, -y).
 mod assets;
 mod fx;
+mod humans;
 mod players;
 mod stadium;
 
@@ -60,10 +61,20 @@ pub fn run(canvas: Option<String>) {
         ..default()
     };
     #[allow(unused_mut)]
-    let mut plugins = DefaultPlugins.set(WindowPlugin {
-        primary_window: Some(window),
-        ..default()
-    });
+    let mut plugins = DefaultPlugins
+        .set(WindowPlugin {
+            primary_window: Some(window),
+            ..default()
+        })
+        .set(AssetPlugin {
+            // Web/Tauri: relativ zur Seite (web/assets), nativ: ../web/assets
+            #[cfg(not(target_arch = "wasm32"))]
+            file_path: std::env::var("WKICK_ASSETS").unwrap_or_else(|_| {
+                concat!(env!("CARGO_MANIFEST_DIR"), "/../web/assets").to_string()
+            }),
+            meta_check: bevy::asset::AssetMetaCheck::Never,
+            ..default()
+        });
     // Software-Rendering (z. B. für Tests ohne Grafikkarte): keine Compute-Shader
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::var("WKICK_SOFTWARE").is_ok() {
@@ -84,6 +95,7 @@ pub fn run(canvas: Option<String>) {
             assets::AssetsPlugin,
             stadium::StadiumPlugin,
             players::PlayersPlugin,
+            humans::HumansPlugin,
             fx::FxPlugin,
         ))
         .add_systems(
@@ -95,7 +107,7 @@ pub fn run(canvas: Option<String>) {
             ),
         );
     #[cfg(not(target_arch = "wasm32"))]
-    app.add_systems(Update, native_input.before(bridge_system));
+    app.add_systems(Update, (native_input.before(bridge_system), dev_screenshot));
     app.run();
 }
 
@@ -296,6 +308,35 @@ pub struct MainCamera {
     pub pos: Vec3,
 }
 
+fn closeup() -> Option<usize> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::env::var("WKICK_CLOSEUP").ok().and_then(|v| v.parse().ok())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        None
+    }
+}
+
+/// Entwickler: WKICK_SHOT=datei.png:sekunden – Bildschirmfoto speichern und beenden
+#[cfg(not(target_arch = "wasm32"))]
+fn dev_screenshot(mut commands: Commands, time: Res<Time>, mut done: Local<u8>, mut exit: EventWriter<AppExit>) {
+    use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+    let Ok(spec) = std::env::var("WKICK_SHOT") else { return };
+    let mut it = spec.split(':');
+    let path = it.next().unwrap_or("shot.png").to_string();
+    let times: Vec<f32> = it.filter_map(|t| t.parse().ok()).collect();
+    let n = *done as usize;
+    if n < times.len() && time.elapsed_secs() > times[n] {
+        let p = if times.len() > 1 { path.replace(".png", &format!("_{n}.png")) } else { path.clone() };
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+        *done += 1;
+    } else if n >= times.len() && n > 0 && time.elapsed_secs() > times[n - 1] + 1.5 {
+        exit.write(AppExit::Success);
+    }
+}
+
 fn camera_system(
     game: Res<Game>,
     time: Res<Time>,
@@ -308,10 +349,19 @@ fn camera_system(
     let (mode, intro) = bridge::with(|b| (b.camera.clone(), b.intro));
     let replay = game.replay.is_some();
     let (pos, look) = match game.view() {
+        None if humans::preview_camera(time.elapsed_secs()).is_some() => humans::preview_camera(time.elapsed_secs()).unwrap(),
         None => {
             // Menü: langsame Kamerafahrt ums Stadion
             let t = time.elapsed_secs() * 0.05;
             (Vec3::new(t.cos() * 95.0, 38.0, t.sin() * 75.0), Vec3::ZERO)
+        }
+        // Entwickler: WKICK_CLOSEUP=<Spieler> – Kamera nah an einem Spieler (für Modell-Tests)
+        Some(m) if closeup().is_some() => {
+            let i = closeup().unwrap().min(m.players.len().saturating_sub(1));
+            let p = &m.players[i];
+            let l = w(p.pos.x, p.pos.y, 1.0);
+            let ang = time.elapsed_secs() * 0.25;
+            (l + Vec3::new(ang.cos() * 4.0, 0.6, ang.sin() * 4.0), l)
         }
         Some(m) if replay => {
             // Wiederholung: nahe Kamera, leicht seitlich, folgt dem Ball

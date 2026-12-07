@@ -247,13 +247,82 @@ export function buildSetup(sel, opponentKit) {
     season: s.season,
     kit: kit || { shirt: '#cc0000', shorts: '#ffffff', socks: '#cc0000' },
     gk_kit: s.kits?.gk || { shirt: '#222222', shorts: '#222222', socks: '#222222' },
-    players: s.players,
+    players: s.players.map((p) => ({ ...p, look: lookFor(t.pack, p, s.season) })),
     starting: lu.starting.map((x) => x ?? 0),
     bench: lu.bench,
     formation,
     tactics: sel.tactics || s.tactics || {},
   };
 }
+
+// ------------------------------------------------ Aussehen je Saison (Spieler-Editor)
+// Datenpaket: "people": { "<id>": { "name": "…", "looks": [ { "from": "2014", …Felder }, { "from": "2017", "hair_color": "#…" } ] } }
+// Spieler einer Saison verweisen mit "id" darauf (ohne id: Name als Schlüssel).
+// Spätere Einträge überschreiben nur ihre Felder. Eigene Änderungen liegen im Browser (localStorage).
+export const LOOK_FIELDS = ['height', 'weight', 'face', 'skin', 'build', 'hair_style', 'hair_color', 'beard', 'beard_color', 'freckles', 'sleeves', 'boots'];
+const LOOKS_KEY = 'wkick.looks';
+const yearOf = (s) => parseInt(String(s ?? '').match(/\d{4}/)?.[0] || '0', 10);
+export const personId = (p) => p.id || String(p.name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-');
+
+function overrides() {
+  try { return JSON.parse(localStorage.getItem(LOOKS_KEY) || '{}'); } catch { return {}; }
+}
+function saveOverrides(o) { localStorage.setItem(LOOKS_KEY, JSON.stringify(o)); }
+
+/** alle Aussehens-Einträge eines Spielers, zeitlich sortiert (Paket + eigene Änderungen) */
+export function looksOf(packName, pid) {
+  const pk = packs.find((p) => p.name === packName);
+  const base = pk?.people?.[pid]?.looks || [];
+  const own = overrides()[packName]?.[pid] || [];
+  const byFrom = new Map();
+  for (const e of base) byFrom.set(String(e.from), { ...e, _src: 'pack' });
+  for (const e of own) byFrom.set(String(e.from), { ...(byFrom.get(String(e.from)) || {}), ...e, _src: 'own' });
+  return [...byFrom.values()].sort((a, b) => yearOf(a.from) - yearOf(b.from));
+}
+
+/** Aussehen für eine Saison: alle Einträge bis zur Saison übereinander (ohne passenden: der früheste) */
+export function lookFor(packName, player, season) {
+  const list = looksOf(packName, personId(player));
+  const y = yearOf(season);
+  let use = list.filter((e) => yearOf(e.from) <= y);
+  if (!use.length && list.length) use = [list[0]];
+  const look = {};
+  for (const e of use) for (const k of LOOK_FIELDS) if (e[k] !== undefined && e[k] !== null && e[k] !== '') look[k] = e[k];
+  return Object.assign(look, player.look || {});
+}
+
+/** eigenen Eintrag speichern (Felder mit null werden entfernt) */
+export function saveLook(packName, pid, from, fields) {
+  const o = overrides();
+  o[packName] ??= {};
+  const list = (o[packName][pid] ??= []);
+  let e = list.find((x) => String(x.from) === String(from));
+  if (!e) { e = { from: String(from) }; list.push(e); }
+  for (const [k, v] of Object.entries(fields)) {
+    if (v === null || v === undefined || v === '') delete e[k]; else e[k] = v;
+  }
+  list.sort((a, b) => yearOf(a.from) - yearOf(b.from));
+  saveOverrides(o);
+}
+export function deleteLook(packName, pid, from) {
+  const o = overrides();
+  const list = o[packName]?.[pid];
+  if (!list) return;
+  o[packName][pid] = list.filter((x) => String(x.from) !== String(from));
+  saveOverrides(o);
+}
+/** eigene Änderungen eines Pakets als "people"-Block (zum Einfügen ins Datenpaket) */
+export function exportLooks(packName) {
+  const o = overrides()[packName] || {};
+  const out = {};
+  for (const [pid, list] of Object.entries(o)) {
+    const pk = packs.find((p) => p.name === packName);
+    const name = pk?.people?.[pid]?.name || pid;
+    out[pid] = { name, looks: looksOf(packName, pid).map(({ _src, ...e }) => e) };
+  }
+  return { people: out };
+}
+export const hasOwnLooks = () => Object.keys(overrides()).length > 0;
 
 export function seasonOf(sel) {
   const t = findTeam(sel.teamId, sel.pack);

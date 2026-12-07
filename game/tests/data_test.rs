@@ -45,6 +45,7 @@ fn sample_pack_loads_into_match() {
         height: None,
         ovr: Some(85),
         attr: Some(serde_json::json!({"pace": 97})),
+        look: None,
     };
     let a = partial.resolved_attr();
     assert_eq!(a.pace, 97);

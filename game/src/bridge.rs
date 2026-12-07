@@ -22,6 +22,11 @@ pub enum BridgeCmd {
 
 #[derive(Default)]
 pub struct BridgeState {
+    /// Spieler-Editor: Vorschau-Figur (JSON) und Kamera
+    pub preview: Option<String>,
+    pub preview_gen: u32,
+    pub preview_yaw: f32,
+    pub preview_zoom: bool,
     pub cmds: Vec<BridgeCmd>,
     pub pads: HashMap<u8, Pad>,
     pub hud: String,
@@ -189,6 +194,24 @@ pub fn replay_frame(data: &[f32]) {
 #[wasm_bindgen]
 pub fn replay_stop() {
     with(|b| b.cmds.push(BridgeCmd::ReplayStop));
+}
+
+/// Spieler-Editor: Vorschau-Figur anzeigen ({"player": {...}, "kit": {...}}) oder mit "" ausblenden
+#[wasm_bindgen]
+pub fn preview(json: &str) {
+    with(|b| {
+        b.preview = if json.is_empty() { None } else { Some(json.to_string()) };
+        b.preview_gen = b.preview_gen.wrapping_add(1);
+    });
+}
+
+/// Vorschau drehen (Bogenmaß) und Gesicht heranzoomen
+#[wasm_bindgen]
+pub fn preview_view(yaw: f32, zoom: bool) {
+    with(|b| {
+        b.preview_yaw = yaw;
+        b.preview_zoom = zoom;
+    });
 }
 
 /// Neue Ladeschritte seit dem letzten Aufruf (JSON-Array von Texten)

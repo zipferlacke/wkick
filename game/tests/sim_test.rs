@@ -18,6 +18,7 @@ pub fn team_pub(id: &str, ovr: u8) -> TeamSetup {
             height: None,
             ovr: Some(ovr.saturating_sub((i / 11) as u8 * 4)),
             attr: None,
+            look: None,
         })
         .collect();
     let kit = Kit {

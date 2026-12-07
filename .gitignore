@@ -5,3 +5,4 @@ web/pkg/
 server/data/*.sqlite*
 server/config.php
 patches/
+.assets-src

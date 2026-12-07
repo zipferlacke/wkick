@@ -184,6 +184,38 @@ pub struct PlayerDef {
     /// einzelne Werte (Teilmenge erlaubt) – überschreiben die aus `ovr` abgeleiteten
     #[serde(default)]
     pub attr: Option<serde_json::Value>,
+    /// Aussehen für die gespielte Saison (aus `looks` im Datenpaket aufgelöst)
+    #[serde(default)]
+    pub look: Option<Look>,
+}
+
+/// Aussehen eines Spielers. Alle Felder optional – Fehlendes wird aus dem Namen abgeleitet.
+/// Im Datenpaket als zeitlich sortierte Liste `looks: [{ "from": "2014", … }, { "from": "2016", "hair_color": "…" }]`;
+/// spätere Einträge überschreiben nur die angegebenen Felder (z. B. gefärbte Haare).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Look {
+    /// Körpergröße in cm, Gewicht in kg
+    pub height: Option<f32>,
+    pub weight: Option<f32>,
+    /// Hautton: "1" (sehr hell) … "8" (sehr dunkel) oder Farbe "#rrggbb"
+    pub skin: Option<String>,
+    /// Gesichtstyp: european | african | asian | latin | arab
+    pub face: Option<String>,
+    /// Muskeln 0..1
+    pub build: Option<f32>,
+    /// bald | buzz | short | medium | long | afro | mohawk
+    pub hair_style: Option<String>,
+    pub hair_color: Option<String>,
+    /// none | stubble | full | mustache | goatee
+    pub beard: Option<String>,
+    pub beard_color: Option<String>,
+    /// Sommersprossen 0..1
+    pub freckles: Option<f32>,
+    /// short | long | auto (nach Wetter)
+    pub sleeves: Option<String>,
+    /// Schuhfarbe
+    pub boots: Option<String>,
 }
 
 impl PlayerDef {

@@ -14,6 +14,7 @@ import './screens/classic.js';
 import './screens/ingame.js';
 import './screens/online.js';
 import './screens/pause.js';
+import './screens/editor.js';
 
 async function boot() {
   const intro = splash(); // läuft parallel zum Laden

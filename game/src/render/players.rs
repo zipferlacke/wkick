@@ -52,11 +52,20 @@ fn spawn_match(
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     existing: Query<Entity, With<MatchEntity>>,
+    model: Res<super::humans::HumanModel>,
+    time: Res<Time>,
     mut gen: Local<u32>,
+    mut wait: Local<f32>,
 ) {
     if *gen == game.generation {
         return;
     }
+    // auf die Spielerfiguren warten (höchstens 20 s, sonst einfache Figuren)
+    if game.m.is_some() && !model.ready() && !model.failed && *wait < 20.0 {
+        *wait += time.delta_secs();
+        return;
+    }
+    *wait = 0.0;
     *gen = game.generation;
     for e in &existing {
         commands.entity(e).despawn();
@@ -171,6 +180,13 @@ fn spawn_match(
                         Name::new(format!("ring{}", slot)),
                     ));
                 }
+                if model.ready() {
+                    let squad = if p.team == 0 { &m.cfg.home } else { &m.cfg.away };
+                    if let Some(def) = squad.players.get(p.def_idx) {
+                        let look = super::humans::resolve_look(def, idx, &m.cfg.weather, (&k.shirt, &k.shorts, &k.socks));
+                        super::humans::spawn_human(root, &model, look);
+                    }
+                } else {
                 // Oberkörper (dreht sich mit für Lehnen)
                 root.spawn((
                     Transform::default(),
@@ -247,6 +263,7 @@ fn spawn_match(
                         ));
                     });
                 }
+                }
                 // Pfeil über dem Kopf des gesteuerten Spielers
                 root.spawn((
                     Mesh3d(shared.arrow.clone()),
@@ -303,7 +320,9 @@ fn animate_players(
         (With<Marker>, Without<PlayerVis>),
     >,
     children_q: Query<&Children>,
+    model: Res<super::humans::HumanModel>,
 ) {
+    let humans = model.ready();
     let Some(m) = game.view() else { return };
     let dt = time.delta_secs().min(0.1);
     let smooth = if game.smooth() {
@@ -327,7 +346,7 @@ fn animate_players(
         let speed = p.vel.length();
         let fwd = p.facing;
         let mut root_y = 0.0;
-        let mut tilt_fwd = (speed * 0.022).min(0.2); // nach vorne lehnen
+        let mut tilt_fwd = if humans { 0.0 } else { (speed * 0.022).min(0.2) }; // nach vorne lehnen
         let mut roll = 0.0;
         let swing_amp = (speed / 7.5).min(1.0) * 0.75;
         let ph = p.anim * 2.3;
@@ -343,7 +362,7 @@ fn animate_players(
                 leg_l = -0.2;
                 arm_l = -0.6;
                 arm_l_side = 0.8;
-                tilt_fwd = 0.12;
+                tilt_fwd = if humans { 0.0 } else { 0.12 };
             }
             PState::Tackle { .. } => {
                 leg_r = 1.1;
@@ -374,14 +393,14 @@ fn animate_players(
                 tilt_fwd = 0.0;
             }
             PState::Jump { .. } => {
-                root_y = p.z.max(0.35);
+                root_y = if humans { p.z.max(0.0) * 0.6 } else { p.z.max(0.35) };
                 arm_l_side = 0.9;
                 arm_r_side = -0.9;
                 leg_l = 0.25;
                 leg_r = -0.15;
             }
             PState::Celebrate { .. } => {
-                root_y = ((t * 7.0 + pv.idx as f32).sin()).abs() * 0.35;
+                root_y = if humans { 0.0 } else { ((t * 7.0 + pv.idx as f32).sin()).abs() * 0.35 };
                 arm_l_side = 2.6;
                 arm_r_side = -2.6;
             }

@@ -75,6 +75,9 @@ export const engine = {
   sceneReady() { return available ? !!call('scene_ready') : true; },
   snapshot() { return call('snapshot') || null; },
   replayStart() { call('replay_start'); },
+  /** Spieler-Editor: Figur zeigen ({ player, kit, weather }) oder mit null ausblenden */
+  preview(spec) { call('preview', spec ? JSON.stringify(spec) : ''); },
+  previewView(yaw, zoom) { call('preview_view', yaw, !!zoom); },
   replayFrame(f32) { if (available) wasm.replay_frame(f32); },
   replayStop() { call('replay_stop'); },
   applySnapshot(f32) { if (available) wasm.apply_snapshot(f32); },

@@ -173,3 +173,10 @@ cargo tauri build   # baut vorher automatisch das Spiel nach WebAssembly (script
 cargo tauri dev     # Entwicklung, schnellerer Debug-Build
 ```
 Die fertigen Pakete (.rpm/.deb/AppImage) liegen unter `src-tauri/target/release/bundle/`.
+
+## Spielerfiguren
+
+- Realistische Figur (MakeHuman-Körper, Mixamo-Skelett) mit echten Bewegungen aus Motion Capture (CMU): Stehen, Gehen, Joggen, Sprinten, Schuss (rechts/links), Sprung.
+- Trikot (kurz/lang), Hose, Stutzen, Schuhe, 7 Frisuren, 4 Bartarten, Sommersprossen, Körperform – je Spieler und Saison einstellbar (Spieler-Editor, Format in `docs/datenformat.md`).
+- Modell neu bauen: `scripts/assets/fetch_sources.sh` und `python3 scripts/assets/build_players.py` → `web/assets/players/player.glb`.
+- Entwickler (nativ): `WKICK_CPU=1` Computer gegen Computer, `WKICK_CLOSEUP=<Spieler>` Kamera nah am Spieler, `WKICK_PREVIEW=datei.json` Editor-Vorschau, `WKICK_SHOT=bild.png:10` Bildschirmfoto nach 10 s.

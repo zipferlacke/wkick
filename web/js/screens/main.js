@@ -28,6 +28,7 @@ register('main', {
       </div>
       <nav class="menu-list small">
         <button class="button" data-shape="full" data-go="data" data-key="m-data"><span class="msr">database</span> Teams &amp; Daten</button>
+        <button class="button" data-shape="full" data-go="editor" data-key="m-editor"><span class="msr">face</span> Spieler-Editor</button>
         <button class="button" data-shape="full" data-go="settings" data-key="m-settings"><span class="msr">settings</span> Einstellungen</button>
       </nav>
       <p class="hint">Menü: Pfeiltasten / WASD / Stick, Bestätigen = Enter, J, A · Zurück = Esc, L, B. Wer hier bestätigt, ist der <b>erste Controller</b>.</p>

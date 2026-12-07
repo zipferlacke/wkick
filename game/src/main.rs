@@ -21,6 +21,7 @@ fn demo_team(id: &str, shirt: &str, ovr: u8) -> TeamSetup {
             height: None,
             ovr: Some(ovr),
             attr: None,
+            look: None,
         })
         .collect();
     let kit = |c: &str| Kit {
@@ -73,14 +74,26 @@ fn main() {
         },
         seed: 42,
         difficulty: 0.5,
-        controllers: vec![ControllerAssign {
-            slot: 0,
-            team: 0,
-            assist: None,
-            hold_ball: None,
-        }],
+        // WKICK_CPU=1: Computer gegen Computer (zum Zuschauen/Testen)
+        controllers: if std::env::var("WKICK_CPU").is_ok() {
+            vec![]
+        } else {
+            vec![ControllerAssign {
+                slot: 0,
+                team: 0,
+                assist: None,
+                hold_ball: None,
+            }]
+        },
     };
-    wkick::bridge::start_match(&serde_json::to_string(&cfg).unwrap(), false)
-        .expect("Konfiguration");
+    // WKICK_PREVIEW=datei.json: nur die Editor-Vorschau einer Figur zeigen (kein Spiel)
+    if let Ok(f) = std::env::var("WKICK_PREVIEW") {
+        let json = std::fs::read_to_string(f).expect("Vorschau-Datei");
+        wkick::bridge::preview(&json);
+        wkick::bridge::preview_view(0.0, std::env::var("WKICK_ZOOM").is_ok());
+    } else {
+        wkick::bridge::start_match(&serde_json::to_string(&cfg).unwrap(), false)
+            .expect("Konfiguration");
+    }
     wkick::render::run(None);
 }

@@ -112,3 +112,51 @@ Alle `attr`-Namen von oben können als weitere Spalten dazukommen, außerdem `fo
 ## Hinweis zu echten Daten
 
 Vereinsnamen, Wappen, Trikots und Spielerbilder sind teils markenrechtlich geschützt. Spielerwerte aus Datenbanken wie Transfermarkt oder den EA-Ratings dürfen laut deren Nutzungsbedingungen nicht automatisiert übernommen werden. Für den privaten Gebrauch trägst du deine Daten selbst ein. Bitte veröffentliche keine Pakete mit fremden Marken.
+
+
+## Aussehen der Spieler (`people` + `looks`)
+
+Das Aussehen hängt nicht an der Saison-Liste, sondern an der **Person**. Im Datenpaket gibt es dafür einen
+Block `people` – eine Map von Spieler-ID → Person mit einer **zeitlich sortierten** Liste `looks`.
+Für eine Saison werden alle Einträge mit `from` ≤ Saison übereinandergelegt; spätere Einträge ändern nur die
+Felder, die sie enthalten (z. B. Haare ab 2019 blond gefärbt). Liegt die Saison vor dem ersten Eintrag, gilt der erste.
+
+```json
+{
+  "name": "Mein Paket",
+  "people": {
+    "erik-thiel": {
+      "name": "Erik Thiel",
+      "looks": [
+        { "from": "2014", "height": 186, "weight": 81, "face": "european", "skin": "2",
+          "hair_style": "short", "hair_color": "#5a3a20", "beard": "stubble", "boots": "#0a0a0a" },
+        { "from": "2019", "hair_color": "#e8d8a8", "beard": "full" },
+        { "from": "2022", "hair_style": "buzz" }
+      ]
+    }
+  },
+  "teams": [ { "seasons": [ { "season": "2019/20", "players": [ { "id": "erik-thiel", "name": "Erik Thiel", "pos": "ST" } ] } ] } ]
+}
+```
+
+Ohne `id` wird der Name als Schlüssel benutzt (klein, ohne Akzente, Leerzeichen → `-`: „Erik Thiel“ → `erik-thiel`).
+Ein `look`-Feld direkt am Spieler einer Saison überschreibt zusätzlich alles.
+
+| Feld | Werte | |
+|---|---|---|
+| `height`, `weight` | cm, kg | Größe skaliert die Figur, Gewicht/Größe steuert schlank ↔ kräftig |
+| `build` | 0 … 1 | Muskeln |
+| `face` | `european`, `latin`, `arab`, `african`, `asian` | Gesichts- und Körperform |
+| `skin` | `"1"` (sehr hell) … `"8"` (sehr dunkel) oder `"#rrggbb"` | |
+| `freckles` | 0 … 1 | Sommersprossen |
+| `hair_style` | `bald`, `buzz`, `short`, `medium`, `long`, `afro`, `mohawk` | |
+| `hair_color`, `beard_color` | `"#rrggbb"` | |
+| `beard` | `none`, `stubble`, `full`, `mustache`, `goatee` | |
+| `sleeves` | `auto` (nach Wetter), `short`, `long` | |
+| `boots` | `"#rrggbb"` | Schuhfarbe |
+
+Fehlende Felder leitet das Spiel aus dem Namen ab – jeder Spieler sieht ohne Angaben immer gleich aus.
+
+**Spieler-Editor** (Hauptmenü): Team, Saison und Spieler wählen, Werte mit links/rechts ändern, die Figur dreht
+sich mit LB/RB (Tastatur Q/E), Y (Tastatur I) zoomt aufs Gesicht. „Aussehen ab Saison“ wählt den Eintrag in der
+Zeitleiste. Gespeichert wird im Browser; „Eigene Änderungen exportieren“ lädt den `people`-Block als JSON herunter.

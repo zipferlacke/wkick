@@ -519,4 +519,24 @@
   }
   @keyframes sp-line { 0% { opacity: 0; transform: translate(-50%, -50%) rotate(-12deg) scaleX(0); } 30% { opacity: .9; } 100% { opacity: 0; transform: translate(-50%, -50%) rotate(-12deg) scaleX(1); } }
   @keyframes sp-tag { from { opacity: 0; letter-spacing: .8em; } to { opacity: 1; letter-spacing: .35em; } }
+
+  /* -------- Spieler-Editor */
+  .screen--editor-player { max-width: none; }
+  #ui:has(.screen--editor-player) { background: linear-gradient(90deg, rgb(5 10 15 / .85) 0, rgb(5 10 15 / .6) 30rem, transparent 42rem); }
+  .editor { display: grid; grid-template-columns: minmax(0, 28rem); height: 100%;
+    & .editor-panel { overflow-y: auto; max-height: calc(100vh - 4rem); display: grid; gap: .45rem; align-content: start;
+      & h3 { display: flex; align-items: center; gap: .5rem; margin: 0; & small { color: var(--wk-muted); font-weight: 400; } & svg { width: 2.2rem; height: 2.2rem; } }
+      & .stepper.set b { color: var(--wk-accent); }
+      & .swatch { display: inline-block; width: .9em; height: .9em; border-radius: 50%; vertical-align: -.1em; border: 1px solid rgb(255 255 255 / .4); }
+      & .pill { display: inline-block; padding: 0 .45rem; border-radius: 1rem; background: rgb(255 255 255 / .1); margin: 0 .15rem;
+        &.on { background: var(--wk-accent); color: #000; } }
+    }
+  }
+  .editor-pick { display: grid; gap: .5rem; max-width: 46rem; margin: 0 auto; width: 100%;
+    & .editor-players { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .35rem;
+      & .button { justify-content: flex-start; gap: .4rem; text-align: left;
+        & .num { min-width: 1.6rem; color: var(--wk-muted); } & small { margin-left: auto; color: var(--wk-muted); }
+        & .edited { color: var(--wk-accent); font-size: 1rem; } }
+    }
+  }
 }
