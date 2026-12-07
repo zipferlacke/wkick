@@ -86,8 +86,12 @@ async function renderScreen() {
   const c = current();
   const d = screens[c.name];
   const r = root();
-  r.replaceChildren();
-  c.el.innerHTML = await d.render(c.params);
+  const html = await d.render(c.params);
+  if (current() !== c) return;
+  // gleicher Bildschirm: Element bleibt im DOM → keine Einblend-Animation, kein Flackern
+  const fresh = c.el.parentNode !== r;
+  if (fresh) r.replaceChildren();
+  c.el.innerHTML = html;
   // Reiterleisten: Tastensymbole für vorher/nächster Reiter an die Enden
   c.el.querySelectorAll('.tabs').forEach((t) => {
     if (t.querySelector('.tab-glyph')) return;
@@ -95,7 +99,7 @@ async function renderScreen() {
     const last = [...t.querySelectorAll('[data-tab]')].pop();
     last?.insertAdjacentHTML('afterend', '<span class="glyph-slot tab-glyph" data-act="tabNext" data-for="lead"></span>');
   });
-  r.append(c.el);
+  if (fresh) r.append(c.el);
   r.hidden = false;
   if (d.mount) await d.mount(c.el, c.params);
   input.virtual = !!d.split;

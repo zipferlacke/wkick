@@ -19,7 +19,7 @@ register('main', {
       ${available ? '' : raw('<p class="card warn"><span class="msr">warning</span> 3D-Engine nicht gebaut – siehe README (scripts/build-web.sh). Menüs funktionieren trotzdem.</p>')}
       <div class="mode-tiles">
         <button class="mode-tile" data-mode="classic" data-key="m-classic" autofocus>
-          <span class="msr">groups</span><b>Klassisch</b><small>Gemeinsam an einem Gerät – gegeneinander oder zusammen gegen den Computer</small></button>
+          <span class="msr">groups</span><b>Klassisch</b><small>Allein oder gemeinsam an einem Gerät – gegeneinander oder zusammen gegen den Computer</small></button>
         <button class="mode-tile" data-mode="online" data-key="m-online">
           <span class="msr">wifi</span><b>Online</b><small>Gegen jemanden an einem anderen Rechner</small></button>
         <button class="mode-tile soon" data-mode="solo" data-key="m-solo">
@@ -63,6 +63,7 @@ register('settings', {
         <label>Kamera <select data-set="camera" class="select">${Object.entries(cams).map(([k, v]) => html`<option value="${k}" ${settings.camera === k ? 'selected' : ''}>${v}</option>`)}</select></label>
         <label>Grafikqualität <select data-set="quality" class="select">${['Niedrig', 'Mittel', 'Hoch'].map((v, i) => html`<option value="${i}" ${Number(settings.quality) === i ? 'selected' : ''}>${v}</option>`)}</select></label>
         <label>Lautstärke <input type="range" min="0" max="1" step="0.05" value="${audio.getVolume()}" data-volume></label>
+        <label>Musik <input type="range" min="0" max="1" step="0.05" value="${audio.getMusicVolume()}" data-music></label>
         <label>Spielername (online) <input type="text" data-set="playerName" value="${settings.playerName}" maxlength="24" placeholder="z. B. Florian"></label>
         <label>Lobby-Server (URL zu api.php) <input type="text" data-set="lobbyUrl" value="${settings.lobbyUrl}" placeholder="https://example.de/wkick/api.php"></label>
       </div>`;
@@ -86,6 +87,7 @@ register('settings', {
       engine.setQuality(Number(settings.quality));
     }));
     el.querySelector('[data-volume]')?.addEventListener('input', (e) => audio.setVolume(Number(e.target.value)));
+    el.querySelector('[data-music]')?.addEventListener('input', (e) => audio.setMusicVolume(Number(e.target.value)));
     if (settingsTab === 'rules') bindSettingsForm(el, matchSettings, (k, v) => { matchSettings[k] = v; saveMatchSettings(); });
     bindControls(el, () => rerender());
     el.querySelector('[data-reset-keys]')?.addEventListener('click', () => { input.resetBindings(); rerender(); });

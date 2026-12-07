@@ -123,11 +123,27 @@
     display: grid; grid-template-columns: repeat(3, 1fr); align-items: center; gap: .4rem; padding: .35rem; border-radius: .5rem;
     background: rgb(255 255 255 / .04); cursor: pointer; user-select: none;
     &.head { background: none; cursor: default; text-align: center; color: var(--wk-muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; padding: 0 .35rem; }
-    & .dev { grid-column: 2; text-align: center; padding: .4rem; border-radius: .4rem; background: rgb(255 255 255 / .08); font-size: .9rem;
-      &.pos-1 { grid-column: 1; background: color-mix(in srgb, var(--wk-accent) 45%, transparent); }
-      &.pos1 { grid-column: 3; background: rgb(80 140 255 / .5); }
+    & .dev { grid-column: 1 / -1; justify-self: center; width: calc((100% - .8rem) / 3); box-sizing: border-box; text-align: center; padding: .4rem;
+      border-radius: .4rem; background: rgb(255 255 255 / .08); font-size: .9rem;
+      transition: transform .18s ease-out, background-color .18s;
+      &.pos-1 { transform: translateX(calc(-100% - .4rem)); }
+      &.pos1 { transform: translateX(calc(100% + .4rem)); }
     }
   }
+  .device-list { display: grid; gap: .45rem; }
+  .add-device { max-width: 46rem; width: 100%; margin: 0 auto; box-sizing: border-box;
+    & summary { cursor: pointer; display: flex; align-items: center; gap: .4rem; font-weight: 600; padding: .2rem;
+      &:focus-visible { outline: 2px solid var(--wk-accent); border-radius: .4rem; }
+    }
+    & .add-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); margin-top: .6rem;
+      & h4 { margin: 0 0 .3rem; display: flex; gap: .35rem; align-items: center; }
+      & .button { margin-bottom: .4rem; }
+    }
+    & .waiting { display: flex; align-items: center; gap: .4rem; color: var(--wk-accent); margin: .4rem 0 0;
+      & .msr { animation: wk-pulse 1.4s ease-in-out infinite; }
+    }
+  }
+  @keyframes wk-pulse { 50% { opacity: .3; } }
 
   .team-grid { display: grid; gap: .5rem; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
     & .team-btn { justify-content: flex-start; text-align: left;
@@ -253,7 +269,9 @@
   .device-row .dev.lead { font-weight: 700; & small { background: #ffd93b; color: #000; border-radius: .3rem; padding: 0 .3rem; } }
   .device-row .dev.pos-1 { background: rgb(59 140 255 / .45) !important; }
   .device-row .dev.pos1 { background: rgb(255 74 74 / .45) !important; }
-  .sides-summary { text-align: center; color: var(--wk-muted); & b { color: var(--wk-text); } }
+  .sides-summary { text-align: center; color: var(--wk-muted); & b { color: var(--wk-text); }
+    & .pill { margin-left: .4rem; padding: .1rem .5rem; border-radius: 1rem; background: rgb(255 217 59 / .18); color: #ffd93b; font-size: .8rem; }
+  }
   .warn { color: #ffc14a; }
   .center { text-align: center; }
 

@@ -11,9 +11,12 @@ export const ACTION_LABELS = {
 const DEFAULT_KEYS = {
   kb1: { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', pass: 'KeyJ', shoot: 'KeyK', lob: 'KeyL', through: 'KeyI',
          sprint: 'ShiftLeft', switch: 'KeyQ', finesse: 'KeyE', skill: 'KeyF', pause: 'Escape' },
-  kb2: { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', pass: 'Numpad1', shoot: 'Numpad2', lob: 'Numpad3',
-         through: 'Numpad5', sprint: 'Numpad0', switch: 'Numpad4', finesse: 'Numpad6', skill: 'Numpad8', pause: 'Backspace' },
+  // Laptop-tauglich (kein Ziffernblock nötig); Ziffernblock geht zusätzlich (NUMPAD_ALT)
+  kb2: { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', pass: 'Period', shoot: 'Slash', lob: 'Semicolon',
+         through: 'Quote', sprint: 'ShiftRight', switch: 'Comma', finesse: 'BracketLeft', skill: 'Backslash', pause: 'Backspace' },
 };
+// zusätzliche Tasten für Tastatur 2, falls ein Ziffernblock vorhanden ist
+const NUMPAD_ALT = { Numpad1: 'pass', Numpad2: 'shoot', Numpad3: 'lob', Numpad5: 'through', Numpad0: 'sprint', Numpad4: 'switch', Numpad6: 'finesse', Numpad8: 'skill' };
 // Profile für Controller (Knopf-Nummern nach Standard-Gamepad-Layout:
 // 0 unten (A/✕), 1 rechts (B/○), 2 links (X/□), 3 oben (Y/△), 4 LB, 5 RB, 6 LT, 7 RT)
 export const PAD_PROFILES = {
@@ -122,6 +125,13 @@ export class Input extends EventTarget {
       return;
     }
     if (down) this.keys.add(e.code); else this.keys.delete(e.code);
+    if (this.mode === 'game' && NUMPAD_ALT[e.code]) {
+      e.preventDefault();
+      const dev = this.devices.get('kb2');
+      dev.lastActive = performance.now();
+      if (down && !e.repeat) { const i = ACTIONS.indexOf(NUMPAD_ALT[e.code]); dev.presses[i] = (dev.presses[i] + 1) % 256; }
+      return;
+    }
     if (this.mode === 'game') {
       // im Spiel: Tasten nicht an den Browser weitergeben (Scrollen etc.)
       for (const id of ['kb1', 'kb2']) {
@@ -149,6 +159,10 @@ export class Input extends EventTarget {
       const b = this.bindings[id];
       const m = { [b.up]: 'up', [b.down]: 'down', [b.left]: 'left', [b.right]: 'right', [b.pass]: 'confirm', [b.lob]: 'back', [b.switch]: 'tabPrev', [b.finesse]: 'tabNext' };
       if (m[e.code]) { nav = m[e.code]; dev = id; break; }
+    }
+    if (!nav && NUMPAD_ALT[e.code]) {
+      nav = { pass: 'confirm', lob: 'back', switch: 'tabPrev', finesse: 'tabNext' }[NUMPAD_ALT[e.code]] || null;
+      if (nav) dev = 'kb2';
     }
     // Pfeile gehören zu Tastatur 2, Buchstaben nicht beim Tippen
     if (typing && dev && !e.code.startsWith('Arrow') && !e.code.startsWith('Numpad')) { nav = null; dev = null; }
@@ -181,6 +195,7 @@ export class Input extends EventTarget {
       d.mv = [x, y];
       d.held = 0;
       ACTIONS.forEach((a, i) => { if (k(b[a])) d.held |= 1 << i; });
+      if (id === 'kb2') for (const [code, a] of Object.entries(NUMPAD_ALT)) if (k(code)) d.held |= 1 << ACTIONS.indexOf(a);
     }
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     for (const gp of pads) {

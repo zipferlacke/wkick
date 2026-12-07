@@ -26,7 +26,10 @@ export function family(device) {
 /** Anzeigename einer Taste (KeyJ → J, ArrowUp → ↑ …) */
 export function keyLabel(code = '') {
   const map = { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Escape: 'Esc', Backspace: '⌫', Enter: '↵', Space: 'Leertaste',
-    ShiftLeft: 'Shift', ShiftRight: 'Shift ⇧', ControlLeft: 'Strg', ControlRight: 'Strg ⇧', AltLeft: 'Alt', Tab: 'Tab', NumpadAdd: 'Num +', NumpadEnter: 'Num ↵' };
+    ShiftLeft: 'Shift', ShiftRight: 'Shift ⇧', ControlLeft: 'Strg', ControlRight: 'Strg ⇧', AltLeft: 'Alt', Tab: 'Tab', NumpadAdd: 'Num +', NumpadEnter: 'Num ↵',
+    // deutsche Tastatur (physische Codes)
+    Period: '.', Comma: ',', Slash: '-', Semicolon: 'Ö', Quote: 'Ä', BracketLeft: 'Ü', BracketRight: '+', Backslash: '#',
+    Minus: 'ß', Equal: '´', Backquote: '^', IntlBackslash: '<' };
   if (map[code]) return map[code];
   return code.replace(/^Key/, '').replace(/^Digit/, '').replace(/^Numpad/, 'Num ');
 }

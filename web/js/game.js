@@ -41,6 +41,7 @@ export async function startMatch(cfg, { mode = 'local', assignments = [], sessio
   engine.startMatch(cfg, mode === 'guest');
   if (mode !== 'guest') engine.setPaused(true);
   engine.setIntro(true);
+  audio.music('intro');
   await intro(cfg);
   await matchLoader(engine, cfg, waitFor);
   if (!match.active) return; // abgebrochen
@@ -49,6 +50,7 @@ export async function startMatch(cfg, { mode = 'local', assignments = [], sessio
   match.loading = false;
   hud.mount([cfg.home, cfg.away]);
   input.mode = 'game';
+  audio.music(null);
   audio.crowdStart();
   audio.whistle('short');
 }
@@ -58,6 +60,7 @@ export function stopMatch() {
   engine.endMatch();
   hud.unmount();
   audio.crowdStop();
+  audio.music('menu');
   input.mode = 'menu';
   if (match.session) { match.session.close(); match.session = null; }
 }

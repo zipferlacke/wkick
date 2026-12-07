@@ -52,48 +52,94 @@ const ownerNames = (s) => control.owners[s].map(devName).join(' + ');
 
 // ------------------------------------------------------------------ 1. Seiten
 
+// Tastaturen erscheinen erst, wenn sie benutzt oder hinzugefügt werden; Controller sobald verbunden.
+const joined = new Set();
+function visibleDevices() {
+  return orderedDevices().filter((d) => d === control.lead || d.startsWith('gp') || joined.has(d) || (deviceSide.get(d) ?? 0) !== 0);
+}
+const devIcon = (id) => (id.startsWith('kb') ? 'keyboard' : 'sports_esports');
+
+function deviceRow(id) {
+  const s = deviceSide.get(id) ?? 0;
+  return html`<div class="device-row" data-dev="${id}" data-key="dev-${id}">
+    <span class="dev pos${s} ${id === control.lead ? 'lead' : ''}">
+      <span class="msr">${devIcon(id)}</span> ${devName(id)}${id === control.lead ? raw(' <small>1.</small>') : ''}</span></div>`;
+}
+
 register('classic-sides', {
   render: () => {
-    const devs = orderedDevices();
     if (!deviceSide.has(control.lead)) deviceSide.set(control.lead, -1);
+    const devs = visibleDevices();
+    const kbFree = ['kb1', 'kb2'].filter((k) => !devs.includes(k));
     return html`<h2><span class="msr">sports_esports</span> Wer spielt auf welcher Seite?</h2>
-      <p class="hint">Jeder schiebt sein Gerät mit links / rechts auf eine Seite. Eine leere Seite spielt der Computer.
-        Zwei Geräte auf einer Seite spielen zusammen. Weiter mit Bestätigen am <b>ersten Controller</b> (${devName(control.lead)}).</p>
+      <p class="hint">Jeder schiebt sein Gerät mit links / rechts auf eine Seite. Eine leere Seite spielt der Computer –
+        <b>allein</b> einfach auf „Heim“ lassen und weiter. Zwei Geräte auf einer Seite spielen zusammen.
+        Weiter mit Bestätigen am <b>ersten Controller</b> (${devName(control.lead)}).</p>
       <div class="sides card">
         <div class="sides-head"><span><span class="msr">home</span> Heim</span><span>–</span><span><span class="msr">flight</span> Gast</span></div>
-        ${devs.map((id) => {
-          const s = deviceSide.get(id) ?? 0;
-          return html`<div class="device-row" data-dev="${id}" data-key="dev-${id}">
-            <span class="dev pos${s} ${id === control.lead ? 'lead' : ''}">
-              <span class="msr">${id.startsWith('kb') ? 'keyboard' : 'sports_esports'}</span> ${devName(id)}${id === control.lead ? raw(' <small>1.</small>') : ''}</span></div>`;
-        })}
-        <p class="hint">Neuen Controller anschließen und eine Taste drücken – er erscheint hier.</p>
+        <div class="device-list">${devs.map((id) => raw(deviceRow(id)))}</div>
       </div>
       <div class="sides-summary">${raw(summary())}</div>
+      <details class="card add-device" data-key="add-dev">
+        <summary><span class="msr">add_circle</span> Spieler hinzufügen</summary>
+        <div class="add-grid">
+          <div>
+            <h4><span class="msr">sports_esports</span> Controller</h4>
+            <p class="hint"><b>USB:</b> einstecken. <b>Bluetooth:</b> zuerst in den System-Einstellungen koppeln
+              (Xbox: Pair-Taste oben halten · PlayStation: PS + Share halten · Switch Pro: Sync-Taste).</p>
+            <p class="hint">Danach <b>eine Taste am Controller drücken</b> – er erscheint oben automatisch.</p>
+            <p class="waiting"><span class="msr">bluetooth_searching</span> Warte auf Controller …</p>
+          </div>
+          <div>
+            <h4><span class="msr">keyboard</span> Zweiter Spieler an der Tastatur</h4>
+            ${kbFree.map((k) => raw(html`<button class="button" data-shape="full" data-join="${k}" data-key="join-${k}"><span class="msr">person_add</span> ${devName(k)}</button>`))}
+            ${kbFree.length ? raw('<p class="hint">Tastatur 2: Pfeile bewegen, Aktionen auf . - Ö Ä , Ü # (oder Ziffernblock).</p>') : raw('<p class="hint">Beide Tastatur-Spieler sind dabei.</p>')}
+          </div>
+        </div>
+      </details>
       <div class="wk-row">
         <button class="button hightlight" data-next autofocus>Weiter <span class="glyph-slot" data-act="confirm" data-for="lead"></span></button>
       </div>
       ${raw(legend([['back', 'Zurück', 'data-back'], ['nav', 'Eigenes Gerät verschieben']]))}`;
   },
   mount(el) {
-    el.querySelectorAll('[data-dev]').forEach((r) => r.addEventListener('click', (e) => {
+    el.querySelector('.device-list').addEventListener('click', (e) => {
+      const r = e.target.closest('[data-dev]');
+      if (!r) return;
       const rect = r.getBoundingClientRect();
       stepDevice(r.dataset.dev, e.clientX < rect.left + rect.width / 2 ? -1 : 1);
+    });
+    el.querySelectorAll('[data-join]').forEach((b) => b.addEventListener('click', () => {
+      joined.add(b.dataset.join);
+      rerender();
     }));
     el.querySelector('[data-back]')?.addEventListener('click', () => back());
     el.querySelector('[data-next]').addEventListener('click', nextFromSides);
+    this._n = visibleDevices().join();
     this._devTimer = setInterval(() => {
-      const n = input.list().length;
+      const n = visibleDevices().join();
       if (n !== this._n) { this._n = n; rerender(); }
-    }, 1000);
+    }, 500);
   },
   unmount() { clearInterval(this._devTimer); },
   // Jedes Gerät bewegt nur sich selbst; Bestätigen/Zurück nur der erste Controller
   onNav({ dir, device }) {
+    if (device && device !== 'mouse' && !visibleDevices().includes(device)) {
+      joined.add(device); // unbekanntes Gerät meldet sich → anzeigen
+      this._n = visibleDevices().join();
+      rerender();
+      if (dir !== 'left' && dir !== 'right') return true;
+    }
     if (dir === 'left' || dir === 'right') { stepDevice(device, dir === 'left' ? -1 : 1); return true; }
     if (device !== control.lead) return true;
-    if (dir === 'confirm') { nextFromSides(); return true; }
+    if (dir === 'confirm') {
+      const f = document.activeElement;
+      if (f?.matches?.('[data-join], summary')) { f.click(); return true; }
+      nextFromSides();
+      return true;
+    }
     if (dir === 'back') { back(); return true; }
+    if (dir === 'up' || dir === 'down') return false; // normale Fokus-Navigation (Hinzufügen-Bereich)
     return true;
   },
 });
@@ -103,14 +149,23 @@ function summary() {
   const h = on(-1), g = on(1);
   if (!h.length && !g.length) return '<p class="warn">Mindestens ein Gerät muss auf einer Seite stehen.</p>';
   const txt = (arr) => (arr.length ? arr.map(devName).join(' + ') : 'Computer');
-  return html`<p><b>Heim:</b> ${txt(h)} &nbsp; · &nbsp; <b>Gast:</b> ${txt(g)}</p>`;
+  const solo = h.length + g.length === 1 ? ' <span class="pill">allein gegen den Computer</span>' : '';
+  return html`<p><b>Heim:</b> ${txt(h)} &nbsp; · &nbsp; <b>Gast:</b> ${txt(g)}${raw(solo)}</p>`;
 }
 
+/** Gerät verschieben – nur die betroffene Zeile ändern (kein Neuaufbau → kein Flackern) */
 function stepDevice(id, d) {
   if (!id || id === 'mouse') return;
   const cur = deviceSide.get(id) ?? 0;
-  deviceSide.set(id, Math.max(-1, Math.min(1, cur + d)));
-  rerender();
+  const nxt = Math.max(-1, Math.min(1, cur + d));
+  if (nxt === cur) return;
+  deviceSide.set(id, nxt);
+  const chip = document.querySelector(`.screen--classic-sides [data-dev="${CSS.escape(id)}"] .dev`);
+  const sum = document.querySelector('.screen--classic-sides .sides-summary');
+  if (!chip || !sum) { rerender(); return; }
+  chip.classList.remove('pos-1', 'pos0', 'pos1');
+  chip.classList.add(`pos${nxt}`);
+  sum.innerHTML = summary();
 }
 
 function nextFromSides() {

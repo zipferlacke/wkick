@@ -76,17 +76,20 @@ Bei Controllern bewegt der Stick bzw. das Steuerkreuz den Cursor, A bestätigt, 
 | Aktion | Controller | Tastatur 1 | Tastatur 2 |
 |---|---|---|---|
 | Laufen | linker Stick / Steuerkreuz | WASD | Pfeiltasten |
-| Pass (halten = weiter) | A | J | Num 1 |
-| Schuss (halten = Kraft) | X | K | Num 2 |
-| Flanke / Lupfer | B | L | Num 3 |
-| Steilpass | Y | I | Num 5 |
-| Sprint (Ball weiter vorlegen) | RT | Shift | Num 0 |
-| Spielerwechsel | LB | Q | Num 4 |
-| Effet (Schlenzer, angeschnittene Pässe) | RB | E | Num 6 |
-| Trick: Stick zurück = Ball zurückziehen, ohne Stick = hochhalten | LT | F | Num 8 |
+| Pass (halten = weiter) | A | J | . (oder Num 1) |
+| Schuss (halten = Kraft) | X | K | - (oder Num 2) |
+| Flanke / Lupfer | B | L | Ö (oder Num 3) |
+| Steilpass | Y | I | Ä (oder Num 5) |
+| Sprint (Ball weiter vorlegen) | RT | Shift | Shift rechts (oder Num 0) |
+| Spielerwechsel | LB | Q | , (oder Num 4) |
+| Effet (Schlenzer, angeschnittene Pässe) | RB | E | Ü (oder Num 6) |
+| Trick: Stick zurück = Ball zurückziehen, ohne Stick = hochhalten | LT | F | # (oder Num 8) |
 | Abwehr: Tackling / Grätsche / Mitspieler presst | B / X / Y | L / K / I | |
 | Pause | Start | Esc | Rücktaste |
 
+- **Tastatur 2** funktioniert ohne Ziffernblock (Laptop); hat die Tastatur einen, gehen dessen Tasten zusätzlich.
+- **Spieler hinzufügen:** auf dem Seiten-Bildschirm unter „Spieler hinzufügen“ – Controller per USB/Bluetooth verbinden und eine Taste drücken, oder Tastatur 2 dazunehmen. Allein spielen: eigenes Gerät auf „Heim“ lassen, Gast spielt der Computer.
+- **Musik:** eingebaute synthetische Menü- und Intro-Musik; eigene Dateien über `web/audio/music.json`.
 - **Tastenbelegung:** frei änderbar unter *Einstellungen → Tastenbelegung*.
 - **Passhilfe:** je Gerät unter *Einstellungen → Controller* einstellbar (manuell, halb, voll).
 - **Menüs:** komplett mit Controller oder Pfeiltasten bedienbar. Enter/A wählt aus, Esc/B geht zurück, Q/E bzw. LB/RB wechseln die Reiter.

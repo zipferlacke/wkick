@@ -5,6 +5,7 @@ import * as data from './data.js';
 import { banner } from './wuefl.js';
 import { input } from './input.js';
 import { bootLoader } from './loading.js';
+import * as audio from './audio.js';
 import './screens/main.js';
 import './screens/team.js';
 import './screens/setup.js';
@@ -35,6 +36,12 @@ async function boot() {
   await new Promise((r) => setTimeout(r, 350));
   await L.close();
   ui.show('main');
+  // Musik: sofort versuchen (Tauri erlaubt das meist), sonst bei der ersten Eingabe
+  audio.music('menu');
+  audio.unlockAndPlay();
+  const go = () => audio.unlockAndPlay();
+  for (const ev of ['keydown', 'pointerdown', 'touchstart']) window.addEventListener(ev, go, { capture: true });
+  input.addEventListener('nav', go);
   input.addEventListener('device', (e) => {
     if (e.detail.connected) banner(`Controller verbunden: ${e.detail.name}`, 'success', 2500);
   });
