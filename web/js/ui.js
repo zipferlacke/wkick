@@ -67,7 +67,7 @@ export async function show(name, params = {}, { replace = false } = {}) {
   if (prev && screens[prev.name].unmount) screens[prev.name].unmount(prev.el);
   if (replace) stack.pop();
   const el = document.createElement('section');
-  el.className = `screen screen--${name}`;
+  el.className = `screen screen--${name}${screens[name]?.split ? ' is-split' : ''}`;
   stack.push({ name, params, el });
   cursors.clear();
   await renderScreen();
