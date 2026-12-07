@@ -2,6 +2,7 @@
 // Schusskraft, Radar und Ereignis-Ticker.
 import { esc } from './wuefl.js';
 import * as ctlhelp from './ctlhelp.js';
+import { settings } from './state.js';
 
 const SLOT_COLORS = ['#3b8cff', '#ff4a4a', '#4cf06b', '#ffd93b'];
 let el = null;
@@ -31,6 +32,7 @@ export function mount(teams) {
     <div class="hud-interrupt" id="hud-interrupt" hidden></div>`;
   el.hidden = false;
   radar = document.getElementById('hud-radar');
+  radar.hidden = settings.radar === 'off';
   ctlhelp.mount();
   ticker = document.getElementById('hud-ticker');
 }
@@ -85,8 +87,24 @@ export function showTicker(text, ms = 2500) {
 }
 
 /** Radar aus dem Snapshot (Float32Array, Layout wie sim/snapshot.rs) */
+/** Teamfarbe, die auf dem grünen Radar sichtbar bleibt (sonst Weiß/Schwarz) */
+function dotColor(t) {
+  const c = colors[t] || '#fff';
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(c);
+  if (!m) return c;
+  const [r, g, b] = [m[1], m[2], m[3]].map((h) => parseInt(h, 16));
+  const greenish = g > r + 30 && g > b + 10;
+  const dark = r + g + b < 120;
+  if (greenish) return t === 0 ? '#ffffff' : '#ffd93b';
+  if (dark) return t === 0 ? '#dddddd' : '#ffd93b';
+  return c;
+}
+
+/** Radar ein-/ausblenden */
+export function setRadar(on) { if (radar) radar.hidden = !on; }
+
 export function drawRadar(snap, controllers = []) {
-  if (!radar || !snap || snap.length < 24) return;
+  if (!radar || radar.hidden || !snap || snap.length < 24) return;
   const g = radar.getContext('2d');
   const W = radar.width, H = radar.height;
   const sx = (x) => (x + 52.5) / 105 * (W - 8) + 4;
@@ -99,17 +117,21 @@ export function drawRadar(snap, controllers = []) {
   g.strokeRect(4, 4, W - 8, H - 8);
   g.beginPath(); g.moveTo(W / 2, 4); g.lineTo(W / 2, H - 4); g.stroke();
   g.beginPath(); g.arc(W / 2, H / 2, 9.15 / 68 * (H - 8), 0, Math.PI * 2); g.stroke();
-  const active = new Set(controllers.map((c) => c.active));
+  const active = new Map(controllers.map((c) => [c.active, c.slot]));
   const n = snap[23];
   for (let k = 0; k < n; k++) {
     const o = 24 + k * 12;
     const idx = snap[o];
     const t = teamOf.get(idx) ?? 0;
-    g.fillStyle = colors[t] || '#fff';
+    const x = sx(snap[o + 1]), y = sy(snap[o + 2]);
+    const me = active.has(idx);
+    g.fillStyle = dotColor(t);
     g.beginPath();
-    g.arc(sx(snap[o + 1]), sy(snap[o + 2]), active.has(idx) ? 4 : 2.6, 0, Math.PI * 2);
+    g.arc(x, y, me ? 4.6 : 3.3, 0, Math.PI * 2);
     g.fill();
-    if (active.has(idx)) { g.strokeStyle = '#fff'; g.stroke(); }
+    g.lineWidth = me ? 2 : 1;
+    g.strokeStyle = me ? SLOT_COLORS[active.get(idx)] || '#fff' : 'rgba(0,0,0,.7)';
+    g.stroke();
   }
   g.fillStyle = '#fff';
   g.beginPath(); g.arc(sx(snap[12]), sy(snap[13]), 2.2, 0, Math.PI * 2); g.fill();

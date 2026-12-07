@@ -7,6 +7,8 @@ import { legend } from '../hints.js';
 import { input } from '../input.js';
 import { openTeamView, setLiveOwners } from './classic.js';
 import * as replay from '../replay.js';
+import { settings, saveSettings } from '../state.js';
+import * as hud from '../hud.js';
 
 register('pause', {
   access: 'any',
@@ -23,6 +25,7 @@ register('pause', {
         <button class="button" data-shape="full" data-act="settings" data-key="p-settings"><span class="msr">tune</span> Einstellungen &amp; Steuerung</button>
         <button class="button" data-shape="full" data-act="highlights" data-key="p-hl" ${n ? '' : 'disabled'}><span class="msr">movie</span> Highlights ansehen ${n ? `(${n})` : '– noch keine'}</button>
         <button class="button" data-shape="full" data-act="stats" data-key="p-stats"><span class="msr">bar_chart</span> Statistik</button>
+        <button class="button" data-shape="full" data-act="radar" data-key="p-radar"><span class="msr">radar</span> Radar ${settings.radar === 'off' ? 'einblenden' : 'ausblenden'}</button>
         <button class="button" data-shape="full" data-act="quit" data-key="p-quit"><span class="msr">logout</span> Spiel beenden</button>
       </nav>
       ${raw(legend([['back', 'Fortsetzen', 'data-act="resume"'], ['nav', 'Bewegen'], ['confirm', 'Auswählen']]))}
@@ -39,6 +42,12 @@ register('pause', {
         case 'settings': openTeamView('settings'); break;
         case 'highlights': show('highlights'); break;
         case 'stats': show('stats'); break;
+        case 'radar':
+          settings.radar = settings.radar === 'off' ? 'on' : 'off';
+          saveSettings();
+          hud.setRadar(settings.radar !== 'off');
+          rerender();
+          break;
         case 'quit':
           if (await confirm('Spiel beenden?', 'Das laufende Spiel wird abgebrochen.', 'Beenden', 'Weiterspielen', 'warning')) {
             stopMatch();

@@ -578,17 +578,24 @@
     &.on { opacity: 1; transform: translate(-50%, 0); }
   }
 
-  /* -------- Schnellwechsel */
-  .hud-quicksub { position: absolute; top: 4.2rem; right: .8rem; display: grid; gap: .5rem; pointer-events: none;
-    &[hidden] { display: none; }
+  /* -------- Schnellwechsel: Heim links, Gast rechts */
+  .hud-quicksub { position: absolute; inset: 0; pointer-events: none; }
+  .qs-side { position: absolute; top: 4.4rem; display: grid; gap: .5rem;
+    &.left { left: .8rem; } &.right { right: .8rem; }
   }
   .qs-card { min-width: 15rem; padding: .55rem .75rem; border-radius: .6rem; background: rgb(8 12 18 / .78); color: #fff;
-    animation: qs-pop .25s cubic-bezier(.2, 1.5, .4, 1); border-left: 3px solid #ffd93b;
+    border-left: 3px solid #ffd93b; transition: transform .3s, opacity .3s;
+    .left > & { animation: qs-in-l .35s cubic-bezier(.2, 1.4, .4, 1); }
+    .right > & { animation: qs-in-r .35s cubic-bezier(.2, 1.4, .4, 1); border-left: 0; border-right: 3px solid #ffd93b; }
+    &.out { opacity: 0; .left > & { transform: translateX(-120%); } .right > & { transform: translateX(120%); } }
     & b { display: flex; align-items: center; gap: .3rem; margin-bottom: .3rem; }
-    & .qs-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 .6rem; font-size: .85rem; padding: .15rem 0;
-      & .off { color: #ff8a8a; } & .on { color: #7dff9a; } & small { grid-column: 1 / -1; color: rgb(255 255 255 / .6); font-size: .7rem; } }
-    & .qs-key { margin-top: .35rem; display: flex; align-items: center; gap: .35rem; font-size: .8rem; }
+    & .qs-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 .6rem; font-size: .9rem; padding: .15rem 0;
+      & .off { color: #ff8a8a; } & .on { color: #7dff9a; } & small { grid-column: 1 / -1; color: rgb(255 255 255 / .65); font-size: .72rem; } }
+    & .qs-key { margin-top: .4rem; display: flex; gap: .9rem; align-items: center; font-size: .8rem;
+      & span { display: inline-flex; align-items: center; gap: .3rem; } }
   }
+  @keyframes qs-in-l { from { transform: translateX(-120%); opacity: 0; } }
+  @keyframes qs-in-r { from { transform: translateX(120%); opacity: 0; } }
   @keyframes qs-pop { from { transform: scale(.6) translateX(2rem); opacity: 0; } }
 
   /* -------- Spielunterbrechung */

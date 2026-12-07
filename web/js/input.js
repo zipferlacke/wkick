@@ -26,9 +26,10 @@ export const PAD_PROFILES = {
   custom: { name: 'Eigene Belegung', map: null },
 };
 const PAUSE_BUTTON = 9;
-export const QUICK_BUTTON = 8;
-/** Schnellwechsel-Taste der Tastaturen */
-export const QUICK_KEYS = { kb1: 'Tab', kb2: 'Enter' };
+/** Schnellwechsel: annehmen bzw. Vorschlag anfordern / ablehnen */
+export const QUICK_BUTTON = 8; // View / Share / −
+export const QUICK_DECLINE_BUTTON = 11; // rechter Stick drücken (R3)
+export const QUICK_KEYS = { kb1: { accept: 'Digit1', decline: 'Digit2' }, kb2: { accept: 'Enter', decline: 'BracketRight' } };
 const loadPads = () => { try { return JSON.parse(localStorage.getItem('wkick.pads') || '{}'); } catch { return {}; } };
 
 export const DEVICE_NAMES = { kb1: 'Tastatur 1 (WASD)', kb2: 'Tastatur 2 (Pfeile)' };
@@ -135,10 +136,11 @@ export class Input extends EventTarget {
       if (down && !e.repeat) { const i = ACTIONS.indexOf(NUMPAD_ALT[e.code]); dev.presses[i] = (dev.presses[i] + 1) % 256; }
       return;
     }
-    if (this.mode === 'game' && down && !e.repeat && (e.code === 'Tab' || e.code === 'Enter' || e.code === 'NumpadEnter')) {
-      e.preventDefault();
-      this.emit('quick', { device: e.code === 'Tab' ? 'kb1' : 'kb2' });
-      return;
+    if (this.mode === 'game' && down && !e.repeat) {
+      for (const [dev, q] of Object.entries(QUICK_KEYS)) {
+        const kind = e.code === q.accept || (dev === 'kb2' && e.code === 'NumpadEnter') ? 'accept' : e.code === q.decline ? 'decline' : null;
+        if (kind) { e.preventDefault(); this.emit('quick', { device: dev, kind }); return; }
+      }
     }
     if (this.mode === 'game') {
       // im Spiel: Tasten nicht an den Browser weitergeben (Scrollen etc.)
@@ -243,8 +245,11 @@ export class Input extends EventTarget {
       d.pausePressed = pause;
       // Schnellwechsel bestätigen: View / Share / − (Knopf 8)
       const quick = btn(QUICK_BUTTON);
-      if (quick && !d.quickPressed && this.mode === 'game') this.emit('quick', { device: id });
+      if (quick && !d.quickPressed && this.mode === 'game') this.emit('quick', { device: id, kind: 'accept' });
       d.quickPressed = quick;
+      const dec = btn(QUICK_DECLINE_BUTTON);
+      if (dec && !d.declinePressed && this.mode === 'game') this.emit('quick', { device: id, kind: 'decline' });
+      d.declinePressed = dec;
       if (d.held || mag > 0.3) d.lastActive = now;
       if (this.mode === 'menu') this.gamepadNav(gp, id, x, y, btn, now);
     }
