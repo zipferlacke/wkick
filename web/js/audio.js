@@ -286,6 +286,8 @@ export async function music(name) {
   }
   if (!name) return;
   const g = ctx.createGain();
+  g.gain.setValueAtTime(0, ctx.currentTime);
+  g.gain.linearRampToValueAtTime(1, ctx.currentTime + 1.5); // sanft einblenden
   g.connect(bus());
   const me = { name, gain: g, stop: () => {} };
   track = me;
@@ -305,4 +307,119 @@ export async function unlockAndPlay() {
   ensure();
   if (ctx.state === 'suspended') { try { await ctx.resume(); } catch { /* */ } }
   if (ctx.state === 'running' && wanted && track?.name !== wanted) music(wanted);
+}
+
+// ------------------------------------------------------------------ Erkennungsmelodie
+// „WKick-Jingle“: A – D – E – A↑ über G → D (IV → I, Aufbruch), Hall, Glitzern am Schluss.
+// Zeitpunkte (s) für die Animation:
+export const JINGLE = { notes: [0, 0.16, 0.32, 0.58], hit: 0.58, resolve: 1.45, end: 3.4 };
+
+function reverb(c, sec = 2.6) {
+  const conv = c.createConvolver();
+  const len = Math.floor(c.sampleRate * sec);
+  const b = c.createBuffer(2, len, c.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = b.getChannelData(ch);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 2.6;
+  }
+  conv.buffer = b;
+  return conv;
+}
+
+/** Melodie in ein beliebiges Ziel spielen (auch OfflineAudioContext). t0 = Startzeit. */
+export function renderJingle(c, out, t0) {
+  const dry = c.createGain(); dry.gain.value = 0.8; dry.connect(out);
+  const rv = reverb(c); const wet = c.createGain(); wet.gain.value = 0.45;
+  rv.connect(wet).connect(out);
+  const send = (node) => { node.connect(dry); node.connect(rv); };
+  const hz = (n) => 440 * 2 ** ((n - 69) / 12);
+
+  const tone = (t, n, len, { type = 'sawtooth', vol = 0.05, cutoff = 2000, attack = 0.02, release = 0.3, detune = 8, sweep = 0 } = {}) => {
+    const g = c.createGain(), f = c.createBiquadFilter();
+    f.type = 'lowpass'; f.frequency.setValueAtTime(cutoff, t); f.Q.value = 0.8;
+    if (sweep) f.frequency.linearRampToValueAtTime(cutoff + sweep, t + len);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol, t + attack);
+    g.gain.setValueAtTime(vol, t + Math.max(attack, len - release));
+    g.gain.linearRampToValueAtTime(0, t + len);
+    f.connect(g); send(g);
+    for (const d of detune ? [-detune, 0, detune] : [0]) {
+      const o = c.createOscillator(); o.type = type; o.frequency.value = hz(n); o.detune.value = d;
+      o.connect(f); o.start(t); o.stop(t + len + 0.05);
+    }
+  };
+  // Glocke: Sinus + Oberton, kurz angeschlagen
+  const bell = (t, n, vol = 0.12, len = 1.2) => {
+    for (const [mul, v] of [[1, 1], [2, 0.35], [3.01, 0.15]]) {
+      const o = c.createOscillator(), g = c.createGain();
+      o.frequency.value = hz(n) * mul;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol * v, t + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + len / mul);
+      o.connect(g); send(g); o.start(t); o.stop(t + len);
+    }
+  };
+  const noise = (sec) => {
+    const b = c.createBuffer(1, Math.floor(c.sampleRate * sec), c.sampleRate);
+    const d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const s = c.createBufferSource(); s.buffer = b; return s;
+  };
+  const boom = (t, vol = 0.7, f0 = 90) => {
+    const o = c.createOscillator(), g = c.createGain();
+    o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(32, t + 0.6);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+    o.connect(g); send(g); o.start(t); o.stop(t + 1);
+    const n = noise(0.4), f = c.createBiquadFilter(), ng = c.createGain();
+    f.type = 'lowpass'; f.frequency.value = 900;
+    ng.gain.setValueAtTime(0.25 * vol, t); ng.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+    n.connect(f).connect(ng); send(ng); n.start(t);
+  };
+
+  // Anlauf: aufsteigendes Rauschen
+  { const n = noise(0.7), f = c.createBiquadFilter(), g = c.createGain();
+    f.type = 'bandpass'; f.Q.value = 1.2; f.frequency.setValueAtTime(300, t0 - 0.05); f.frequency.exponentialRampToValueAtTime(6000, t0 + 0.55);
+    g.gain.setValueAtTime(0, t0 - 0.05); g.gain.linearRampToValueAtTime(0.12, t0 + 0.5); g.gain.linearRampToValueAtTime(0, t0 + 0.6);
+    n.connect(f).connect(g); send(g); n.start(t0 - 0.05); }
+
+  // Melodie A4 – D5 – E5 – A5
+  const lead = { type: 'sawtooth', vol: 0.035, cutoff: 2600, attack: 0.01, release: 0.08, detune: 6 };
+  const mel = [[69, 0.15], [74, 0.15], [76, 0.24]];
+  JINGLE.notes.slice(0, 3).forEach((o, i) => { tone(t0 + o, mel[i][0], mel[i][1], lead); bell(t0 + o, mel[i][0] + 12, 0.07, 0.8); });
+  const th = t0 + JINGLE.hit, tr = t0 + JINGLE.resolve, te = t0 + JINGLE.end;
+  // Spitzenton A5 lange gehalten, öffnet sich
+  tone(th, 81, te - th - 0.3, { ...lead, vol: 0.045, release: 1.2, cutoff: 1800, sweep: 2500 });
+  bell(th, 93, 0.09, 2.2);
+  boom(th, 0.8);
+  // Akkorde: G (add9) → D
+  const pad = { type: 'sawtooth', vol: 0.022, cutoff: 1400, attack: 0.08, release: 0.9, detune: 10, sweep: 900 };
+  for (const n of [55, 59, 62, 69]) tone(th, n, tr - th + 0.15, pad);
+  tone(th, 43, tr - th + 0.1, { type: 'triangle', vol: 0.16, cutoff: 600, detune: 0 });
+  for (const n of [50, 54, 57, 62, 66]) tone(tr, n, te - tr, { ...pad, vol: 0.026, release: 1.4 });
+  tone(tr, 38, te - tr, { type: 'triangle', vol: 0.2, cutoff: 500, detune: 0, release: 1.3 });
+  boom(tr, 0.55, 70);
+  // Glitzern: D6 F#6 A6 D7
+  [86, 90, 93, 98].forEach((n, i) => bell(tr + 0.08 + i * 0.07, n, 0.05, 1.4));
+  // Becken
+  { const n = noise(2.2), f = c.createBiquadFilter(), g = c.createGain();
+    f.type = 'highpass'; f.frequency.value = 5000;
+    g.gain.setValueAtTime(0.08, th); g.gain.exponentialRampToValueAtTime(0.001, th + 2.1);
+    n.connect(f).connect(g); send(g); n.start(th); }
+}
+
+/** Erkennungsmelodie abspielen (eigene Datei in music.json → "splash" hat Vorrang) */
+export async function jingle() {
+  ensure();
+  if (ctx.state !== 'running') return false;
+  const g = ctx.createGain();
+  g.connect(bus());
+  const buf = await loadFile('splash');
+  if (buf) { const s = ctx.createBufferSource(); s.buffer = buf; s.connect(g); s.start(); }
+  else renderJingle(ctx, g, ctx.currentTime + 0.12);
+  return true;
+}
+
+/** Läuft der Ton schon (oder braucht der Browser erst eine Eingabe)? */
+export async function canPlay() {
+  ensure();
+  if (ctx.state === 'suspended') { try { await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 300))]); } catch { /* */ } }
+  return ctx.state === 'running';
 }

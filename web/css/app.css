@@ -459,4 +459,52 @@
       & i { display: block; height: 100%; width: 0; background: #ffd93b; }
     }
   }
+
+  /* -------- Start-Intro */
+  .splash { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; overflow: hidden;
+    background: radial-gradient(ellipse at 50% 60%, #0f2a1a 0%, #050a0f 70%); color: #fff; cursor: pointer;
+    transition: opacity .45s;
+    &.out { opacity: 0; }
+    & .splash-stage { position: relative; display: grid; place-items: center; gap: .6rem; }
+    & .splash-logo { margin: 0; font-size: clamp(4rem, 14vw, 10rem); font-weight: 900; letter-spacing: -.04em; line-height: 1; display: flex;
+      text-shadow: 0 0 0 transparent;
+      & .l { display: inline-block; opacity: 0; transform: translateY(.35em) scale(.9); }
+      & .l0 { color: var(--wk-accent); }
+    }
+    & .splash-tag { margin: 0; opacity: 0; letter-spacing: .35em; text-transform: uppercase; font-size: clamp(.7rem, 1.6vw, 1rem); color: rgb(255 255 255 / .75); }
+    & .splash-press { position: absolute; bottom: 12vh; letter-spacing: .2em; text-transform: uppercase; color: rgb(255 255 255 / .7); animation: wk-pulse 1.6s ease-in-out infinite; }
+    & .splash-ball { position: absolute; width: 1.1em; height: 1.1em; font-size: clamp(2rem, 5vw, 3.4rem); border-radius: 50%; opacity: 0;
+      background: radial-gradient(circle at 35% 30%, #fff 0 35%, #ddd 60%, #999 100%); box-shadow: 0 0 30px rgb(255 255 255 / .4); left: -20vw; top: 40%; }
+    & .splash-lines { position: absolute; inset: -40vh -60vw; pointer-events: none;
+      & i { position: absolute; left: 50%; top: 50%; width: 120vw; height: 2px; background: linear-gradient(90deg, transparent, var(--wk-accent), transparent);
+        opacity: 0; transform: translate(-50%, -50%) rotate(-12deg) scaleX(0); }
+      & i:nth-child(2) { margin-top: -7vh; }
+      & i:nth-child(3) { margin-top: 7vh; }
+    }
+    /* Zeitplan passt zur Melodie (Variablen aus splash.js) */
+    &.go {
+      & .splash-ball { animation: sp-ball calc(var(--t-hit) + .05s) cubic-bezier(.3, .6, .4, 1) forwards; }
+      & .l0 { animation: sp-letter .35s var(--t-n0) cubic-bezier(.2, 1.6, .4, 1) forwards; }
+      & .l1 { animation: sp-letter .35s var(--t-n1) cubic-bezier(.2, 1.6, .4, 1) forwards; }
+      & .l2 { animation: sp-letter .35s var(--t-n2) cubic-bezier(.2, 1.6, .4, 1) forwards; }
+      & .l3, & .l4 { animation: sp-letter .35s var(--t-hit) cubic-bezier(.2, 1.6, .4, 1) forwards; }
+      & .splash-logo { animation: sp-glow 2.4s var(--t-hit) ease-out forwards; }
+      & .splash-lines i { animation: sp-line 1.4s var(--t-hit) ease-out forwards; }
+      & .splash-lines i:nth-child(2), & .splash-lines i:nth-child(3) { animation-delay: var(--t-res); }
+      & .splash-tag { animation: sp-tag .9s var(--t-res) ease-out forwards; }
+    }
+  }
+  @keyframes sp-letter { to { opacity: 1; transform: none; } }
+  @keyframes sp-ball {
+    0% { opacity: 1; left: -10vw; top: 65%; }
+    60% { top: 20%; }
+    100% { opacity: 0; left: 48%; top: 46%; transform: scale(.3); }
+  }
+  @keyframes sp-glow {
+    0% { text-shadow: 0 0 0 transparent; }
+    15% { text-shadow: 0 0 60px color-mix(in srgb, var(--wk-accent) 80%, transparent); }
+    100% { text-shadow: 0 0 25px color-mix(in srgb, var(--wk-accent) 30%, transparent); }
+  }
+  @keyframes sp-line { 0% { opacity: 0; transform: translate(-50%, -50%) rotate(-12deg) scaleX(0); } 30% { opacity: .9; } 100% { opacity: 0; transform: translate(-50%, -50%) rotate(-12deg) scaleX(1); } }
+  @keyframes sp-tag { from { opacity: 0; letter-spacing: .8em; } to { opacity: 1; letter-spacing: .35em; } }
 }

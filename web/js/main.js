@@ -6,6 +6,7 @@ import { banner } from './wuefl.js';
 import { input } from './input.js';
 import { bootLoader } from './loading.js';
 import * as audio from './audio.js';
+import { splash } from './splash.js';
 import './screens/main.js';
 import './screens/team.js';
 import './screens/setup.js';
@@ -15,6 +16,7 @@ import './screens/online.js';
 import './screens/pause.js';
 
 async function boot() {
+  const intro = splash(); // läuft parallel zum Laden
   const L = bootLoader();
   L.step('Oberfläche laden (wuefl-libs, Schriften)', 0.01);
   const fontOk = document.fonts.load('24px "Material Symbols Rounded"', 'home').then((f) => f.length > 0).catch(() => false);
@@ -34,6 +36,7 @@ async function boot() {
   L.step(pads.length ? `Controller gefunden: ${pads.map((d) => d.name).join(', ')}` : 'Kein Controller verbunden – Tastatur bereit (Controller kann jederzeit angesteckt werden)', 0.97);
   L.step('Fertig', 1);
   await new Promise((r) => setTimeout(r, 350));
+  await intro;
   await L.close();
   ui.show('main');
   // Musik: sofort versuchen (Tauri erlaubt das meist), sonst bei der ersten Eingabe

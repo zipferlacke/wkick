@@ -90,6 +90,7 @@ Bei Controllern bewegt der Stick bzw. das Steuerkreuz den Cursor, A bestätigt, 
 - **Tastatur 2** funktioniert ohne Ziffernblock (Laptop); hat die Tastatur einen, gehen dessen Tasten zusätzlich.
 - **Spieler hinzufügen:** auf dem Seiten-Bildschirm unter „Spieler hinzufügen“ – Controller per USB/Bluetooth verbinden und Bestätigen (A / ✕) drücken, oder Tastatur 2 per Knopf dazunehmen. Versehentliche Tasten fügen niemanden hinzu.
 - **Reihenfolge / Entfernen:** Nr. 1 ist der erste Controller. Nr. 1 wählt eine Zeile und schiebt sie mit LB/RB (Q/E) hoch/runter, X (K) entfernt. Mitspieler steigen mit Zurück am eigenen Gerät aus. Mit der Maus über die Pfeile/× in der Zeile. Allein spielen: eigenes Gerät auf „Heim“ lassen, Gast spielt der Computer.
+- **Start-Intro:** animiertes Logo mit eigener Erkennungsmelodie (A – D – E – A über G → D), überspringbar mit jeder Taste, abschaltbar unter Einstellungen → Allgemein. Im Browser erscheint zuerst „Drücke eine Taste“, weil Ton erst nach einer Eingabe erlaubt ist.
 - **Musik:** eingebaute synthetische Menü- und Intro-Musik; eigene Dateien über `web/audio/music.json`.
 - **Tastenbelegung:** frei änderbar unter *Einstellungen → Tastenbelegung*.
 - **Passhilfe:** je Gerät unter *Einstellungen → Controller* einstellbar (manuell, halb, voll).

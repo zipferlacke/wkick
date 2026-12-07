@@ -10,6 +10,7 @@ import { settings, saveSettings } from '../state.js';
 import { engine, available } from '../engine.js';
 import * as data from '../data.js';
 import * as audio from '../audio.js';
+import { splashEnabled, setSplashEnabled } from '../splash.js';
 import { banner, confirm, esc } from '../wuefl.js';
 
 register('main', {
@@ -64,6 +65,8 @@ register('settings', {
         <label>Grafikqualität <select data-set="quality" class="select">${['Niedrig', 'Mittel', 'Hoch'].map((v, i) => html`<option value="${i}" ${Number(settings.quality) === i ? 'selected' : ''}>${v}</option>`)}</select></label>
         <label>Lautstärke <input type="range" min="0" max="1" step="0.05" value="${audio.getVolume()}" data-volume></label>
         <label>Musik <input type="range" min="0" max="1" step="0.05" value="${audio.getMusicVolume()}" data-music></label>
+        <label class="check"><input type="checkbox" data-splash ${splashEnabled() ? 'checked' : ''}> Start-Intro mit Erkennungsmelodie</label>
+        <button class="button" data-jingle data-key="jingle"><span class="msr">music_note</span> Melodie anhören</button>
         <label>Spielername (online) <input type="text" data-set="playerName" value="${settings.playerName}" maxlength="24" placeholder="z. B. Florian"></label>
         <label>Lobby-Server (URL zu api.php) <input type="text" data-set="lobbyUrl" value="${settings.lobbyUrl}" placeholder="https://example.de/wkick/api.php"></label>
       </div>`;
@@ -88,6 +91,8 @@ register('settings', {
     }));
     el.querySelector('[data-volume]')?.addEventListener('input', (e) => audio.setVolume(Number(e.target.value)));
     el.querySelector('[data-music]')?.addEventListener('input', (e) => audio.setMusicVolume(Number(e.target.value)));
+    el.querySelector('[data-splash]')?.addEventListener('change', (e) => setSplashEnabled(e.target.checked));
+    el.querySelector('[data-jingle]')?.addEventListener('click', async () => { await audio.canPlay(); audio.jingle(); });
     if (settingsTab === 'rules') bindSettingsForm(el, matchSettings, (k, v) => { matchSettings[k] = v; saveMatchSettings(); });
     bindControls(el, () => rerender());
     el.querySelector('[data-reset-keys]')?.addEventListener('click', () => { input.resetBindings(); rerender(); });
