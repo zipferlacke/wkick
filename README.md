@@ -180,3 +180,9 @@ Die fertigen Pakete (.rpm/.deb/AppImage) liegen unter `src-tauri/target/release/
 - Trikot (kurz/lang), Hose, Stutzen, Schuhe, 7 Frisuren, 4 Bartarten, Sommersprossen, Körperform – je Spieler und Saison einstellbar (Spieler-Editor, Format in `docs/datenformat.md`).
 - Modell neu bauen: `scripts/assets/fetch_sources.sh` und `python3 scripts/assets/build_players.py` → `web/assets/players/player.glb`.
 - Entwickler (nativ): `WKICK_CPU=1` Computer gegen Computer, `WKICK_CLOSEUP=<Spieler>` Kamera nah am Spieler, `WKICK_PREVIEW=datei.json` Editor-Vorschau, `WKICK_SHOT=bild.png:10` Bildschirmfoto nach 10 s.
+
+## Tastenhilfe am Spieler & Auflösung
+
+- Neben jedem gesteuerten Spieler steht dauerhaft die Belegung – Tastatur als echte Tastenanordnung (WASD-Pyramide, J/K/L/I usw., auch eigene Belegungen), Controller als Knopf-Raute mit Schultertasten im Stil des Geräts (Xbox/PlayStation/Switch).
+- Die Beschriftung wechselt mit/gegen den Ball (z. B. Schuss ↔ Grätsche). Einstellungen → Allgemein: Voll / Kompakt / Aus.
+- Einstellungen → Allgemein → Auflösung: 100 … 50 % Render-Auflösung für mehr Leistung.

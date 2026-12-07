@@ -103,6 +103,8 @@ pub fn run(canvas: Option<String>) {
             (
                 bridge_system,
                 camera_system.after(bridge_system),
+                ctl_screen_system.after(camera_system),
+                render_scale_system,
                 readiness.after(bridge_system),
             ),
         );
@@ -335,6 +337,44 @@ fn dev_screenshot(mut commands: Commands, time: Res<Time>, mut done: Local<u8>, 
     } else if n >= times.len() && n > 0 && time.elapsed_secs() > times[n - 1] + 1.5 {
         exit.write(AppExit::Success);
     }
+}
+
+/// Render-Auflösung anpassen (Leistung): Skalierungsfaktor des Fensters verringern
+fn render_scale_system(mut windows: Query<&mut Window>, mut last: Local<f32>) {
+    let f = bridge::with(|b| b.render_scale).unwrap_or(1.0);
+    if (f - *last).abs() < 1e-3 {
+        return;
+    }
+    let Ok(mut w) = windows.single_mut() else { return };
+    let base = w.resolution.base_scale_factor();
+    w.resolution.set_scale_factor_override(if f >= 0.999 { None } else { Some(base * f) });
+    *last = f;
+}
+
+/// Bildschirmposition der gesteuerten Spieler (für die Tastenhilfe am Spieler in JS)
+fn ctl_screen_system(
+    game: Res<Game>,
+    cams: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
+) {
+    let Ok((cam, gt)) = cams.single() else { return };
+    let mut out = Vec::new();
+    if let (Some(m), None) = (game.view(), game.replay.as_ref()) {
+        let size = cam.logical_viewport_size().unwrap_or(Vec2::ONE);
+        for c in &m.controllers {
+            let Some(p) = c.active.and_then(|i| m.players.get(i)) else { continue };
+            let slot = c.slot;
+            if !p.on_pitch {
+                continue;
+            }
+            let wp = w(p.pos.x, p.pos.y, p.z + p.height + 0.35);
+            let (x, y, vis) = match cam.world_to_viewport(gt, wp) {
+                Ok(v) => (v.x / size.x, v.y / size.y, 1.0),
+                Err(_) => (0.0, 0.0, 0.0),
+            };
+            out.extend_from_slice(&[slot as f32, p.team as f32, x, y, vis]);
+        }
+    }
+    bridge::with(|b| b.ctl_screen = out);
 }
 
 fn camera_system(

@@ -8,6 +8,13 @@ import { settings } from './state.js';
 import * as ui from './ui.js';
 import { intro, matchLoader } from './loading.js';
 import * as replay from './replay.js';
+import * as ctlhelp from './ctlhelp.js';
+
+/** Plätze, die an diesem Bildschirm gesteuert werden (online nur der eigene) */
+function localAssigns() {
+  if (match.mode === 'local') return match.assignments;
+  return match.assignments.filter((a) => a.team === match.myTeam).map((a) => ({ ...a, device: a.device || input.lastDevice }));
+}
 
 export const match = {
   active: false,
@@ -188,6 +195,7 @@ function frame() {
   // Zustand lesen
   const h = engine.hud();
   if (h) { match.hud = h; hud.update(h); }
+  if (!match.paused) ctlhelp.draw(engine.ctlScreen(), localAssigns(), match.hud?.possession);
   let evs = engine.events();
   if (match.mode !== 'guest') {
     const snap = engine.snapshot();

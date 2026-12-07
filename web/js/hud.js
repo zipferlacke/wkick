@@ -1,6 +1,7 @@
 // Anzeige während des Spiels: Spielstand, Uhr, gesteuerte Spieler mit Ausdauer,
 // Schusskraft, Radar und Ereignis-Ticker.
 import { esc } from './wuefl.js';
+import * as ctlhelp from './ctlhelp.js';
 
 const SLOT_COLORS = ['#3b8cff', '#ff4a4a', '#4cf06b', '#ffd93b'];
 let el = null;
@@ -23,9 +24,11 @@ export function mount(teams) {
     </div>
     <div class="hud-ticker" id="hud-ticker" hidden></div>
     <div class="hud-players" id="hud-players"></div>
-    <canvas class="hud-radar" id="hud-radar" width="210" height="136"></canvas>`;
+    <canvas class="hud-radar" id="hud-radar" width="210" height="136"></canvas>
+    <div class="hud-ctl" id="hud-ctl"></div>`;
   el.hidden = false;
   radar = document.getElementById('hud-radar');
+  ctlhelp.mount();
   ticker = document.getElementById('hud-ticker');
 }
 

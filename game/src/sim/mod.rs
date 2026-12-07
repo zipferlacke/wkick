@@ -789,6 +789,7 @@ impl Match {
             _ => (None, None),
         };
         Hud {
+            possession: self.possession_team(),
             phase: self.phase.code(),
             half: self.half,
             minute: self.minute(),
@@ -922,6 +923,8 @@ pub struct Hud {
     pub wetness: f32,
     pub paused: bool,
     pub stats: [TeamStats; 2],
+    /// Team am Ball (für kontextabhängige Tastenhilfe)
+    pub possession: Option<u8>,
 }
 
 #[derive(Serialize)]

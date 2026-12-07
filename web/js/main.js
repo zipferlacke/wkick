@@ -1,5 +1,6 @@
 // Einstiegspunkt: Ladebildschirm, Engine laden, Daten laden, Hauptmenü zeigen.
-import { init } from './engine.js';
+import { init, engine } from './engine.js';
+import { settings } from './state.js';
 import * as ui from './ui.js';
 import * as data from './data.js';
 import { banner } from './wuefl.js';
@@ -37,6 +38,7 @@ async function boot() {
   L.step(pads.length ? `Controller gefunden: ${pads.map((d) => d.name).join(', ')}` : 'Kein Controller verbunden – Tastatur bereit (Controller kann jederzeit angesteckt werden)', 0.97);
   L.step('Fertig', 1);
   await new Promise((r) => setTimeout(r, 350));
+  engine.setRenderScale(Number(settings.renderScale ?? 1));
   await intro;
   await L.close();
   ui.show('main');

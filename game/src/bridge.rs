@@ -27,6 +27,10 @@ pub struct BridgeState {
     pub preview_gen: u32,
     pub preview_yaw: f32,
     pub preview_zoom: bool,
+    /// gesteuerte Spieler auf dem Bildschirm: je 5 Werte (Platz, Team, x, y 0..1, sichtbar)
+    pub ctl_screen: Vec<f32>,
+    /// Render-Auflösung (Anteil der Fenstergröße), None = 100 %
+    pub render_scale: Option<f32>,
     pub cmds: Vec<BridgeCmd>,
     pub pads: HashMap<u8, Pad>,
     pub hud: String,
@@ -212,6 +216,18 @@ pub fn preview_view(yaw: f32, zoom: bool) {
         b.preview_yaw = yaw;
         b.preview_zoom = zoom;
     });
+}
+
+/// Render-Auflösung 0.4 … 1.0 (weniger Pixel = schneller)
+#[wasm_bindgen]
+pub fn set_render_scale(f: f32) {
+    with(|b| b.render_scale = Some(f.clamp(0.4, 1.0)));
+}
+
+/// Bildschirmpositionen der gesteuerten Spieler (je 5 Werte: Platz, Team, x, y, sichtbar)
+#[wasm_bindgen]
+pub fn ctl_screen() -> Vec<f32> {
+    with(|b| b.ctl_screen.clone())
 }
 
 /// Neue Ladeschritte seit dem letzten Aufruf (JSON-Array von Texten)

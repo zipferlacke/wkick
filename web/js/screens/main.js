@@ -64,6 +64,8 @@ register('settings', {
       body = html`<div class="card form-grid">
         <label>Kamera <select data-set="camera" class="select">${Object.entries(cams).map(([k, v]) => html`<option value="${k}" ${settings.camera === k ? 'selected' : ''}>${v}</option>`)}</select></label>
         <label>Grafikqualität <select data-set="quality" class="select">${['Niedrig', 'Mittel', 'Hoch'].map((v, i) => html`<option value="${i}" ${Number(settings.quality) === i ? 'selected' : ''}>${v}</option>`)}</select></label>
+        <label>Auflösung (weniger = schneller) <select data-set="renderScale" class="select">${[[1, '100 %'], [0.85, '85 %'], [0.75, '75 %'], [0.6, '60 %'], [0.5, '50 %']].map(([v, l]) => html`<option value="${v}" ${Number(settings.renderScale ?? 1) === v ? 'selected' : ''}>${l}</option>`)}</select></label>
+        <label>Tastenhilfe am Spieler <select data-set="ctlHelp" class="select">${[['full', 'Voll (Tasten + Bedeutung)'], ['compact', 'Kompakt (nur Tasten)'], ['off', 'Aus']].map(([v, l]) => html`<option value="${v}" ${(settings.ctlHelp || 'full') === v ? 'selected' : ''}>${l}</option>`)}</select></label>
         <label>Lautstärke <input type="range" min="0" max="1" step="0.05" value="${audio.getVolume()}" data-volume></label>
         <label>Musik <input type="range" min="0" max="1" step="0.05" value="${audio.getMusicVolume()}" data-music></label>
         <label class="check"><input type="checkbox" data-splash ${splashEnabled() ? 'checked' : ''}> Start-Intro mit Erkennungsmelodie</label>
@@ -89,6 +91,7 @@ register('settings', {
       saveSettings();
       engine.setCamera(settings.camera);
       engine.setQuality(Number(settings.quality));
+      engine.setRenderScale(Number(settings.renderScale ?? 1));
     }));
     el.querySelector('[data-volume]')?.addEventListener('input', (e) => audio.setVolume(Number(e.target.value)));
     el.querySelector('[data-music]')?.addEventListener('input', (e) => audio.setMusicVolume(Number(e.target.value)));
