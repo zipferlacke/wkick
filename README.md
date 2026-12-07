@@ -198,3 +198,10 @@ Die fertigen Pakete (.rpm/.deb/AppImage) liegen unter `src-tauri/target/release/
 - **Spielunterbrechung** (Flitzer oder Fackel auf dem Platz): ca. 15 s, unten steht „Überspringen“ mit dem Bestätigen-Knopf jedes Spielers (= Pass-Taste: A/✕, J, . …). Haben alle gedrückt, geht es sofort weiter (online zählen beide Seiten).
 - **Schnellwechsel:** Bei Ecke, Einwurf, Abstoß, Freistoß oder Foul schiebt sich je eigenem Team ein Vorschlag herein (Heim links, Gast rechts) – immer nur eine Personalie (verletzt, müde, Gelb-Rot-Gefahr). Annehmen: View/Share/− bzw. Tastatur 1: `1`, Tastatur 2: Enter. Ablehnen: rechten Stick drücken (R3) bzw. `2` / `+`. Ohne offenen Vorschlag fordert die Annehmen-Taste selbst einen an.
 - **Radar** unten rechts mit allen Spielern (eigene Spieler mit Farbring), ein-/ausblendbar im Pausenmenü und unter Einstellungen.
+
+## Standards ausführen (Abstoß, Einwurf, Ecke, Freistoß)
+
+- **Zielen:** Stick oder WASD/Pfeile drehen die Richtung gleichmäßig – mit Tasten also fein einstellbar. Eine Linie zeigt Richtung (gestrichelt) und beim Aufladen die Kraft (gelb, wird länger; Flanke/Ecke als Bogen).
+- **Kraft:** Pass/Schuss/Flanke halten – nach ca. 0,5 s volle Kraft (überall im Spiel).
+- **Andrehen:** Effet-Taste (RB / E) beim Loslassen halten → der Ball bekommt Kurve (rechter Fuß nach links, linker nach rechts); die Linie zeigt die Kurve.
+- Beim ruhenden Ball gibt es keine Finten – Pass usw. führen immer aus, auch im Ball-Tasten-Modus. Jedes Gerät des Teams kann ausführen.

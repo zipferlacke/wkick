@@ -116,6 +116,7 @@ pub fn run(canvas: Option<String>) {
                 camera_system.after(bridge_system),
                 ctl_screen_system.after(camera_system),
                 render_scale_system,
+                aim_line.after(bridge_system),
                 readiness.after(bridge_system),
             ),
         );
@@ -358,6 +359,46 @@ fn dev_screenshot(mut commands: Commands, time: Res<Time>, mut done: Local<u8>, 
         *done += 1;
     } else if n >= times.len() && n > 0 && time.elapsed_secs() > times[n - 1] + 1.5 {
         exit.write(AppExit::Success);
+    }
+}
+
+/// Zielhilfe beim eigenen Standard: Linie in Schussrichtung, Länge = Kraft, gebogen mit Effet
+fn aim_line(game: Res<Game>, mut gizmos: Gizmos, time: Res<Time>) {
+    let Some(m) = game.view() else { return };
+    let Phase::SetPiece { taker: Some(tk), team, spot, kind, .. } = &m.phase else { return };
+    use crate::sim::control::{B_FINESSE, B_LOB, B_SHOOT};
+    for c in &m.controllers {
+        if c.team != *team || c.active != Some(*tk) {
+            continue;
+        }
+        let p = &m.players[*tk];
+        let dir = if c.pad.aim.length() > 0.35 { c.pad.aim.normalize() } else { p.facing_dir() };
+        let charging = c.charging_button();
+        let power = if charging.is_some() { c.charge_display() } else { 0.0 };
+        let lob = matches!(charging, Some(b) if b == B_LOB) || matches!(kind, crate::sim::SetPieceKind::Corner);
+        let shot = matches!(charging, Some(b) if b == B_SHOOT);
+        // Vorschau-Länge: ohne Aufladen gestrichelt kurz, beim Aufladen wächst sie mit der Kraft
+        let len = 6.0 + power * if lob { 45.0 } else if shot { 35.0 } else { 30.0 };
+        let side: f32 = if p.left_foot { -1.0 } else { 1.0 };
+        let curl = if c.pad.is_held(B_FINESSE) { side * (2.0 + len * 0.08) } else { 0.0 };
+        let perp = glam::Vec2::new(-dir.y, dir.x);
+        let col = if charging.is_some() { Color::srgb(1.0, 0.85, 0.2) } else { Color::srgba(1.0, 1.0, 1.0, 0.7) };
+        let n = 24;
+        let mut prev = w(spot.x, spot.y, 0.06);
+        for k in 1..=n {
+            let u = k as f32 / n as f32;
+            let q = *spot + dir * len * u + perp * curl * (u * u);
+            let h = if lob { (u * (1.0 - u)) * 4.0 * (2.0 + len * 0.12) } else { 0.0 } + 0.06;
+            let pt = w(q.x, q.y, h);
+            // Strichelung, wenn noch nicht geladen
+            if charging.is_some() || k % 2 == 0 {
+                gizmos.line(prev, pt, col);
+            }
+            prev = pt;
+        }
+        let end = *spot + dir * len + perp * curl;
+        let pulse = 0.6 + (time.elapsed_secs() * 6.0).sin() * 0.1;
+        gizmos.circle(Isometry3d::new(w(end.x, end.y, 0.05), Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)), pulse, col);
     }
 }
 

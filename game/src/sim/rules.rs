@@ -983,7 +983,8 @@ impl Match {
             return;
         };
         let ready = (all_ready && nt > 1.0) || nt > 3.0;
-        if let Some(ci) = self.controllers.iter().position(|c| c.team == team && c.active == Some(tk)) {
+        let callers: Vec<usize> = self.controllers.iter().enumerate().filter(|(_, c)| c.team == team && c.active == Some(tk)).map(|(i, _)| i).collect();
+        for ci in callers {
             self.setpiece_call(ci, tk);
         }
         if !ready {
@@ -992,18 +993,28 @@ impl Match {
             }
             return;
         }
-        let human = self
+        // alle Geräte des ausführenden Teams dürfen den Standard ausführen
+        let humans: Vec<usize> = self
             .controllers
             .iter()
-            .position(|c| c.team == team && c.active == Some(tk));
+            .enumerate()
+            .filter(|(_, c)| c.team == team && c.active == Some(tk))
+            .map(|(i, _)| i)
+            .collect();
         for (ci, c) in self.controllers.iter_mut().enumerate() {
-            if Some(ci) != human {
+            if !humans.contains(&ci) {
                 c.consume_input();
             }
         }
-        if let Some(ci) = human {
+        if !humans.is_empty() {
             // Mensch führt aus: Eingaben auswerten (Aufladen wie im Spiel)
-            self.setpiece_human(ci, tk, dt);
+            for &ci in &humans {
+                if !matches!(self.phase, Phase::SetPiece { .. }) {
+                    self.controllers[ci].consume_input();
+                    continue;
+                }
+                self.setpiece_human(ci, tk, dt);
+            }
             // nach 15 s automatisch
             if nt > 15.0 {
                 self.setpiece_ai(kind, team, tk);
@@ -1070,8 +1081,18 @@ impl Match {
         self.controllers[ci].active = keep;
         if let Some(tk) = keep {
             self.players[tk].want_vel = Vec2::ZERO;
+            // Zielen beim Standard: Richtung dreht sich gleichmäßig zur Eingabe (auch mit WASD fein einstellbar)
             if mv.length() > 0.3 && self.ball.owner == Some(tk) {
-                self.players[tk].facing = angle_of(mv);
+                let want = angle_of(mv);
+                let mut d = want - self.players[tk].facing;
+                while d > std::f32::consts::PI {
+                    d -= std::f32::consts::TAU;
+                }
+                while d < -std::f32::consts::PI {
+                    d += std::f32::consts::TAU;
+                }
+                let step = 1.6 * dt;
+                self.players[tk].facing += d.clamp(-step, step);
             }
         }
     }

@@ -74,7 +74,7 @@ fn no_mate_in_direction_goes_into_space() {
 fn through_ball_power_is_manual() {
     let (mut m, _, _) = setup();
     let mut pr = [0u8; N_BTN];
-    press(&mut m, B_THROUGH, 0.15, Vec2::X, &mut pr);
+    press(&mut m, B_THROUGH, 0.06, Vec2::X, &mut pr);
     let soft = m.ball.vel.length();
     let (mut m2, _, _) = setup();
     let mut pr2 = [0u8; N_BTN];

@@ -42,6 +42,8 @@ pub struct KickReq {
     pub receiver: Option<usize>,
     /// feste Abspielgeschwindigkeit in m/s (Mensch: aus der Drückdauer), 0 = automatisch
     pub speed: f32,
+    /// angedrehter Ball (Standard): +1 = Kurve nach links, -1 = nach rechts, 0 = automatisch
+    pub curl: f32,
 }
 
 impl KickReq {
@@ -52,6 +54,7 @@ impl KickReq {
             target_z: 0.0,
             power: 0.0,
             finesse: false,
+            curl: 0.0,
             receiver: None,
             speed: 0.0,
         }
@@ -299,7 +302,7 @@ impl Match {
                 };
                 if req.finesse {
                     // Außenrist / angeschnitten: leicht gelupft, mit Kurve
-                    let side = if self.rng.chance(0.5) { 1.0 } else { -1.0 };
+                    let side = if req.curl != 0.0 { req.curl.signum() } else if self.rng.chance(0.5) { 1.0 } else { -1.0 };
                     spin = Vec3::new(0.0, 0.0, side * (8.0 + p.sk.curve * 12.0));
                     vz = 1.6;
                     if req.receiver.is_some() && dist > 1.0 {
@@ -373,7 +376,7 @@ impl Match {
                 let mut tz = req.target_z;
                 if req.finesse {
                     sp *= 0.78;
-                    let side = (req.target.y - from.y).signum() * -self.teams[team as usize].dir;
+                    let side = if req.curl != 0.0 { req.curl.signum() } else { (req.target.y - from.y).signum() * -self.teams[team as usize].dir };
                     spin = Vec3::new(0.0, 0.0, side * (14.0 + 20.0 * p.sk.curve));
                 }
                 // zu viel Kraft: Ball geht oft drüber
@@ -381,7 +384,9 @@ impl Match {
                     tz += (power - 0.82) * 9.0 * (1.15 - p.sk.shooting) * self.rng.f32();
                 }
                 let mut ang = solve_angle(&self.env, from, dir, sp, spin, req.target, tz);
-                if req.finesse && dist > 1.0 {
+                // automatischer Schlenzer: Startrichtung so drehen, dass er im Ziel landet
+                // (angedreht beim Standard: Spieler zielt die Startrichtung selbst)
+                if req.finesse && dist > 1.0 && req.curl == 0.0 {
                     let v = Vec3::new(dir.x * ang.cos(), dir.y * ang.cos(), ang.sin()) * sp;
                     let (_, _, lat) = simulate_to_distance(&self.env, from, v, spin, req.target);
                     dir = rotate(

@@ -14,6 +14,8 @@ pub const B_LOB: usize = 2;
 pub const B_THROUGH: usize = 3;
 pub const B_SPRINT: usize = 4;
 pub const B_SWITCH: usize = 5;
+/// Zeit bis zur vollen Schuss-/Passkraft (s)
+pub const CHARGE_TIME: f32 = 0.5;
 pub const B_FINESSE: usize = 6;
 /// Trick-Taste: mit Stick zurück = Ball zurückziehen, ohne Stick = hochhalten
 pub const B_SKILL: usize = 7;
@@ -105,6 +107,11 @@ impl HumanCtl {
     pub fn consume_input(&mut self) {
         self.prev = self.pad.clone();
         self.charging = None;
+    }
+
+    /// lädt gerade auf (Pass/Schuss/Flanke/Steil)?
+    pub fn charging_button(&self) -> Option<usize> {
+        self.charging
     }
 
     pub fn charge_display(&self) -> f32 {
@@ -315,7 +322,9 @@ impl Match {
 
         if can_play {
             // Zielrichtung: rechter Stick, sonst Laufrichtung
-            let aim = if pad.aim.length() > 0.35 { pad.aim } else { pad.mv };
+            let dead = matches!(self.phase, crate::sim::Phase::SetPiece { .. });
+            // beim Standard zählt die eingestellte Blickrichtung (WASD dreht sie fein), sonst der Stick
+            let aim = if pad.aim.length() > 0.35 { pad.aim } else if dead { self.players[a].facing_dir() } else { pad.mv };
             // Abbrechen während des Aufladens (LT antippen) = Finte
             if let Some(b) = self.controllers[ci].charging {
                 if self.controllers[ci].pressed(B_SKILL) {
@@ -326,7 +335,8 @@ impl Match {
             }
             // Finten-Modus: Standard → LT gehalten + Aktionstaste;
             // „Ball-Taste halten“ → LT NICHT gehalten + Aktionstaste
-            let feint_mode = if self.controllers[ci].hold_ball { !skill } else { skill };
+            // ruhender Ball (Abstoß, Einwurf, Ecke …): immer echte Aktion, keine Finten
+            let feint_mode = !dead && if self.controllers[ci].hold_ball { !skill } else { skill };
             if feint_mode {
                 for b in [B_PASS, B_SHOOT, B_LOB, B_THROUGH] {
                     if self.controllers[ci].pressed(b) {
@@ -344,8 +354,8 @@ impl Match {
             }
             if let Some(b) = self.controllers[ci].charging {
                 let c = &mut self.controllers[ci];
-                // ca. 1 s bis volle Kraft
-                c.charge = (c.charge + dt / 1.0).min(1.0);
+                // ca. 0,5 s bis volle Kraft
+                c.charge = (c.charge + dt / CHARGE_TIME).min(1.0);
                 if c.released(b) {
                     let power = c.charge.max(0.04);
                     c.charging = None;
@@ -444,6 +454,9 @@ impl Match {
                 req.target_z = 0.35 + power * 1.3;
                 req.power = power;
                 req.finesse = finesse;
+                if finesse && matches!(self.phase, crate::sim::Phase::SetPiece { .. }) {
+                    req.curl = if p.left_foot { -1.0 } else { 1.0 };
+                }
                 req
             }
             B_LOB => {
@@ -460,6 +473,9 @@ impl Match {
                 req.receiver = r;
                 req.target_z = if self.in_box_of(1 - team, target) { 1.7 } else { 0.9 };
                 req.finesse = finesse;
+                if finesse && matches!(self.phase, crate::sim::Phase::SetPiece { .. }) {
+                    req.curl = if p.left_foot { -1.0 } else { 1.0 };
+                }
                 req
             }
             B_THROUGH => {
@@ -481,6 +497,9 @@ impl Match {
                 req.power = power;
                 req.speed = speed;
                 req.finesse = finesse;
+                if finesse && matches!(self.phase, crate::sim::Phase::SetPiece { .. }) {
+                    req.curl = if p.left_foot { -1.0 } else { 1.0 };
+                }
                 req
             }
             _ => {
@@ -502,6 +521,9 @@ impl Match {
                         req.power = power;
                         req.speed = lerp(raw_speed, needed, blend).max(1.5);
                         req.finesse = finesse;
+                        if finesse && matches!(self.phase, crate::sim::Phase::SetPiece { .. }) {
+                            req.curl = if p.left_foot { -1.0 } else { 1.0 };
+                        }
                         req
                     }
                     None => {
@@ -509,6 +531,9 @@ impl Match {
                         req.power = power;
                         req.speed = raw_speed;
                         req.finesse = finesse;
+                        if finesse && matches!(self.phase, crate::sim::Phase::SetPiece { .. }) {
+                            req.curl = if p.left_foot { -1.0 } else { 1.0 };
+                        }
                         req
                     }
                 }
