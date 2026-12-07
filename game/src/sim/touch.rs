@@ -1,0 +1,487 @@
+//! Ballkontakte – der Ball hat IMMER seine eigene Physik. Spieler beeinflussen
+//! ihn nur, wenn er in Reichweite von Fuß, Körper oder Kopf ist:
+//! Dribbling = einzelne Ballkontakte, Annahme = Ball abfedern, Schuss/Pass =
+//! beim nächsten Kontakt ausgeführt (Trefferhöhe bestimmt Volley, Dropkick,
+//! Schienbein …). Ballbesitz ist nur eine Auswertung ("wer hat ihn zuletzt
+//! berührt und ist noch dran"), keine Anziehung.
+use super::env::*;
+use super::events::GameEvent;
+use super::kick::*;
+use super::player::*;
+use super::util::*;
+use super::Match;
+
+/// Reichweite des Fußes (Abstand Ballmitte ↔ Fußpunkt)
+pub const FOOT_REACH: f32 = 0.5;
+
+impl Match {
+    pub(crate) fn ball_step(&mut self, dt: f32) {
+        if self.ball.held {
+            if let Some(k) = self.ball.last_touch {
+                let p = &self.players[k];
+                let hand = p.pos + p.facing_dir() * 0.35;
+                self.ball.pos = Vec3::new(hand.x, hand.y, 1.0);
+                self.ball.vel = Vec3::ZERO;
+            }
+            self.ball.owner = None;
+            self.gk_hold_t += dt;
+            return;
+        }
+        self.ball_physics(dt);
+        self.body_blocks();
+        self.touches();
+        self.update_control(dt);
+    }
+
+    /// "Am Ball" = letzter Berührer, noch in der Nähe und Ball nicht davon.
+    fn update_control(&mut self, dt: f32) {
+        let prev = self.ball.owner;
+        self.ball.owner = None;
+        if let Some(i) = self.ball.last_touch {
+            let p = &self.players[i];
+            let d = p.pos.distance(self.ball.xy());
+            let rel = (self.ball.vel.truncate() - p.vel).length();
+            let ok_state = matches!(
+                p.state,
+                PState::Normal | PState::Kicking { .. } | PState::Jump { .. }
+            );
+            if p.on_pitch
+                && ok_state
+                && d < 2.4
+                && rel < 5.0
+                && self.ball.pos.z < 1.0
+                && self.pass_from.is_none()
+            {
+                self.ball.owner = Some(i);
+            }
+        }
+        if self.ball.owner.is_some() {
+            self.loose_t = 0.0;
+        } else {
+            self.loose_t += dt;
+        }
+        // neuer Ballbesitzer: KI denkt kurz nach, Mensch übernimmt Spieler
+        if let Some(o) = self.ball.owner {
+            if prev != Some(o) {
+                self.ai_timers[o] = self.rng.range(0.45, 1.0) * (1.0 - self.pressure_on(o) * 0.6);
+                let team = self.players[o].team;
+                if !self.players[o].is_gk {
+                    for c in &mut self.controllers {
+                        if c.team == team {
+                            c.active = Some(o);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ball prallt an Körpern ab (geblockte Schüsse, angeschossene Spieler).
+    fn body_blocks(&mut self) {
+        let b = self.ball.pos;
+        let v = self.ball.vel;
+        if v.length() < 3.0 {
+            return;
+        }
+        for i in self.all_on_pitch() {
+            let p = &self.players[i];
+            if p.touch_cd > 0.0 || matches!(p.state, PState::Fallen { .. }) {
+                continue;
+            }
+            let lying = matches!(p.state, PState::Slide { .. } | PState::Dive { .. });
+            let top = if lying { 0.5 } else { p.height };
+            if b.z > top + 0.05 {
+                continue;
+            }
+            let d = p.pos.distance(b.truncate());
+            let r = if lying { 0.55 } else { 0.28 };
+            if d < r + BALL_R {
+                // Ball kommt auf den Körper zu?
+                let n = (b.truncate() - p.pos).normalize_or(-v.truncate().normalize_or_zero());
+                let vn = (v.truncate() - p.vel).dot(n);
+                if vn < 0.0 {
+                    // Spieler mit Absicht am Ball → normale Ballberührung entscheidet
+                    if p.foot_point().distance(b.truncate()) < FOOT_REACH && b.z < 0.9 {
+                        continue;
+                    }
+                    let soft = 0.35 + self.rng.f32() * 0.2;
+                    let nv = v.truncate() - n * vn * (1.0 + soft);
+                    let nv = rotate(nv, self.rng.range(-0.25, 0.25)) * 0.55;
+                    self.ball.vel = Vec3::new(
+                        nv.x + p.vel.x * 0.5,
+                        nv.y + p.vel.y * 0.5,
+                        v.z * 0.5 + self.rng.range(0.0, 1.5),
+                    );
+                    self.ball.pos = Vec3::new(
+                        p.pos.x + n.x * (r + BALL_R + 0.01),
+                        p.pos.y + n.y * (r + BALL_R + 0.01),
+                        b.z.max(BALL_R),
+                    );
+                    self.players[i].touch_cd = 0.12;
+                    self.touch_by(i);
+                    self.event(GameEvent::Bounce {
+                        v: v.length() * 0.5,
+                    });
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Alle Spieler prüfen, die den Ball gerade berühren können.
+    fn touches(&mut self) {
+        let bp = self.ball.pos;
+        let bxy = bp.truncate();
+        let mut cands: Vec<(usize, f32)> = vec![];
+        for i in self.all_on_pitch() {
+            let p = &self.players[i];
+            if p.touch_cd > 0.0
+                || matches!(p.state, PState::Fallen { .. } | PState::Celebrate { .. })
+            {
+                continue;
+            }
+            // Spieler will den Ball nicht (und hat keine Aktion vorgemerkt) → läuft vorbei
+            if p.intent == Intent::Leave && p.pending.is_none() && matches!(p.state, PState::Normal) {
+                continue;
+            }
+            let foot = p.foot_point();
+            let df = foot.distance(bxy);
+            let d = p.pos.distance(bxy);
+            let in_box = p.is_gk && self.in_own_box(i, bxy);
+            match p.state {
+                PState::Slide { dir, .. } => {
+                    if bp.z < 0.6 && (p.pos + dir * 0.7).distance(bxy) < 0.75 {
+                        cands.push((i, d));
+                    }
+                }
+                PState::Tackle { t } if t > 0.15 => {
+                    // ausgestrecktes Bein
+                    if bp.z < 0.6 && (p.pos + p.facing_dir() * 0.75).distance(bxy) < 0.65 {
+                        cands.push((i, d));
+                    }
+                }
+                PState::Dive { .. } if in_box => {
+                    let hands = Vec3::new(p.pos.x, p.pos.y, p.z.max(0.4));
+                    if hands.distance(bp) < 1.25 {
+                        cands.push((i, -1.0));
+                    }
+                }
+                _ => {
+                    if in_box && bp.z < 2.6 && d < 1.0 {
+                        cands.push((i, d - 0.5));
+                    } else if bp.z < 0.95 && df < FOOT_REACH {
+                        cands.push((i, df));
+                    } else if bp.z >= 0.95 && bp.z < p.height + 0.5 && d < 0.75 {
+                        cands.push((i, d + 0.1));
+                    }
+                }
+            }
+        }
+        if cands.is_empty() {
+            return;
+        }
+        cands.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+        let mut winner = cands[0].0;
+        // 50:50 – beide Teams dran: Stärke, Technik, Zufall
+        if cands.len() > 1 {
+            let a = cands[0].0;
+            if let Some(&(b, db)) = cands
+                .iter()
+                .find(|c| self.players[c.0].team != self.players[a].team)
+            {
+                if db - cands[0].1 < 0.25 {
+                    let air = bp.z > 0.95;
+                    let s = |p: &Player| {
+                        if air {
+                            p.sk.heading + p.height - 1.8 + p.sk.strength * 0.3
+                        } else {
+                            p.sk.strength * 0.5 + p.sk.control * 0.5
+                        }
+                    };
+                    let (sa, sb) = (s(&self.players[a]), s(&self.players[b]));
+                    if self.rng.f32() * (sa + sb + 0.2) > sa + 0.1 {
+                        winner = b;
+                    }
+                }
+            }
+        }
+        self.contact(winner);
+    }
+
+    fn contact(&mut self, i: usize) {
+        let bp = self.ball.pos;
+        if self.check_offside_touch(i) {
+            return;
+        }
+        let p = self.players[i].clone();
+        if p.is_gk && self.in_own_box(i, bp.truncate()) && bp.z > 0.2
+            || (p.is_gk && self.in_own_box(i, bp.truncate()) && self.ball.vel.length() > 5.0)
+        {
+            self.keeper_contact(i);
+            return;
+        }
+        // Grätsche / Tackling: Ball wird weggespitzelt
+        if let PState::Slide { dir, .. } = p.state {
+            let sp = p.vel.length();
+            let side = Vec2::new(-dir.y, dir.x) * self.rng.range(-2.0, 2.0);
+            let v = dir * (sp * 0.9 + 2.0) + side;
+            self.ball.vel = Vec3::new(v.x, v.y, self.rng.range(0.0, 1.5));
+            self.touch_by(i);
+            self.players[i].touch_cd = 0.6;
+            self.slide_won.push(i);
+            return;
+        }
+        if let PState::Tackle { .. } = p.state {
+            let good = self.rng.chance(0.35 + p.sk.tackling * 0.5);
+            if good {
+                // Ball sauber erobert: vor die eigenen Füße
+                self.trap(i, 0.6);
+            } else {
+                let v =
+                    rotate(p.facing_dir(), self.rng.range(-1.0, 1.0)) * self.rng.range(3.0, 7.0);
+                self.ball.vel = Vec3::new(v.x, v.y, self.rng.range(0.0, 0.8));
+                self.touch_by(i);
+            }
+            self.players[i].state = PState::Tackle { t: 0.1 };
+            self.players[i].touch_cd = 0.2;
+            return;
+        }
+        // vorgemerkter Schuss/Pass?
+        if let Some((req, _)) = self.players[i].pending.take() {
+            if bp.z < 1.5 {
+                self.kick(i, req);
+                return;
+            }
+            // zu hoch für den Fuß → Kopfball mit der Absicht
+            self.header(i, Some(req));
+            return;
+        }
+        if bp.z > 1.45 {
+            self.header(i, None);
+            return;
+        }
+        match p.intent {
+            Intent::Dribble(dir, push) => self.dribble_touch(i, dir, push),
+            Intent::DragBack(st) => self.drag_back(i, st),
+            Intent::Juggle => self.juggle(i),
+            Intent::Clear => {
+                let own = self.own_goal(p.team);
+                let away = (p.pos - own).normalize_or_zero();
+                let mut req = KickReq::new(KickKind::Clear, p.pos + away * 35.0);
+                req.power = 0.8;
+                self.kick(i, req);
+            }
+            Intent::Trap | Intent::Leave => self.trap(i, 1.0),
+        }
+    }
+
+    pub fn touch_by(&mut self, i: usize) {
+        let team = self.players[i].team;
+        self.ball.last_touch = Some(i);
+        self.ball.last_touch_team = team;
+        if let Some(from) = self.pass_from.take() {
+            let ft = self.players[from].team as usize;
+            if self.players[from].team == team && from != i {
+                self.teams[ft].stats.passes_ok += 1;
+            }
+        }
+        self.pass_target = None;
+        if self.offside_team.is_some() && self.offside_team != Some(team) {
+            self.offside_marks.clear();
+            self.offside_team = None;
+        }
+    }
+
+    /// Qualität einer Ballberührung: hängt von Technik, Ballhöhe,
+    /// Geschwindigkeit, Platz und Müdigkeit ab.
+    fn touch_quality(&self, i: usize) -> (f32, f32) {
+        let p = &self.players[i];
+        let rel = (self.ball.vel.truncate() - p.vel).length() + self.ball.vel.z.abs() * 0.6;
+        let slick = self.env.ball_slickness();
+        let thr = (7.0 + p.sk.control * 15.0) * (1.0 - slick * 0.2) * p.fatigue_factor();
+        (rel, thr)
+    }
+
+    /// Ball annehmen: Ball wird abgefedert und bleibt (mehr oder weniger) beim Spieler.
+    pub fn trap(&mut self, i: usize, cushion: f32) {
+        let p = self.players[i].clone();
+        let (rel, thr) = self.touch_quality(i);
+        let bz = self.ball.pos.z;
+        if rel > thr {
+            // zu scharf: Ball springt vom Fuß/Körper
+            self.deflect(i, 0.5);
+            return;
+        }
+        let q = rel / thr; // 0 = leicht, 1 = grenzwertig
+        let err =
+            (0.1 + (1.0 - p.sk.control) * 0.35 + q * 0.6) * (1.0 + self.env.ball_slickness() * 0.4);
+        let incoming = self.ball.vel.truncate() - p.vel;
+        let residual = incoming * (0.06 + q * 0.25) / cushion.max(0.3);
+        let jitter = rotate(Vec2::X, self.rng.range(-3.14, 3.14)) * self.rng.f32() * err * 1.5;
+        let v = p.vel * 0.95 + residual + jitter;
+        // hoher Ball: Brust/Oberschenkel lässt ihn nach unten fallen
+        let vz = if bz > 0.3 { -0.5 - self.rng.f32() } else { 0.0 };
+        self.ball.vel = Vec3::new(v.x, v.y, vz);
+        if bz < 0.3 {
+            self.ball.spin = Vec3::ZERO;
+        }
+        self.players[i].touch_cd = 0.12;
+        self.touch_by(i);
+    }
+
+    /// Ball beim Dribbeln vorlegen. `push` 0 = eng am Fuß, 1 = weit vorlegen.
+    pub fn dribble_touch(&mut self, i: usize, dir: Vec2, push: f32) {
+        let p = self.players[i].clone();
+        let ball_v = self.ball.vel.truncate();
+        let ahead = (ball_v - p.vel).dot(dir);
+        // Ball läuft schon vor dem Spieler her: nicht nochmal berühren
+        if ahead > 0.6 && self.ball.xy().distance(p.pos) > 0.35 && self.ball.pos.z < 0.3 {
+            return;
+        }
+        let (rel, thr) = self.touch_quality(i);
+        if rel > thr * 1.1 {
+            self.deflect(i, 0.5);
+            return;
+        }
+        let tech = p.sk.dribbling * 0.7 + p.sk.control * 0.3;
+        let speed = p.vel.length();
+        let lead = 0.8 + push * (1.2 + speed * 0.28) + (1.0 - tech) * 0.8 + rel * 0.05;
+        let err = (0.04 + (1.0 - tech) * 0.16 + push * 0.06)
+            * (1.0 + self.env.ball_slickness() * 0.5)
+            * (1.0 + self.pressure_on(i) * 0.5);
+        let d = rotate(dir, self.rng.normal() * err);
+        let v = d * (speed.max(1.0) * 0.98 + lead * (0.6 + self.rng.f32() * 0.25));
+        self.ball.vel = Vec3::new(v.x, v.y, if self.ball.pos.z > 0.25 { -0.5 } else { 0.0 });
+        self.ball.spin = Vec3::new(-v.y / BALL_R, v.x / BALL_R, 0.0);
+        self.players[i].touch_cd = 0.14 + push * 0.12;
+        self.touch_by(i);
+    }
+
+    /// Ball mit der Sohle zurückziehen
+    fn drag_back(&mut self, i: usize, strength: f32) {
+        let p = self.players[i].clone();
+        let back = -p.facing_dir();
+        let tech = p.sk.dribbling * 0.6 + p.sk.agility * 0.4;
+        let d = rotate(back, self.rng.normal() * (0.08 + (1.0 - tech) * 0.3));
+        let v = p.vel * 0.3 + d * (0.9 + 2.8 * strength.clamp(0.0, 1.0) + self.rng.f32() * 0.4);
+        self.ball.vel = Vec3::new(v.x, v.y, 0.0);
+        self.players[i].touch_cd = 0.25;
+        self.players[i].facing = angle_of(back);
+        self.touch_by(i);
+    }
+
+    /// Ball hochhalten / anlupfen
+    fn juggle(&mut self, i: usize) {
+        let p = self.players[i].clone();
+        let tech = p.sk.control * 0.6 + p.sk.dribbling * 0.4;
+        let slick = self.env.ball_slickness();
+        let err = (0.15 + (1.0 - tech) * 0.9) * (1.0 + slick);
+        let toward = (p.foot_point() - self.ball.xy()) * 1.2;
+        let rnd = rotate(Vec2::X, self.rng.range(-3.14, 3.14)) * self.rng.f32() * err;
+        let h = p.vel + toward + rnd;
+        let vz = 2.6 + self.rng.f32() * 0.8;
+        self.ball.vel = Vec3::new(h.x, h.y, vz);
+        self.ball.spin = Vec3::new(self.rng.normal(), self.rng.normal(), 0.0) * 3.0;
+        self.players[i].touch_cd = 0.18;
+        self.touch_by(i);
+    }
+
+    pub fn deflect(&mut self, i: usize, keep: f32) {
+        let p = &self.players[i];
+        let n = (self.ball.xy() - p.pos).normalize_or(p.facing_dir());
+        let v = self.ball.vel.truncate() - p.vel;
+        let vn = v.dot(n);
+        let refl = if vn < 0.0 { v - n * vn * 1.6 } else { v };
+        let rnd = rotate(refl, self.rng.range(-0.6, 0.6)) * keep + p.vel * 0.5;
+        self.ball.vel = Vec3::new(
+            rnd.x,
+            rnd.y,
+            self.ball.vel.z.abs() * 0.3 + self.rng.range(0.0, 1.2),
+        );
+        self.players[i].touch_cd = 0.2;
+        self.touch_by(i);
+    }
+
+    /// Ball "in Besitz nehmen" für Sonderfälle (Standards): Ball liegt vor dem Fuß.
+    pub fn take_possession(&mut self, i: usize) {
+        let p = &self.players[i];
+        let f = p.foot_point();
+        self.ball.pos = Vec3::new(f.x, f.y, BALL_R);
+        self.ball.vel = Vec3::new(p.vel.x, p.vel.y, 0.0);
+        self.touch_by(i);
+        self.ball.owner = Some(i);
+    }
+
+    /// Schuss/Pass ausführen, wenn der Ball in Reichweite ist – sonst vormerken.
+    pub fn act(&mut self, i: usize, req: KickReq) {
+        let p = &self.players[i];
+        let in_reach = p.foot_point().distance(self.ball.xy()) < FOOT_REACH + 0.1
+            && self.ball.pos.z < 1.4
+            && p.touch_cd <= 0.0;
+        if in_reach && !self.ball.held {
+            self.kick(i, req);
+        } else {
+            self.players[i].pending = Some((req, 0.9));
+        }
+    }
+
+    pub(crate) fn header(&mut self, i: usize, intent: Option<KickReq>) {
+        let team = self.players[i].team;
+        let p = self.players[i].clone();
+        self.players[i].state = PState::Jump { t: 0.45 };
+        self.players[i].z = (self.ball.pos.z - p.height).max(0.0);
+        self.touch_by(i);
+        self.players[i].touch_cd = 0.4;
+        let goal = self.goal_pos(team);
+        let own = self.own_goal(team);
+        let d_goal = p.pos.distance(goal);
+        let incoming = self.ball.vel.length();
+        let (target, power, is_shot) = match intent {
+            Some(r) if r.kind == KickKind::Shot => (r.target, 0.8, true),
+            Some(r) => (r.target, 0.55, false),
+            None if d_goal < 17.0 => {
+                let k = self
+                    .keeper(1 - team)
+                    .map(|k| self.players[k].pos.y)
+                    .unwrap_or(0.0);
+                let ty = if k > 0.0 {
+                    -GOAL_HALF_W + 0.8
+                } else {
+                    GOAL_HALF_W - 0.8
+                };
+                (Vec2::new(goal.x, ty), 0.75, true)
+            }
+            None if p.pos.distance(own) < 30.0 => {
+                let away = (p.pos - own).normalize_or_zero();
+                (p.pos + away * 25.0, 0.9, false)
+            }
+            None => {
+                let fwd = Vec2::new(self.teams[team as usize].dir, 0.0);
+                (p.pos + fwd * 15.0, 0.55, false)
+            }
+        };
+        let dir = (target - p.pos).normalize_or(p.facing_dir());
+        let skill = p.sk.heading * p.fatigue_factor();
+        let dir = rotate(dir, (0.05 + (1.0 - skill) * 0.25) * self.rng.normal());
+        let speed = (6.0 + skill * 8.0 + incoming * 0.35) * power;
+        // Kopfball aufs Tor: nach unten köpfen ist besser
+        let up = if is_shot {
+            self.rng.range(-0.3, 0.05) - (1.0 - skill) * self.rng.range(-0.2, 0.3)
+        } else {
+            0.35
+        };
+        self.ball.vel = Vec3::new(dir.x * speed, dir.y * speed, speed * up);
+        self.ball.spin = Vec3::ZERO;
+        if is_shot {
+            self.teams[team as usize].stats.shots += 1;
+            self.last_kick_power = 0.6;
+        }
+        self.mark_offside(i);
+        self.ball_path = self.ball.predict(&self.env, 3.0, 0.1);
+        self.event(GameEvent::Kick {
+            power: 0.5,
+            x: p.pos.x,
+            y: p.pos.y,
+        });
+    }
+}

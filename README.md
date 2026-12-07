@@ -1,0 +1,170 @@
+# WKick – 3D-Fußball (Rust/Bevy → WASM, Web-UI mit wuefl-libs, Tauri)
+
+Ein realistisches Fußballspiel:
+
+- **Gerät:** zu zweit oder zu viert an einem Gerät (Tastatur, Controller), oder online gegeneinander.
+- **Online:** offene Lobby ohne Code, privat mit eigenem Code.
+- **Daten:** beliebige Vereine und Nationalteams in verschiedenen Saisons, über das eigene Datenformat.
+- **Spiel:** Wetter mit echter Ballphysik, Ausdauer, Verletzungen, Fouls, Karten, Wechsel und Taktik.
+
+```
+game/        Rust: Simulation (sim/), 3D-Darstellung (render/), JS-Brücke (bridge.rs)
+web/         Oberfläche: index.html, css/app.css, js/ (Menüs, Eingabe, HUD, Ton, Online)
+web/data/    Datenpakete (mitgeliefert: fiktive Beispielteams)
+server/      PHP-Lobby (api.php) – nur Vermittlung, das Spiel läuft direkt zwischen den Rechnern
+src-tauri/   Desktop-App (Tauri 2), lädt web/
+docs/        datenformat.md
+scripts/     build-web.sh, build-desktop.sh, serve.sh, gen_sample_data.py
+```
+
+## Bauen & starten
+
+```bash
+./scripts/build-web.sh        # Rust → web/pkg (WASM). Erstes Mal dauert's ein paar Minuten
+./scripts/serve.sh            # http://localhost:8080/web/
+```
+
+- **Desktop-App:** `./scripts/build-desktop.sh`. Unter Linux braucht das zuerst `libwebkit2gtk-4.1-dev` und die anderen Pakete aus der Tauri-Anleitung.
+- **Ohne Browser zum Entwickeln:** `cd game && cargo run --release` startet ein Testspiel (Regen) mit Tastatur.
+- **Tests:** `cd game && cargo test --release` simuliert komplette Spiele bei jedem Wetter, mit zufälligen Eingaben und Netzwerk-Snapshots.
+
+Fehlt `web/pkg`, laufen die Menüs trotzdem, nur ohne 3D.
+
+## Online (PHP-Lobby)
+
+1. Den Ordner `server/` auf einen PHP-Webspace laden (PHP ≥ 7.4 mit `pdo_sqlite`). Der Ordner `server/data/` muss beschreibbar sein.
+2. Im Spiel unter *Einstellungen → Lobby-Server* die URL zu `api.php` eintragen.
+3. Spiele finden:
+   - **Spiel eröffnen** mit „In der Liste anzeigen“: Jeder sieht es unter *Offene Spiele* und tritt ohne Code bei.
+   - **Eigener Code** (z. B. `florian`): Der Gegner gibt ihn unter *Mit Code beitreten* ein.
+4. Danach verbinden sich die Rechner direkt per WebRTC. Der Host simuliert, der Gast schickt nur seine Eingaben.
+5. **Einstellungen ändern:** Ändert einer Wechselanzahl, Wetter oder Halbzeitlänge, muss der andere bestätigen. Das gilt vor dem Spiel und im Pausenmenü. Lokal ändert man sie einfach.
+
+**Hinter strengen NATs** (z. B. beide im selben Wohnheim) klappt die direkte Verbindung manchmal nicht. Dann einen TURN-Server einrichten, z. B. coturn auf dem NAS, und ihn in `server/config.php` eintragen (siehe `config.example.php`).
+
+## Spielablauf „Klassisch“ (gemeinsam an einem Gerät)
+
+1. **Hauptmenü:** Klassisch, Online oder Solo (Solo folgt später). Wer hier bestätigt, ist der **erste Controller**.
+2. **Seiten:** Jedes Gerät schiebt sich selbst nach Heim oder Gast. Eine leere Seite spielt der Computer. Weiter geht es nur über den ersten Controller.
+3. **Teams:** Der Bildschirm ist geteilt, jede Seite hat ihren eigenen Cursor in eigener Farbe. Oben stehen Wappen und Name, darunter Saison, Liga und Land. Weiter geht es, wenn beide bestätigt haben. Spielen alle gemeinsam gegen den Computer, schlägt er einen passenden Gegner vor, den man ändern kann.
+4. **Trikots:** Jede Seite wählt ihr Trikot, mit Bild und Name.
+5. **Vor dem Anpfiff** (sieht aus wie das Pausenmenü):
+   - Aufstellung: anklicken für die große Ansicht mit Ersatzbank, vor dem Spiel beliebig tauschen
+   - Formation: als Kacheln mit Positions-Chips
+   - Taktik: mit dem Ball, gegen den Ball und Standards (Spieler im Strafraum bei Ecken, Konterspieler, Mauer)
+   - Einstellungen und Beenden
+   Angepfiffen wird, wenn beide „Bereit“ drücken.
+6. Danach kommen ein **kurzes Intro** und der **Ladebildschirm**. Er zeigt jeden Schritt der Engine an, z. B. Trikots erzeugen, Pfützen verteilen, Shader übersetzen.
+7. **Pause:** dieselbe Übersicht. Wechsel gehen hier nur so oft, wie es eingestellt ist. Die Wechselzahl kannst du unter Einstellungen im Pausenmenü und im Hauptmenü (Einstellungen → Spielregeln) ändern.
+
+Bei mehreren Spielern auf einer Seite bedient nur der erste Controller dieser Seite die Menüs.
+
+**Tastenhinweise:** Unten in jedem Bildschirm (bei geteilten Bildschirmen in jeder Hälfte) steht, welche Taste was macht. Die Symbole passen zum Gerät, das die Seite bedient:
+- Xbox: A B X Y
+- PlayStation: ✕ ○ □ △
+- Switch: B A Y X
+- Tastatur: die belegte Taste
+
+Änderst du die Tastenbelegung, ändern sich die Hinweise mit. Überall gilt dieselbe Belegung: Bestätigen = A / Pass-Taste, Zurück = B / Flanken-Taste, Reiter = LB/RB. Linker oder rechter Stick bzw. Steuerkreuz bewegen den Cursor im Raster; auf Wählfeldern blättern sie mit links und rechts.
+
+**Pause:** Im Pausenmenü zeigt die Aufstellung für jeden Spieler Ausdauer, Karten und Verletzungen an. Darunter stehen Wechselvorschläge (verletzt, müde, Gelb-Rot-Gefahr), jeweils mit passendem Bankspieler, die sich mit einem Klick ausführen lassen. Im Spiel weist eine Einblendung auf müde Spieler hin.
+Im Menü gilt pro Tastatur: Bewegungstasten = Cursor, Pass-Taste = Bestätigen, Flanken-Taste = Zurück.
+Bei Controllern bewegt der Stick bzw. das Steuerkreuz den Cursor, A bestätigt, B geht zurück.
+
+## Steuerung
+
+| Aktion | Controller | Tastatur 1 | Tastatur 2 |
+|---|---|---|---|
+| Laufen | linker Stick / Steuerkreuz | WASD | Pfeiltasten |
+| Pass (halten = weiter) | A | J | Num 1 |
+| Schuss (halten = Kraft) | X | K | Num 2 |
+| Flanke / Lupfer | B | L | Num 3 |
+| Steilpass | Y | I | Num 5 |
+| Sprint (Ball weiter vorlegen) | RT | Shift | Num 0 |
+| Spielerwechsel | LB | Q | Num 4 |
+| Effet (Schlenzer, angeschnittene Pässe) | RB | E | Num 6 |
+| Trick: Stick zurück = Ball zurückziehen, ohne Stick = hochhalten | LT | F | Num 8 |
+| Abwehr: Tackling / Grätsche / Mitspieler presst | B / X / Y | L / K / I | |
+| Pause | Start | Esc | Rücktaste |
+
+- **Tastenbelegung:** frei änderbar unter *Einstellungen → Tastenbelegung*.
+- **Passhilfe:** je Gerät unter *Einstellungen → Controller* einstellbar (manuell, halb, voll).
+- **Menüs:** komplett mit Controller oder Pfeiltasten bedienbar. Enter/A wählt aus, Esc/B geht zurück, Q/E bzw. LB/RB wechseln die Reiter.
+
+## Pässe, Schüsse, Finten
+
+**Stärke über die Drückdauer:** Kurz tippen ergibt einen ganz schwachen Ball, lange halten einen festen. Volle Kraft erreichst du nach etwa 1 s.
+
+| Aktion | Verhalten |
+|---|---|
+| **Pass** | Die Richtung gibst du grob mit dem Stick vor. Gespielt wird zu einem Mitspieler in diesem Bereich; steht dort keiner nah genug, geht der Pass ins Leere. Die Passhilfe gleicht die Stärke teilweise aus: manuell 20 %, halb 50 %, voll 85 %. |
+| **Steilpass** | Die Kraft steuerst du komplett selbst, wie beim Schuss. Der Ball geht in den Lauf des Mitspielers. |
+| **Flanke / hoher Ball** | Die Weite steuerst du komplett selbst; die Richtung rastet auf einen Mitspieler ein. |
+| **Schuss** | Zu viel Kraft heißt: Der Ball geht oft drüber. |
+
+- **Rechter Stick:** Er gibt die Richtung für Pass und Schuss vor, unabhängig von der Laufrichtung. Ist er in Ruhe, gilt die Laufrichtung.
+- **Schwierige Winkel:** Für einen Pass quer oder nach hinten spielen gute Techniker hinter dem Standbein oder mit der Hacke. Schwächere Techniker werden dabei ungenau und langsam.
+- **Ball-Modus** (pro Controller einstellbar):
+  - *Standard:* LT halten + Aktionstaste ergibt eine Finte (Pass-, Schuss- oder Flankenfinte). LT + rechter Stick nach hinten zieht den Ball zurück, je weiter der Stick ausgelenkt ist, desto kräftiger. LT + rechter Stick zur Seite nimmt den Ball mit, LT allein hält ihn hoch. Tippst du während des Aufladens kurz LT, bricht die Aktion ab und wird zur Finte.
+  - *Ball-Taste:* LT gehalten heißt normales Spiel mit dem Ball. Lässt du LT los, berührt der Spieler den Ball nicht, du kannst einfach vom Ball weglaufen, und Aktionstasten werden zu Finten.
+- **Finten:** Gegner in der Nähe fallen je nach Deckungsstärke darauf herein, bei der Schussfinte werfen sie sich auch mal in den Schuss.
+
+## Profile und eigene Belegung
+
+Unter *Einstellungen → Steuerung* im Hauptmenü und unter *Einstellungen* im Pausenmenü stellst du pro Tastatur bzw. Controller ein:
+
+- **Profil:**
+  - *FIFA Standard*
+  - *Alternativ* – Schuss auf B/○, Flanke auf X/□, Sprint auf RB
+  - *Nintendo-Anordnung* – A rechts
+  - *Eigene Belegung* – jede Aktion antippen, dann die gewünschte Taste drücken; Doppelbelegungen werden getauscht
+- **Passhilfe** und **Ball-Modus.** Änderst du sie im Pausenmenü, gelten sie sofort.
+
+Xbox und PlayStation haben die vier Aktionstasten an derselben Stelle, nur die Symbole unterscheiden sich. Die Hinweise im Menü zeigen automatisch die passenden Symbole.
+Das Profil wird pro Controller-Modell gespeichert.
+
+## Wie realistisch ist die Physik?
+
+- **Ball:** Er wird nie an Spieler „gezogen“. Er hat Luftwiderstand (inkl. „Drag-Crisis“), Magnus-Effekt (Effet), Wind mit Böen und Drall. Er springt je nach Platz auf und prallt an Pfosten, Latte, Netz und Körpern ab (geblockte Schüsse).
+- **Spieler:** Sie spielen den Ball nur, wenn er in Reichweite von Fuß, Körper oder Kopf ist:
+  - Dribbling besteht aus einzelnen Ballkontakten. Beim Sprint legt der Spieler den Ball weiter vor, sodass ein Gegner dazwischengehen kann.
+  - Die Annahme hängt von Technik und Ballgeschwindigkeit ab. Zu scharfe Bälle springen weg.
+  - Ein Schuss oder Pass wird beim nächsten Ballkontakt ausgeführt. Der Treffpunkt entscheidet über das Ergebnis: Volley, Dropkick, Ball in den Rasen, verunglückt mit dem Schienbein.
+  - Bei Tackling oder Grätsche wird zuerst der Ball gespielt. Wer nur den Gegner trifft, foult.
+- **Wetter:**
+  - Nässe: Der Ball rutscht flach weiter und Spieler rutschen aus.
+  - Pfützen: Der Ball bleibt stecken oder spritzt.
+  - Schnee: Der Ball springt kaum und rollt schwer, außerdem gibt es einen orangen Ball.
+  - Nebel: weniger Sicht, die KI macht mehr Fehler.
+  - Hitze: schnellere Ermüdung.
+  - Kälte: dichtere Luft und mehr Luftwiderstand.
+- **Ausdauer:** kurzfristig durch Sprints und langfristig über das ganze Spiel. Müde Spieler sind langsamer und ungenauer.
+- **Fouls:** Vorteil, Elfmeter, Notbremse, Gelb, Gelb-Rot und Rot.
+- **Verletzungen:** von „angeschlagen“ bis „muss raus“. Muskelverletzungen kommen auch ohne Foul vor.
+- **Wechsel:** Die Anzahl ist frei einstellbar. Wechsel werden bei der nächsten Unterbrechung ausgeführt.
+- **Nachspielzeit:** hängt von Toren, Wechseln und Verletzungen ab.
+
+## Noch offen / Ideen für die nächsten Schritte
+
+- Touch-Steuerung: Die Eingabe-Schicht ist schon darauf vorbereitet (`input.js`).
+- Wiederholungen, Elfmeterschießen, Verlängerung, Turniere und Ligen.
+- Bessere Spielermodelle (glTF mit Skelett-Animationen statt Grundkörpern) und Rückennummern.
+- Online-Vorhersage für den Gast. Bisher hat er die Verzögerung „Hinweg + Rückweg“; im selben Land ist das gut spielbar.
+- Importer, der Kader aus eigenen Tabellen, z. B. von Wikidata, ins Paketformat umwandelt.
+
+## Pause & Highlights
+
+- **Pausenmenü (gemeinsam):** Jeder zugeordnete Controller kann es bedienen – Fortsetzen, Mannschaft, Einstellungen & Steuerung, Highlights, Statistik, Spiel beenden.
+- **Mannschaft / Einstellungen** öffnen die geteilte Ansicht. Zurück ins Pausenmenü geht es erst, wenn **alle Seiten „Fertig“** gedrückt haben (online sofort, man ist allein am Bildschirm).
+- **Lokal darf jeder Controller eines Teams eingeben** (Menüs, Aufstellung, Taktik) – nicht nur der erste. Die Computer-Seite bedient der erste Controller.
+- **Highlights:** Die letzten 3 Minuten werden mit 30 Bildern/s aufgezeichnet; Tore, Pfosten/Latte, Paraden, Elfmeter und Platzverweise werden markiert. Abspielen: Bestätigen = Pause, links/rechts = 2 s spulen, oben/unten = Zeitlupe, Zurück = Ende.
+- Engine-Funktionen: `replay_start()`, `replay_frame(snapshot)`, `replay_stop()` – die Anzeige läuft dabei über eine eigene Anzeige-Simulation, das Spiel bleibt unangetastet.
+
+## Desktop-App (Tauri) – Kurzfassung
+
+```bash
+cd src-tauri
+cargo tauri build   # baut vorher automatisch das Spiel nach WebAssembly (scripts/build-web.sh)
+cargo tauri dev     # Entwicklung, schnellerer Debug-Build
+```
+Die fertigen Pakete (.rpm/.deb/AppImage) liegen unter `src-tauri/target/release/bundle/`.

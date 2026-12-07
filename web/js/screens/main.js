@@ -1,0 +1,152 @@
+// Hauptmenü, Einstellungen (inkl. Tastenbelegung) und Datenverwaltung.
+import { legend, hint } from '../hints.js';
+import { html, raw, register, show, rerender, back, actor, control } from '../ui.js';
+import { startClassic } from './classic.js';
+import { controlsHtml, bindControls } from './controls.js';
+import { settingsForm, bindSettingsForm } from './setup.js';
+import { matchSettings, saveMatchSettings } from '../state.js';
+import { input, ACTION_LABELS, DEVICE_NAMES } from '../input.js';
+import { settings, saveSettings } from '../state.js';
+import { engine, available } from '../engine.js';
+import * as data from '../data.js';
+import * as audio from '../audio.js';
+import { banner, confirm, esc } from '../wuefl.js';
+
+register('main', {
+  render: () => html`
+    <div class="menu-main">
+      <h1 class="logo">W<span>Kick</span></h1>
+      ${available ? '' : raw('<p class="card warn"><span class="msr">warning</span> 3D-Engine nicht gebaut – siehe README (scripts/build-web.sh). Menüs funktionieren trotzdem.</p>')}
+      <div class="mode-tiles">
+        <button class="mode-tile" data-mode="classic" data-key="m-classic" autofocus>
+          <span class="msr">groups</span><b>Klassisch</b><small>Gemeinsam an einem Gerät – gegeneinander oder zusammen gegen den Computer</small></button>
+        <button class="mode-tile" data-mode="online" data-key="m-online">
+          <span class="msr">wifi</span><b>Online</b><small>Gegen jemanden an einem anderen Rechner</small></button>
+        <button class="mode-tile soon" data-mode="solo" data-key="m-solo">
+          <span class="msr">person</span><b>Solo</b><small>Karriere / Saison – kommt bald</small></button>
+      </div>
+      <nav class="menu-list small">
+        <button class="button" data-shape="full" data-go="data" data-key="m-data"><span class="msr">database</span> Teams &amp; Daten</button>
+        <button class="button" data-shape="full" data-go="settings" data-key="m-settings"><span class="msr">settings</span> Einstellungen</button>
+      </nav>
+      <p class="hint">Menü: Pfeiltasten / WASD / Stick, Bestätigen = Enter, J, A · Zurück = Esc, L, B. Wer hier bestätigt, ist der <b>erste Controller</b>.</p>
+    </div>`,
+  mount(el) {
+    el.addEventListener('click', (e) => {
+      audio.unlock();
+      const dev = actor.device && actor.device !== 'mouse' ? actor.device : input.lastKb || 'kb1';
+      const m = e.target.closest('[data-mode]');
+      if (m) {
+        if (m.dataset.mode === 'classic') return startClassic(dev);
+        if (m.dataset.mode === 'online') { control.lead = dev; return show('online'); }
+        return banner('Der Solo-Modus kommt in einer späteren Version.', 'info');
+      }
+      const b = e.target.closest('[data-go]');
+      if (b) { control.lead = dev; show(b.dataset.go); }
+    });
+  },
+});
+
+// -------------------------------------------------------------- Einstellungen
+
+let settingsTab = 'general';
+register('settings', {
+  render: () => {
+    const tabs = html`<div class="tabs">
+      <button class="button ${settingsTab === 'general' ? 'active' : ''}" data-tab="general">Allgemein</button>
+      <button class="button ${settingsTab === 'rules' ? 'active' : ''}" data-tab="rules">Spielregeln</button>
+      <button class="button ${settingsTab === 'pad' ? 'active' : ''}" data-tab="pad">Steuerung</button></div>`;
+    let body = '';
+    if (settingsTab === 'general') {
+      const cams = { broadcast: 'TV-Kamera', tele: 'Tele (nah)', wide: 'Weitwinkel', behind: 'Hinter dem Spieler', drone: 'Von oben' };
+      body = html`<div class="card form-grid">
+        <label>Kamera <select data-set="camera" class="select">${Object.entries(cams).map(([k, v]) => html`<option value="${k}" ${settings.camera === k ? 'selected' : ''}>${v}</option>`)}</select></label>
+        <label>Grafikqualität <select data-set="quality" class="select">${['Niedrig', 'Mittel', 'Hoch'].map((v, i) => html`<option value="${i}" ${Number(settings.quality) === i ? 'selected' : ''}>${v}</option>`)}</select></label>
+        <label>Lautstärke <input type="range" min="0" max="1" step="0.05" value="${audio.getVolume()}" data-volume></label>
+        <label>Spielername (online) <input type="text" data-set="playerName" value="${settings.playerName}" maxlength="24" placeholder="z. B. Florian"></label>
+        <label>Lobby-Server (URL zu api.php) <input type="text" data-set="lobbyUrl" value="${settings.lobbyUrl}" placeholder="https://example.de/wkick/api.php"></label>
+      </div>`;
+    } else if (settingsTab === 'rules') {
+      body = html`<p class="hint">Standardwerte für neue Spiele (Anzahl Wechsel, Halbzeitlänge, Wetter …). Im Pausenmenü lassen sich die Wechsel auch während des Spiels ändern.</p>${raw(settingsForm(matchSettings))}`;
+    } else {
+      body = html`<p class="hint">Für jede Tastatur und jeden Controller: Profil (Belegung), eigene Tasten, Passhilfe und Ball-Modus.
+        Dasselbe geht im Spiel im Pausenmenü unter „Einstellungen“.</p>
+        <div class="controls-grid">${input.list().map((d) => raw(html`<div class="card">${raw(controlsHtml(d.id, 'm-' + d.id))}</div>`))}</div>
+        <button class="button" data-reset-keys><span class="msr">restart_alt</span> Tastatur-Belegung zurücksetzen</button>`;
+    }
+    return html`<h2><span class="msr">settings</span> Einstellungen</h2>${raw(tabs)}${raw(body)}
+      ${raw(legend([['back', 'Zurück', 'data-back'], ['nav', 'Bewegen'], ['confirm', 'Auswählen']]))}`;
+  },
+  mount(el) {
+    el.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { settingsTab = b.dataset.tab; rerender(); }));
+    el.querySelectorAll('[data-set]').forEach((i) => i.addEventListener('change', () => {
+      settings[i.dataset.set] = i.value;
+      saveSettings();
+      engine.setCamera(settings.camera);
+      engine.setQuality(Number(settings.quality));
+    }));
+    el.querySelector('[data-volume]')?.addEventListener('input', (e) => audio.setVolume(Number(e.target.value)));
+    if (settingsTab === 'rules') bindSettingsForm(el, matchSettings, (k, v) => { matchSettings[k] = v; saveMatchSettings(); });
+    bindControls(el, () => rerender());
+    el.querySelector('[data-reset-keys]')?.addEventListener('click', () => { input.resetBindings(); rerender(); });
+    el.querySelector('[data-back]')?.addEventListener('click', () => back());
+  },
+});
+
+// ---------------------------------------------------------- Datenverwaltung
+
+register('data', {
+  render: async () => {
+    const packs = await data.loadPacks();
+    return html`<h2><span class="msr">groups</span> Teams &amp; Daten</h2>
+      <div class="card">
+        <p>Mannschaften kommen aus <b>Datenpaketen</b> (JSON oder CSV). Jede Mannschaft kann mehrere Saisons haben – z. B. Bayern 2014 und Bayern 2024.
+        Das Format ist in <code>docs/datenformat.md</code> beschrieben.</p>
+        <div class="wk-row">
+          <label class="button" data-nav tabindex="0"><span class="msr">upload_file</span> Paket importieren (.json/.csv)
+            <input type="file" accept=".json,.csv,application/json,text/csv" hidden data-import></label>
+          <button class="button" data-template><span class="msr">download</span> CSV-Vorlage</button>
+        </div>
+      </div>
+      <div class="pack-list">
+        ${packs.map((p) => html`<div class="card pack">
+          <div><b>${p.name}</b> <small>${p._builtin ? '(mitgeliefert)' : '(importiert)'}</small><br>
+          <small>${p.teams.length} Teams · ${p.teams.reduce((n, t) => n + t.seasons.length, 0)} Saisons</small></div>
+          ${p._builtin ? '' : raw(html`<button class="button" data-shape="round" data-del="${p.name}" title="Löschen"><span class="msr">delete</span></button>`)}
+        </div>`)}
+      </div>
+      ${raw(legend([['back', 'Zurück', 'data-back'], ['nav', 'Bewegen'], ['confirm', 'Auswählen']]))}`;
+  },
+  mount(el) {
+    el.querySelector('[data-import]').addEventListener('change', async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      try {
+        const text = await f.text();
+        const pack = f.name.toLowerCase().endsWith('.csv') ? data.parseCSV(text, f.name.replace(/\.csv$/i, '')) : JSON.parse(text);
+        await data.addPack(pack);
+        banner(`Paket „${pack.name}“ importiert (${pack.teams.length} Teams)`, 'success');
+        rerender();
+      } catch (err) {
+        banner('Import fehlgeschlagen: ' + err.message, 'error', 7000);
+      }
+    });
+    el.querySelector('[data-nav][tabindex]').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.querySelector('input').click(); });
+    el.querySelector('[data-template]').addEventListener('click', () => {
+      const csv = 'team;season;kind;short;shirt;shorts;socks;formation;name;number;pos;ovr;pace;shooting;passing\n' +
+        'FC Beispiel;2014;club;FCB;#c8102e;#ffffff;#c8102e;4-2-3-1;Max Muster;1;TW;84;;;\n' +
+        'FC Beispiel;2014;club;FCB;#c8102e;#ffffff;#c8102e;4-2-3-1;Erik Beispiel;9;ST;86;88;89;75\n';
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+      a.download = 'wkick-vorlage.csv';
+      a.click();
+    });
+    el.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+      if (await confirm('Paket löschen?', `„${esc(b.dataset.del)}“ wird entfernt.`, 'Löschen', 'Abbrechen', 'warning')) {
+        await data.removePack(b.dataset.del);
+        rerender();
+      }
+    }));
+    el.querySelector('[data-back]')?.addEventListener('click', () => back());
+  },
+});

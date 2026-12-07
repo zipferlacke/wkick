@@ -1,0 +1,87 @@
+//! Ereignisse, die an UI/Audio/Netzwerk gemeldet werden.
+use serde::Serialize;
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum GameEvent {
+    Whistle {
+        kind: &'static str,
+    },
+    Kick {
+        power: f32,
+        x: f32,
+        y: f32,
+    },
+    Bounce {
+        v: f32,
+    },
+    Post,
+    Bar,
+    Net,
+    Splash {
+        x: f32,
+        y: f32,
+        v: f32,
+    },
+    Goal {
+        team: u8,
+        scorer: String,
+        minute: u32,
+        own_goal: bool,
+    },
+    Save {
+        team: u8,
+        keeper: String,
+        caught: bool,
+    },
+    Foul {
+        team: u8,
+        player: String,
+        victim: String,
+        penalty: bool,
+        advantage: bool,
+    },
+    Card {
+        team: u8,
+        player: String,
+        color: &'static str,
+    },
+    Injury {
+        team: u8,
+        player: String,
+        idx: usize,
+        severity: &'static str,
+    },
+    Offside {
+        team: u8,
+        player: String,
+    },
+    SetPiece {
+        kind: &'static str,
+        team: u8,
+    },
+    Sub {
+        team: u8,
+        off: String,
+        on: String,
+    },
+    SubQueued {
+        team: u8,
+        off: String,
+        on: String,
+    },
+    Slip {
+        player: String,
+    },
+    HalfTime,
+    SecondHalf,
+    FullTime {
+        score: [u8; 2],
+    },
+    AddedTime {
+        minutes: u32,
+    },
+    Message {
+        text: String,
+    },
+}

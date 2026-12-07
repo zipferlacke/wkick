@@ -1,0 +1,462 @@
+//! 3D-Darstellung mit Bevy: Stadion, Spieler (prozedurale Modelle + Animation),
+//! Ball, Kamera, Wetter (Regen, Schnee, Nebel, Nacht, Pfützen, Spritzer).
+//! Koordinaten: Simulation (x, y, z-oben) → Bevy (x, z, -y).
+mod assets;
+mod fx;
+mod players;
+mod stadium;
+
+use crate::bridge::{self, BridgeCmd};
+use crate::data::{TimeOfDay, WeatherKind};
+use crate::sim::{Match, DT};
+use bevy::prelude::*;
+use bevy::window::WindowResolution;
+
+pub use assets::*;
+
+/// Simulation → Bevy
+pub fn w(x: f32, y: f32, z: f32) -> Vec3 {
+    Vec3::new(x, z, -y)
+}
+
+#[derive(Resource, Default)]
+pub struct Game {
+    pub m: Option<Match>,
+    pub acc: f32,
+    pub remote: bool,
+    pub frame: u64,
+    /// wird bei neuem Spiel hochgezählt → Szene neu aufbauen
+    pub generation: u32,
+    /// Wiederholung: eigene Anzeige-Simulation, gefüttert mit aufgezeichneten Zuständen
+    pub replay: Option<Match>,
+}
+
+impl Game {
+    /// Was gerade angezeigt wird: Wiederholung oder laufendes Spiel
+    pub fn view(&self) -> Option<&Match> {
+        self.replay.as_ref().or(self.m.as_ref())
+    }
+    /// Anzeige glätten (Netzwerk oder Wiederholung mit 30 Bildern/s)
+    pub fn smooth(&self) -> bool {
+        self.remote || self.replay.is_some()
+    }
+}
+
+#[derive(Resource, Default)]
+pub struct FxQueue {
+    pub splashes: Vec<(Vec3, f32)>,
+    pub goal: bool,
+    pub puddles_dirty: bool,
+}
+
+pub fn run(canvas: Option<String>) {
+    let mut app = App::new();
+    let window = Window {
+        title: "WKick".into(),
+        canvas,
+        fit_canvas_to_parent: true,
+        prevent_default_event_handling: false,
+        resolution: WindowResolution::new(1280.0, 720.0),
+        ..default()
+    };
+    #[allow(unused_mut)]
+    let mut plugins = DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(window),
+        ..default()
+    });
+    // Software-Rendering (z. B. für Tests ohne Grafikkarte): keine Compute-Shader
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var("WKICK_SOFTWARE").is_ok() {
+        plugins = plugins.set(bevy::pbr::PbrPlugin {
+            use_gpu_instance_buffer_builder: false,
+            ..default()
+        });
+    }
+    app.add_plugins(plugins);
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var("WKICK_SOFTWARE").is_ok() {
+        app.add_plugins(NoComputePlugin);
+    }
+    app.insert_resource(ClearColor(Color::srgb(0.45, 0.6, 0.8)))
+        .init_resource::<Game>()
+        .init_resource::<FxQueue>()
+        .add_plugins((
+            assets::AssetsPlugin,
+            stadium::StadiumPlugin,
+            players::PlayersPlugin,
+            fx::FxPlugin,
+        ))
+        .add_systems(
+            Update,
+            (
+                bridge_system,
+                camera_system.after(bridge_system),
+                readiness.after(bridge_system),
+            ),
+        );
+    #[cfg(not(target_arch = "wasm32"))]
+    app.add_systems(Update, native_input.before(bridge_system));
+    app.run();
+}
+
+/// Verarbeitet Befehle aus JS, simuliert, schreibt Anzeige-Daten zurück.
+fn bridge_system(mut game: ResMut<Game>, mut fxq: ResMut<FxQueue>, time: Res<Time>) {
+    let (cmds, pads, snap_in) = bridge::with(|b| {
+        (
+            std::mem::take(&mut b.cmds),
+            b.pads.clone(),
+            b.snapshot_in.take(),
+        )
+    });
+    for c in cmds {
+        match c {
+            BridgeCmd::StartMatch { cfg, remote } => {
+                let (h, a) = (cfg.home.name.clone(), cfg.away.name.clone());
+                let (nh, na) = (cfg.home.players.len(), cfg.away.players.len());
+                bridge::log(format!(
+                    "Simulation anlegen: {h} ({nh} Spieler im Kader) gegen {a} ({na} Spieler)"
+                ));
+                let mut m = Match::new(*cfg);
+                let e = &m.env;
+                let wk = match e.cfg.kind {
+                    WeatherKind::Clear => "sonnig",
+                    WeatherKind::Cloudy => "bewölkt",
+                    WeatherKind::Rain => "Regen",
+                    WeatherKind::Snow => "Schnee",
+                    WeatherKind::Fog => "Nebel",
+                };
+                bridge::log(format!(
+                    "Wetter berechnen: {wk}, {:.0} °C, Wind {:.0} m/s, Luftdichte {:.3} kg/m³",
+                    e.cfg.temperature, e.cfg.wind_speed, e.air_density
+                ));
+                bridge::log(format!(
+                    "Platzzustand: Nässe {:.0} %, Schnee {:.0} %, {} Pfützen",
+                    e.wetness * 100.0,
+                    e.snow * 100.0,
+                    e.puddles.len()
+                ));
+                bridge::log(format!(
+                    "Aufstellungen übernehmen: {} – {}",
+                    m.teams[0].setup.formation, m.teams[1].setup.formation
+                ));
+                m.remote = remote;
+                game.m = Some(m);
+                game.remote = remote;
+                game.acc = 0.0;
+                game.generation += 1;
+                fxq.puddles_dirty = true;
+            }
+            BridgeCmd::EndMatch => {
+                game.m = None;
+                game.replay = None;
+                game.generation += 1;
+            }
+            BridgeCmd::Command(cmd) => {
+                if let Some(m) = game.m.as_mut() {
+                    if let Err(e) = m.command(cmd) {
+                        let ev = serde_json::json!({"t":"error","text":e}).to_string();
+                        bridge::with(|b| b.events.push(ev));
+                    }
+                }
+            }
+            BridgeCmd::ReplayStart => {
+                if let Some(m) = game.m.as_ref() {
+                    let mut r = Match::new(m.cfg.clone());
+                    r.remote = true;
+                    game.replay = Some(r);
+                }
+            }
+            BridgeCmd::ReplayFrame(f) => {
+                if let Some(r) = game.replay.as_mut() {
+                    r.apply_snapshot(&f);
+                }
+            }
+            BridgeCmd::ReplayStop => {
+                game.replay = None;
+            }
+            BridgeCmd::Pause(p) => {
+                if let Some(m) = game.m.as_mut() {
+                    m.paused = p;
+                }
+            }
+        }
+    }
+    let g = &mut *game;
+    g.frame += 1;
+    let frame = g.frame;
+    let remote = g.remote;
+    let dt = time.delta_secs().min(0.1);
+    let Some(m) = g.m.as_mut() else { return };
+    for (slot, pad) in pads {
+        m.set_pad(slot, pad);
+    }
+    if remote {
+        if let Some(s) = snap_in {
+            m.apply_snapshot(&s);
+        }
+    } else {
+        g.acc += dt;
+        let mut n = 0;
+        while g.acc >= DT && n < 6 {
+            m.step(DT);
+            g.acc -= DT;
+            n += 1;
+        }
+        if n == 6 {
+            g.acc = 0.0;
+        }
+    }
+    // Ereignisse
+    let mut evs = Vec::new();
+    for e in m.events.drain(..) {
+        if let crate::sim::events::GameEvent::Splash { x, y, v } = &e {
+            fxq.splashes.push((w(*x, *y, 0.02), *v));
+        }
+        if let crate::sim::events::GameEvent::Goal { .. } = &e {
+            fxq.goal = true;
+        }
+        if let Ok(s) = serde_json::to_string(&e) {
+            evs.push(s);
+        }
+    }
+    if m.env.puddles_changed {
+        m.env.puddles_changed = false;
+        fxq.puddles_dirty = true;
+    }
+    let hud = serde_json::to_string(&m.hud()).unwrap_or_default();
+    let roster = if frame % 20 == 0 || !evs.is_empty() {
+        Some(serde_json::to_string(&m.roster()).unwrap_or_default())
+    } else {
+        None
+    };
+    let snap = if !remote { m.snapshot() } else { Vec::new() };
+    bridge::with(|b| {
+        b.events.extend(evs);
+        // nicht unendlich wachsen lassen, falls JS nicht abholt
+        if b.events.len() > 500 {
+            let cut = b.events.len() - 500;
+            b.events.drain(..cut);
+        }
+        b.hud = hud;
+        if let Some(r) = roster {
+            b.roster = r;
+        }
+        if !remote {
+            b.snapshot_out = snap;
+        }
+    });
+}
+
+/// Szene gilt als bereit, wenn nach dem Aufbau einige Bilder flüssig gerendert wurden
+/// (beim ersten Bild werden die Shader übersetzt – das ruckelt).
+fn readiness(game: Res<Game>, time: Res<Time>, mut st: Local<(u32, u32, f32, Vec<f32>, bool)>) {
+    let (gen, frames, elapsed, dts, done) = &mut *st;
+    if *gen != game.generation {
+        *gen = game.generation;
+        *frames = 0;
+        *elapsed = 0.0;
+        dts.clear();
+        *done = false;
+        if game.m.is_some() {
+            bridge::log("Shader übersetzen und erste Bilder rendern …");
+        }
+    }
+    if *done || game.m.is_none() {
+        return;
+    }
+    *frames += 1;
+    *elapsed += time.delta_secs();
+    dts.push(time.delta_secs());
+    if dts.len() > 10 {
+        dts.remove(0);
+    }
+    let avg = dts.iter().sum::<f32>() / dts.len().max(1) as f32;
+    let smooth = *frames >= 25 && dts.len() == 10 && avg < 0.05;
+    if smooth || *elapsed > 10.0 {
+        *done = true;
+        let fps = 1.0 / avg.max(0.001);
+        if smooth {
+            bridge::log(format!(
+                "Grafik bereit: {} Bilder gerendert, {:.0} fps",
+                *frames, fps
+            ));
+        } else {
+            bridge::log(format!(
+                "Grafik läuft langsam ({:.0} fps) – ggf. Qualität in den Einstellungen senken",
+                fps
+            ));
+        }
+        bridge::with(|b| b.scene_ready = true);
+    }
+}
+
+#[derive(Component)]
+pub struct MainCamera {
+    pub look: Vec3,
+    pub pos: Vec3,
+}
+
+fn camera_system(
+    game: Res<Game>,
+    time: Res<Time>,
+    mut cams: Query<(&mut Transform, &mut MainCamera)>,
+) {
+    let Ok((mut tf, mut cam)) = cams.single_mut() else {
+        return;
+    };
+    let dt = time.delta_secs().min(0.1);
+    let (mode, intro) = bridge::with(|b| (b.camera.clone(), b.intro));
+    let replay = game.replay.is_some();
+    let (pos, look) = match game.view() {
+        None => {
+            // Menü: langsame Kamerafahrt ums Stadion
+            let t = time.elapsed_secs() * 0.05;
+            (Vec3::new(t.cos() * 95.0, 38.0, t.sin() * 75.0), Vec3::ZERO)
+        }
+        Some(m) if replay => {
+            // Wiederholung: nahe Kamera, leicht seitlich, folgt dem Ball
+            let b = m.ball.pos;
+            let l = w(b.x, b.y, 0.5);
+            (l + Vec3::new(-6.0, 9.0, 20.0), l)
+        }
+        Some(_) if intro => {
+            // Intro: Flug von hoch über dem Stadion hinunter zum Mittelkreis
+            let t = time.elapsed_secs() * 0.22;
+            (
+                Vec3::new(t.cos() * 70.0, 28.0 + (t * 0.7).sin() * 8.0, t.sin() * 55.0),
+                Vec3::new(0.0, 2.0, 0.0),
+            )
+        }
+        Some(m) => {
+            let b = m.ball.pos;
+            let ball = w(b.x, b.y, 0.0);
+            // aktiver Spieler von Slot 0 für die "hinter dem Spieler"-Kamera
+            let active = m
+                .controllers
+                .first()
+                .and_then(|c| c.active)
+                .map(|i| &m.players[i]);
+            match mode.as_str() {
+                "tele" => {
+                    let l = Vec3::new(ball.x * 0.92, 0.0, ball.z * 0.75);
+                    (l + Vec3::new(0.0, 17.0, 34.0), l)
+                }
+                "wide" => {
+                    let l = Vec3::new(ball.x * 0.7, 0.0, ball.z * 0.4);
+                    (l + Vec3::new(0.0, 42.0, 72.0), l)
+                }
+                "drone" => {
+                    let l = Vec3::new(ball.x, 0.0, ball.z);
+                    (l + Vec3::new(0.0, 55.0, 12.0), l)
+                }
+                "behind" => {
+                    let team_dir = active.map(|p| m.teams[p.team as usize].dir).unwrap_or(1.0);
+                    let l = Vec3::new(ball.x, 0.0, ball.z) + Vec3::new(team_dir * 12.0, 0.0, 0.0);
+                    (Vec3::new(ball.x - team_dir * 22.0, 11.0, ball.z * 0.8), l)
+                }
+                _ => {
+                    // Fernseh-Perspektive von der Haupttribüne
+                    let l = Vec3::new(ball.x * 0.9, 0.0, ball.z * 0.6);
+                    (Vec3::new(ball.x * 0.86, 17.0, 36.0 + ball.z * 0.15), l)
+                }
+            }
+        }
+    };
+    let k = 1.0 - (-dt * 3.0).exp();
+    cam.pos = cam.pos.lerp(pos, k);
+    cam.look = cam.look.lerp(look, k * 1.3);
+    *tf = Transform::from_translation(cam.pos).looking_at(cam.look, Vec3::Y);
+}
+
+/// Wetter-Einstellungen für die Szene
+pub fn sky_color(kind: WeatherKind, time: TimeOfDay) -> Color {
+    match (time, kind) {
+        (TimeOfDay::Night, _) => Color::srgb(0.02, 0.03, 0.07),
+        (TimeOfDay::Evening, WeatherKind::Clear) => Color::srgb(0.85, 0.55, 0.38),
+        (TimeOfDay::Evening, _) => Color::srgb(0.35, 0.33, 0.38),
+        (_, WeatherKind::Clear) => Color::srgb(0.45, 0.65, 0.92),
+        (_, WeatherKind::Fog) => Color::srgb(0.72, 0.74, 0.76),
+        (_, WeatherKind::Snow) => Color::srgb(0.75, 0.77, 0.82),
+        _ => Color::srgb(0.5, 0.53, 0.58),
+    }
+}
+
+/// Teststeuerung für die native Entwicklerversion (Tastatur → Slot 0/1)
+#[cfg(not(target_arch = "wasm32"))]
+fn native_input(keys: Res<ButtonInput<KeyCode>>, mut counters: Local<[[u8; 7]; 2]>) {
+    use crate::sim::control::Pad;
+    let maps: [([KeyCode; 4], [KeyCode; 7]); 2] = [
+        (
+            [KeyCode::KeyA, KeyCode::KeyD, KeyCode::KeyS, KeyCode::KeyW],
+            [
+                KeyCode::KeyJ,
+                KeyCode::KeyK,
+                KeyCode::KeyL,
+                KeyCode::KeyI,
+                KeyCode::ShiftLeft,
+                KeyCode::KeyQ,
+                KeyCode::KeyE,
+            ],
+        ),
+        (
+            [
+                KeyCode::ArrowLeft,
+                KeyCode::ArrowRight,
+                KeyCode::ArrowDown,
+                KeyCode::ArrowUp,
+            ],
+            [
+                KeyCode::Numpad1,
+                KeyCode::Numpad2,
+                KeyCode::Numpad3,
+                KeyCode::Numpad5,
+                KeyCode::Numpad0,
+                KeyCode::NumpadAdd,
+                KeyCode::Numpad6,
+            ],
+        ),
+    ];
+    for (slot, (mv, btn)) in maps.iter().enumerate() {
+        let mut p = Pad::default();
+        let x = keys.pressed(mv[1]) as i32 - keys.pressed(mv[0]) as i32;
+        let y = keys.pressed(mv[3]) as i32 - keys.pressed(mv[2]) as i32;
+        p.mv = Vec2::new(x as f32, y as f32).normalize_or_zero();
+        for (b, k) in btn.iter().enumerate() {
+            if keys.pressed(*k) {
+                p.held |= 1 << b;
+            }
+            if keys.just_pressed(*k) {
+                counters[slot][b] = counters[slot][b].wrapping_add(1);
+            }
+            p.presses[b] = counters[slot][b];
+        }
+        bridge::with(|br| {
+            br.pads.insert(slot as u8, p);
+        });
+    }
+    if keys.just_pressed(KeyCode::KeyC) {
+        bridge::with(|b| {
+            let modes = ["broadcast", "tele", "wide", "behind", "drone"];
+            let i = modes.iter().position(|m| *m == b.camera).unwrap_or(0);
+            b.camera = modes[(i + 1) % modes.len()].into();
+        });
+    }
+}
+
+/// Für Software-Renderer ohne Compute-Shader (Test-Umgebungen)
+#[cfg(not(target_arch = "wasm32"))]
+struct NoComputePlugin;
+#[cfg(not(target_arch = "wasm32"))]
+impl Plugin for NoComputePlugin {
+    fn build(&self, _app: &mut App) {}
+    fn finish(&self, app: &mut App) {
+        use bevy::render::batching::gpu_preprocessing::{
+            GpuPreprocessingMode, GpuPreprocessingSupport,
+        };
+        if let Some(r) = app.get_sub_app_mut(bevy::render::RenderApp) {
+            r.insert_resource(GpuPreprocessingSupport {
+                max_supported_mode: GpuPreprocessingMode::None,
+            });
+        }
+    }
+}

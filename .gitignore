@@ -1,0 +1,6 @@
+game/target/
+src-tauri/target/
+src-tauri/gen/
+web/pkg/
+server/data/*.sqlite*
+server/config.php

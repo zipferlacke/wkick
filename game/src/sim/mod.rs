@@ -1,0 +1,964 @@
+//! Die Spielsimulation. Unabhängig von Bevy – läuft beim Host (bzw. lokal)
+//! und ist komplett testbar.
+pub mod ai;
+pub mod ball;
+pub mod control;
+pub mod env;
+pub mod events;
+pub mod kick;
+pub mod player;
+pub mod rules;
+pub mod snapshot;
+pub mod tactics;
+pub mod touch;
+pub mod util;
+
+use crate::data::*;
+use ball::*;
+use control::*;
+use env::*;
+use events::GameEvent;
+use player::*;
+use serde::Serialize;
+use tactics::*;
+use util::*;
+
+pub const DT: f32 = 1.0 / 60.0;
+pub const HALF_GAME_SECONDS: f32 = 45.0 * 60.0;
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct TeamStats {
+    pub shots: u16,
+    pub on_target: u16,
+    pub passes: u16,
+    pub passes_ok: u16,
+    pub fouls: u16,
+    pub corners: u16,
+    pub offsides: u16,
+    pub yellow: u16,
+    pub red: u16,
+    pub possession_ticks: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct TeamState {
+    pub setup: TeamSetup,
+    /// globale Spielerindizes des ganzen Kaders
+    pub members: Vec<usize>,
+    pub slots: Vec<Slot>,
+    /// globaler Index je Formations-Slot (None = Platz leer, z. B. Rote Karte)
+    pub lineup: Vec<Option<usize>>,
+    pub bench: Vec<usize>,
+    pub subs_used: i32,
+    pub tactics: Tactics,
+    /// +1 = spielt Richtung +x
+    pub dir: f32,
+    pub score: u8,
+    pub stats: TeamStats,
+    pub cpu: bool,
+    /// Mensch hat "Mitspieler pressen" angefordert
+    pub press_call: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetPieceKind {
+    KickOff,
+    ThrowIn,
+    GoalKick,
+    Corner,
+    FreeKick,
+    IndirectFreeKick,
+    Penalty,
+}
+
+impl SetPieceKind {
+    pub fn name(&self) -> &'static str {
+        match self {
+            SetPieceKind::KickOff => "kick_off",
+            SetPieceKind::ThrowIn => "throw_in",
+            SetPieceKind::GoalKick => "goal_kick",
+            SetPieceKind::Corner => "corner",
+            SetPieceKind::FreeKick => "free_kick",
+            SetPieceKind::IndirectFreeKick => "indirect_free_kick",
+            SetPieceKind::Penalty => "penalty",
+        }
+    }
+    pub fn code(&self) -> u8 {
+        *self as u8
+    }
+    pub fn from_code(c: u8) -> SetPieceKind {
+        use SetPieceKind::*;
+        [
+            KickOff,
+            ThrowIn,
+            GoalKick,
+            Corner,
+            FreeKick,
+            IndirectFreeKick,
+            Penalty,
+        ][(c as usize).min(6)]
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Phase {
+    /// Standardsituation wird vorbereitet / wartet auf Ausführung
+    SetPiece {
+        kind: SetPieceKind,
+        team: u8,
+        spot: Vec2,
+        t: f32,
+        taker: Option<usize>,
+        ai_delay: f32,
+    },
+    Play,
+    Goal {
+        team: u8,
+        t: f32,
+    },
+    HalfTime {
+        t: f32,
+    },
+    FullTime,
+}
+
+impl Phase {
+    pub fn code(&self) -> u8 {
+        match self {
+            Phase::SetPiece { .. } => 0,
+            Phase::Play => 1,
+            Phase::Goal { .. } => 2,
+            Phase::HalfTime { .. } => 3,
+            Phase::FullTime => 4,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PendingSub {
+    pub team: u8,
+    pub off: usize,
+    pub on: usize,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum Command {
+    Substitute { team: u8, off: usize, on: usize },
+    CancelSubs { team: u8 },
+    SetTactics { team: u8, tactics: Tactics },
+    SetFormation { team: u8, formation: String },
+    SwapSlots { team: u8, a: usize, b: usize },
+    SetRules { rules: Rules },
+    /// Passhilfe eines Spielers ändern: "manual" | "semi" | "auto"
+    SetAssist { slot: u8, assist: String },
+    /// Modus „Ball-Taste halten“ ein/aus
+    SetBallMode { slot: u8, hold: bool },
+}
+
+pub struct Match {
+    pub cfg: MatchConfig,
+    pub rules: Rules,
+    pub env: Environment,
+    pub ball: Ball,
+    pub players: Vec<Player>,
+    pub teams: [TeamState; 2],
+    pub phase: Phase,
+    /// Spielzeit in Sekunden (0..2700 pro Halbzeit, inkl. Nachspielzeit darüber hinaus)
+    pub clock: f32,
+    pub half: u8,
+    pub added_minutes: u32,
+    added_announced: bool,
+    pub rng: Rng,
+    pub controllers: Vec<HumanCtl>,
+    pub events: Vec<GameEvent>,
+    pub tick: u64,
+    pub pending_subs: Vec<PendingSub>,
+    /// vorausberechnete Ballbahn (für KI), alle 0.1 s
+    pub ball_path: Vec<Vec3>,
+    /// Abseits: Spieler, die beim letzten Pass im Abseits standen
+    pub offside_marks: Vec<usize>,
+    pub offside_team: Option<u8>,
+    /// Passempfänger des letzten Passes
+    pub pass_target: Option<usize>,
+    pub pass_from: Option<usize>,
+    pub ai_timers: Vec<f32>,
+    pub gk_hold_t: f32,
+    /// Vorteil läuft (Team, Restzeit)
+    pub advantage: Option<(u8, f32)>,
+    pub stoppage_counter: f32,
+    pub paused: bool,
+    /// true = nur Anzeige (Gast im Online-Spiel)
+    pub remote: bool,
+    pub loose_t: f32,
+    pub last_kick_power: f32,
+    /// Torwart-Hechtsprung: (Spieler, Zielpunkt, Zeitpunkt)
+    pub gk_dive: Option<(usize, Vec3, f32)>,
+    pub penalty_shootout: bool,
+    /// Grätschen, die in diesem Tick den Ball zuerst gespielt haben
+    pub slide_won: Vec<usize>,
+}
+
+impl Match {
+    pub fn new(cfg: MatchConfig) -> Self {
+        let seed = if cfg.seed == 0 { 0x5eed_1234 } else { cfg.seed };
+        let mut rng = Rng::new(seed);
+        let env = Environment::new(&cfg.weather, &mut rng);
+        let mut players = vec![];
+        let mk_team =
+            |setup: &TeamSetup, team: u8, dir: f32, players: &mut Vec<Player>| -> TeamState {
+                let base = players.len();
+                for (i, d) in setup.players.iter().enumerate() {
+                    players.push(Player::new(team, i, d));
+                }
+                let slots = formation(&setup.formation);
+                let mut lineup = vec![None; 11];
+                for (s, &pi) in setup.starting.iter().take(11).enumerate() {
+                    if pi < setup.players.len() {
+                        lineup[s] = Some(base + pi);
+                    }
+                }
+                // fehlende Startspieler auffüllen
+                let mut used: Vec<usize> = lineup.iter().flatten().cloned().collect();
+                for s in 0..11 {
+                    if lineup[s].is_none() {
+                        if let Some(i) = (0..setup.players.len())
+                            .map(|i| base + i)
+                            .find(|g| !used.contains(g))
+                        {
+                            lineup[s] = Some(i);
+                            used.push(i);
+                        }
+                    }
+                }
+                let bench: Vec<usize> = setup
+                    .bench
+                    .iter()
+                    .filter(|&&i| i < setup.players.len())
+                    .map(|&i| base + i)
+                    .filter(|g| !used.contains(g))
+                    .collect();
+                TeamState {
+                    setup: setup.clone(),
+                    members: (base..base + setup.players.len()).collect(),
+                    slots,
+                    lineup,
+                    bench,
+                    subs_used: 0,
+                    tactics: setup.tactics.clone(),
+                    dir,
+                    score: 0,
+                    stats: TeamStats::default(),
+                    cpu: true,
+                    press_call: 0.0,
+                }
+            };
+        let t0 = mk_team(&cfg.home, 0, 1.0, &mut players);
+        let t1 = mk_team(&cfg.away, 1, -1.0, &mut players);
+        let n = players.len();
+        let mut m = Match {
+            rules: cfg.rules.clone(),
+            env,
+            ball: Ball::new(),
+            players,
+            teams: [t0, t1],
+            phase: Phase::Play,
+            clock: 0.0,
+            half: 1,
+            added_minutes: 0,
+            added_announced: false,
+            rng,
+            controllers: vec![],
+            events: vec![],
+            tick: 0,
+            pending_subs: vec![],
+            ball_path: vec![],
+            offside_marks: vec![],
+            offside_team: None,
+            pass_target: None,
+            pass_from: None,
+            ai_timers: vec![0.0; n],
+            gk_hold_t: 0.0,
+            advantage: None,
+            stoppage_counter: 0.0,
+            paused: false,
+            remote: false,
+            loose_t: 0.0,
+            last_kick_power: 0.0,
+            gk_dive: None,
+            penalty_shootout: false,
+            slide_won: vec![],
+            cfg,
+        };
+        for t in 0..2 {
+            for s in 0..11 {
+                if let Some(g) = m.teams[t].lineup[s] {
+                    m.players[g].on_pitch = true;
+                    m.players[g].slot = s;
+                }
+            }
+        }
+        for c in m.cfg.controllers.clone() {
+            if c.team < 2 {
+                let mut h = HumanCtl::new(c.slot, c.team);
+                h.assist = match c.assist.as_deref() {
+                    Some("manual") => 0,
+                    Some("auto") => 2,
+                    _ => 1,
+                };
+                h.hold_ball = c.hold_ball.unwrap_or(false);
+                m.controllers.push(h);
+                m.teams[c.team as usize].cpu = false;
+            }
+        }
+        m.start_kickoff(0);
+        m
+    }
+
+    // ---------------------------------------------------------------- Hilfen
+
+    pub fn on_pitch(&self, team: u8) -> Vec<usize> {
+        self.teams[team as usize]
+            .lineup
+            .iter()
+            .flatten()
+            .cloned()
+            .filter(|&i| self.players[i].on_pitch)
+            .collect()
+    }
+
+    pub fn all_on_pitch(&self) -> Vec<usize> {
+        let mut v = self.on_pitch(0);
+        v.extend(self.on_pitch(1));
+        v
+    }
+
+    pub fn keeper(&self, team: u8) -> Option<usize> {
+        let t = &self.teams[team as usize];
+        t.slots
+            .iter()
+            .position(|s| s.role == Role::Gk)
+            .and_then(|s| t.lineup[s])
+            .filter(|&i| self.players[i].on_pitch)
+    }
+
+    pub fn slot_of(&self, idx: usize) -> Slot {
+        let p = &self.players[idx];
+        self.teams[p.team as usize].slots[p.slot.min(10)]
+    }
+
+    pub fn goal_pos(&self, team_attacking: u8) -> Vec2 {
+        Vec2::new(self.teams[team_attacking as usize].dir * HALF_L, 0.0)
+    }
+
+    pub fn own_goal(&self, team: u8) -> Vec2 {
+        Vec2::new(-self.teams[team as usize].dir * HALF_L, 0.0)
+    }
+
+    pub fn possession_team(&self) -> Option<u8> {
+        if let Some(o) = self.ball.owner {
+            return Some(self.players[o].team);
+        }
+        if self.ball.held {
+            return self.ball.last_touch.map(|i| self.players[i].team);
+        }
+        None
+    }
+
+    pub fn minute(&self) -> u32 {
+        let base = if self.half == 2 {
+            HALF_GAME_SECONDS
+        } else {
+            0.0
+        };
+        ((base + self.clock) / 60.0) as u32 + 1
+    }
+
+    pub fn time_scale(&self) -> f32 {
+        HALF_GAME_SECONDS / (self.rules.half_minutes.max(0.5) * 60.0)
+    }
+
+    pub fn human_slot_of(&self, idx: usize) -> Option<u8> {
+        self.controllers
+            .iter()
+            .find(|c| c.active == Some(idx))
+            .map(|c| c.slot)
+    }
+
+    pub fn event(&mut self, e: GameEvent) {
+        self.events.push(e);
+    }
+
+    pub fn difficulty_for(&self, team: u8) -> f32 {
+        // Mensch-Teams: KI-Mitspieler auf mittlerem Niveau
+        if self.teams[team as usize].cpu {
+            self.cfg.difficulty
+        } else {
+            0.65
+        }
+    }
+
+    // ------------------------------------------------------------ Hauptschleife
+
+    pub fn step(&mut self, dt: f32) {
+        if self.paused || self.remote {
+            return;
+        }
+        self.tick += 1;
+        let scale = self.time_scale();
+        let game_dt = dt * scale;
+        self.env.update(dt, game_dt, &mut self.rng);
+        for t in 0..2 {
+            self.teams[t].press_call = (self.teams[t].press_call - dt).max(0.0);
+        }
+
+        match self.phase.clone() {
+            Phase::Play => {
+                self.clock += game_dt;
+                self.play_step(dt, game_dt);
+                self.check_half_end();
+            }
+            Phase::SetPiece { .. } => {
+                self.clock += game_dt * 0.5;
+                self.setpiece_step(dt, game_dt);
+            }
+            Phase::Goal { team, t } => {
+                let nt = t + dt;
+                self.phase = Phase::Goal { team, t: nt };
+                self.ball_physics(dt);
+                self.celebrate_step(dt, team);
+                if nt > 4.0 {
+                    if !self.check_half_end() {
+                        self.start_kickoff(1 - team);
+                    }
+                }
+            }
+            Phase::HalfTime { t } => {
+                let nt = t + dt;
+                self.phase = Phase::HalfTime { t: nt };
+                if nt > 3.0 {
+                    self.start_second_half();
+                }
+            }
+            Phase::FullTime => {}
+        }
+        let ctl_team = self.possession_team();
+        if let Some(t) = ctl_team {
+            self.teams[t as usize].stats.possession_ticks += 1;
+        }
+    }
+
+    fn play_step(&mut self, dt: f32, game_dt: f32) {
+        // Ballbahn alle 6 Ticks neu vorhersagen
+        if self.tick % 6 == 0 || self.ball_path.is_empty() {
+            self.ball_path = self.ball.predict(&self.env, 3.0, 0.1);
+        }
+        self.controllers_step(dt);
+        self.ai_step(dt);
+        self.players_step(dt, game_dt);
+        self.ball_step(dt);
+        self.rules_step(dt);
+    }
+
+    fn players_step(&mut self, dt: f32, game_dt: f32) {
+        let owner = self.ball.owner;
+        let mut evs = vec![];
+        for i in 0..self.players.len() {
+            if !self.players[i].on_pitch {
+                continue;
+            }
+            let has = owner == Some(i);
+            if let Some(e) = self.players[i].update(&self.env, dt, game_dt, has, &mut self.rng) {
+                evs.push((i, e));
+            }
+        }
+        for (i, e) in evs {
+            match e {
+                PlayerEvent::Slipped => {
+                    if self.ball.owner == Some(i) {
+                        self.ball.owner = None;
+                    }
+                    let name = self.players[i].name.clone();
+                    self.event(GameEvent::Slip { player: name });
+                }
+                PlayerEvent::MuscleInjury => {
+                    if self.rules.injuries {
+                        let sev = if self.rng.chance(0.35) {
+                            Injury::Serious
+                        } else {
+                            Injury::Hurt
+                        };
+                        self.injure(i, sev);
+                    }
+                }
+            }
+        }
+        let contacts = resolve_collisions(&mut self.players);
+        self.handle_body_contacts(contacts);
+    }
+
+    pub fn ball_physics(&mut self, dt: f32) {
+        let mut bev = vec![];
+        self.ball.step(&self.env, dt, &mut bev);
+        for e in bev {
+            match e {
+                BallEvent::Bounce(v) => self.event(GameEvent::Bounce { v }),
+                BallEvent::Post => self.event(GameEvent::Post),
+                BallEvent::Bar => self.event(GameEvent::Bar),
+                BallEvent::Net => self.event(GameEvent::Net),
+                BallEvent::Splash(p, v) => self.event(GameEvent::Splash { x: p.x, y: p.y, v }),
+            }
+        }
+    }
+
+    pub fn in_own_box(&self, i: usize, pt: Vec2) -> bool {
+        let goal = self.own_goal(self.players[i].team);
+        (pt.x - goal.x).abs() < BOX_L && pt.y.abs() < BOX_HALF_W && pt.x.signum() == goal.x.signum()
+    }
+
+    pub fn in_box_of(&self, defending_team: u8, pt: Vec2) -> bool {
+        let goal = self.own_goal(defending_team);
+        (pt.x - goal.x).abs() < BOX_L && pt.y.abs() < BOX_HALF_W && pt.x.signum() == goal.x.signum()
+    }
+
+    fn celebrate_step(&mut self, dt: f32, team: u8) {
+        for i in self.all_on_pitch() {
+            let p = &mut self.players[i];
+            if p.team == team {
+                if !matches!(p.state, PState::Celebrate { .. }) {
+                    p.state = PState::Celebrate { t: 4.0 };
+                }
+                let corner = Vec2::new(
+                    p.pos.x.signum() * (HALF_L - 2.0),
+                    p.pos.y.signum() * (HALF_W - 2.0),
+                );
+                p.want_vel = (corner - p.pos).normalize_or_zero() * 4.0;
+            } else {
+                p.want_vel *= 0.0;
+            }
+            let wv = p.want_vel;
+            p.vel = p.vel.lerp(wv, (3.0 * dt).min(1.0));
+            p.pos += p.vel * dt;
+            p.anim += p.vel.length() * dt * 1.6;
+        }
+    }
+
+    // ------------------------------------------------------- Phasen / Anstoß
+
+    pub fn start_kickoff(&mut self, team: u8) {
+        self.ball.place(Vec2::ZERO);
+        self.ball.last_touch_team = team;
+        self.offside_marks.clear();
+        self.offside_team = None;
+        self.pass_target = None;
+        self.advantage = None;
+        // Spieler sofort in Grundordnung stellen
+        for i in self.all_on_pitch() {
+            let s = self.slot_of(i);
+            let dir = self.teams[self.players[i].team as usize].dir;
+            let mut p = from_rel(0.04 + s.u * 0.45, s.v * 0.8, dir);
+            if self.players[i].team != team && p.length() < CIRCLE_R + 1.0 {
+                p = p.normalize_or(Vec2::new(-dir, 0.0)) * (CIRCLE_R + 1.0);
+            }
+            self.players[i].pos = p;
+            self.players[i].vel = Vec2::ZERO;
+            self.players[i].state = PState::Normal;
+            self.players[i].facing = if dir > 0.0 { 0.0 } else { std::f32::consts::PI };
+        }
+        self.set_piece(SetPieceKind::KickOff, team, Vec2::ZERO);
+    }
+
+    fn start_second_half(&mut self) {
+        self.half = 2;
+        self.clock = 0.0;
+        self.added_minutes = 0;
+        self.added_announced = false;
+        for t in 0..2 {
+            self.teams[t].dir *= -1.0;
+        }
+        // Halbzeitpause: etwas Erholung
+        for p in &mut self.players {
+            p.stamina = 1.0;
+            p.max_stamina = (p.max_stamina + 0.08).min(1.0);
+        }
+        self.event(GameEvent::SecondHalf);
+        self.event(GameEvent::Whistle { kind: "short" });
+        self.start_kickoff(1);
+    }
+
+    /// Prüft Halbzeit/Spielende. Gibt true zurück, wenn eine Halbzeit endete.
+    fn check_half_end(&mut self) -> bool {
+        if !self.added_announced && self.clock >= HALF_GAME_SECONDS - 30.0 {
+            self.added_announced = true;
+            self.added_minutes =
+                (1.0 + self.stoppage_counter + self.rng.range(0.0, 1.5)).min(6.0) as u32;
+            self.stoppage_counter = 0.0;
+            let m = self.added_minutes;
+            self.event(GameEvent::AddedTime { minutes: m });
+        }
+        if self.clock >= HALF_GAME_SECONDS + self.added_minutes as f32 * 60.0 {
+            // nicht mitten in einer Torchance abpfeifen
+            if let Phase::Play = self.phase {
+                let bx = self.ball.pos.x.abs();
+                if bx > HALF_L - 20.0
+                    && self.clock < HALF_GAME_SECONDS + self.added_minutes as f32 * 60.0 + 20.0
+                {
+                    return false;
+                }
+            }
+            self.ball.owner = None;
+            self.ball.held = false;
+            if self.half == 1 {
+                self.event(GameEvent::Whistle { kind: "long" });
+                self.event(GameEvent::HalfTime);
+                self.phase = Phase::HalfTime { t: 0.0 };
+                self.execute_pending_subs(true);
+            } else {
+                self.event(GameEvent::Whistle { kind: "end" });
+                let s = [self.teams[0].score, self.teams[1].score];
+                self.event(GameEvent::FullTime { score: s });
+                self.phase = Phase::FullTime;
+            }
+            return true;
+        }
+        false
+    }
+
+    // ------------------------------------------------------------- Befehle
+
+    pub fn command(&mut self, cmd: Command) -> Result<(), String> {
+        match cmd {
+            Command::Substitute { team, off, on } => {
+                let t = &self.teams[team as usize];
+                if !t.bench.contains(&on) {
+                    return Err("Spieler ist nicht auf der Bank".into());
+                }
+                if !t.lineup.contains(&Some(off)) {
+                    return Err("Spieler ist nicht auf dem Platz".into());
+                }
+                if self.players[off].red {
+                    return Err("Rot-gesperrte Spieler können nicht ersetzt werden".into());
+                }
+                let queued = self.pending_subs.iter().filter(|s| s.team == team).count() as i32;
+                if self.rules.max_subs >= 0 && t.subs_used + queued >= self.rules.max_subs {
+                    return Err("Keine Wechsel mehr übrig".into());
+                }
+                if self.pending_subs.iter().any(|s| s.off == off || s.on == on) {
+                    return Err("Wechsel ist schon vorgemerkt".into());
+                }
+                self.pending_subs.push(PendingSub { team, off, on });
+                let (a, b) = (
+                    self.players[off].name.clone(),
+                    self.players[on].name.clone(),
+                );
+                self.event(GameEvent::SubQueued {
+                    team,
+                    off: a,
+                    on: b,
+                });
+                if !matches!(self.phase, Phase::Play) {
+                    self.execute_pending_subs(false);
+                }
+                Ok(())
+            }
+            Command::CancelSubs { team } => {
+                self.pending_subs.retain(|s| s.team != team);
+                Ok(())
+            }
+            Command::SetTactics { team, tactics } => {
+                self.teams[team as usize].tactics = tactics;
+                Ok(())
+            }
+            Command::SetFormation { team, formation: f } => {
+                if !FORMATIONS.contains(&f.as_str()) {
+                    return Err("Unbekannte Formation".into());
+                }
+                let t = &mut self.teams[team as usize];
+                t.slots = formation(&f);
+                t.setup.formation = f;
+                Ok(())
+            }
+            Command::SwapSlots { team, a, b } => {
+                if a > 10 || b > 10 || a == b {
+                    return Err("Ungültige Positionen".into());
+                }
+                let t = &mut self.teams[team as usize];
+                t.lineup.swap(a, b);
+                for s in [a, b] {
+                    if let Some(g) = t.lineup[s] {
+                        self.players[g].slot = s;
+                    }
+                }
+                Ok(())
+            }
+            Command::SetRules { rules } => {
+                self.rules = rules;
+                Ok(())
+            }
+            Command::SetBallMode { slot, hold } => {
+                for c in &mut self.controllers {
+                    if c.slot == slot {
+                        c.hold_ball = hold;
+                    }
+                }
+                Ok(())
+            }
+            Command::SetAssist { slot, assist } => {
+                let lvl = match assist.as_str() {
+                    "manual" => 0,
+                    "auto" => 2,
+                    _ => 1,
+                };
+                for c in &mut self.controllers {
+                    if c.slot == slot {
+                        c.assist = lvl;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    pub fn execute_pending_subs(&mut self, all: bool) {
+        let _ = all;
+        let subs = std::mem::take(&mut self.pending_subs);
+        for s in subs {
+            let t = s.team as usize;
+            let Some(slot) = self.teams[t].lineup.iter().position(|&g| g == Some(s.off)) else {
+                continue;
+            };
+            if !self.teams[t].bench.contains(&s.on) {
+                continue;
+            }
+            let off_pos = self.players[s.off].pos;
+            self.teams[t].lineup[slot] = Some(s.on);
+            self.teams[t].bench.retain(|&b| b != s.on);
+            self.teams[t].subs_used += 1;
+            self.stoppage_counter += 0.3;
+            self.players[s.off].on_pitch = false;
+            if self.ball.owner == Some(s.off) {
+                self.ball.owner = None;
+            }
+            let p = &mut self.players[s.on];
+            p.on_pitch = true;
+            p.slot = slot;
+            p.pos = Vec2::new(off_pos.x.clamp(-20.0, 20.0), -HALF_W);
+            p.vel = Vec2::ZERO;
+            p.state = PState::Normal;
+            for c in &mut self.controllers {
+                if c.active == Some(s.off) {
+                    c.active = Some(s.on);
+                }
+            }
+            let (a, b) = (
+                self.players[s.off].name.clone(),
+                self.players[s.on].name.clone(),
+            );
+            self.event(GameEvent::Sub {
+                team: s.team,
+                off: a,
+                on: b,
+            });
+        }
+    }
+
+    pub fn injure(&mut self, i: usize, sev: Injury) {
+        self.players[i].apply_injury(sev);
+        self.stoppage_counter += 0.4;
+        let s = match sev {
+            Injury::Knock { .. } => "knock",
+            Injury::Hurt => "hurt",
+            Injury::Serious => "serious",
+            Injury::None => return,
+        };
+        let (team, name) = (self.players[i].team, self.players[i].name.clone());
+        self.event(GameEvent::Injury {
+            team,
+            player: name,
+            idx: i,
+            severity: s,
+        });
+    }
+
+    // ------------------------------------------------------------ Anzeige
+
+    pub fn hud(&self) -> Hud {
+        let (sp_kind, sp_team) = match &self.phase {
+            Phase::SetPiece { kind, team, .. } => (Some(kind.name()), Some(*team)),
+            _ => (None, None),
+        };
+        Hud {
+            phase: self.phase.code(),
+            half: self.half,
+            minute: self.minute(),
+            second: (self.clock % 60.0) as u32,
+            added: self.added_minutes,
+            score: [self.teams[0].score, self.teams[1].score],
+            set_piece: sp_kind,
+            set_piece_team: sp_team,
+            controllers: self
+                .controllers
+                .iter()
+                .map(|c| {
+                    let a = c.active.map(|i| &self.players[i]);
+                    HudCtl {
+                        slot: c.slot,
+                        team: c.team,
+                        name: a.map(|p| p.name.clone()).unwrap_or_default(),
+                        number: a.map(|p| p.number).unwrap_or(0),
+                        stamina: a.map(|p| p.stamina).unwrap_or(0.0),
+                        max_stamina: a.map(|p| p.max_stamina).unwrap_or(0.0),
+                        power: c.charge_display(),
+                    }
+                })
+                .collect(),
+            subs_left: [0, 1].map(|t| {
+                if self.rules.max_subs < 0 {
+                    -1
+                } else {
+                    (self.rules.max_subs - self.teams[t].subs_used).max(0)
+                }
+            }),
+            wind: [self.env.wind.x, self.env.wind.y],
+            wetness: self.env.wetness,
+            paused: self.paused,
+            stats: [self.teams[0].stats.clone(), self.teams[1].stats.clone()],
+        }
+    }
+
+    pub fn roster(&self) -> Roster {
+        let pinfo = |i: usize| {
+            let p = &self.players[i];
+            RosterPlayer {
+                idx: i,
+                name: p.name.clone(),
+                number: p.number,
+                pos: p.pos_code.clone(),
+                stamina: p.stamina,
+                max_stamina: p.max_stamina,
+                injury: match p.injury {
+                    Injury::None => 0,
+                    Injury::Knock { .. } => 1,
+                    Injury::Hurt => 2,
+                    Injury::Serious => 3,
+                },
+                yellow: p.yellow,
+                red: p.red,
+                on_pitch: p.on_pitch,
+                goals: p.goals,
+                ovr: ((p.base_sk.pace
+                    + p.base_sk.passing
+                    + p.base_sk.shooting
+                    + p.base_sk.dribbling
+                    + p.base_sk.tackling
+                    + p.base_sk.strength)
+                    / 6.0
+                    * 99.0) as u8,
+            }
+        };
+        Roster {
+            teams: [0, 1].map(|t| {
+                let ts = &self.teams[t];
+                RosterTeam {
+                    name: ts.setup.name.clone(),
+                    short: ts.setup.short.clone(),
+                    formation: ts.setup.formation.clone(),
+                    tactics: ts.tactics.clone(),
+                    slots: ts.slots.iter().map(|s| s.code.to_string()).collect(),
+                    lineup: ts.lineup.iter().map(|o| o.map(pinfo)).collect(),
+                    bench: ts.bench.iter().map(|&i| pinfo(i)).collect(),
+                    subbed_off: ts
+                        .members
+                        .iter()
+                        .filter(|&&i| {
+                            !self.players[i].on_pitch
+                                && !ts.bench.contains(&i)
+                                && !ts.lineup.contains(&Some(i))
+                        })
+                        .map(|&i| pinfo(i))
+                        .collect(),
+                    subs_used: ts.subs_used,
+                    pending: self
+                        .pending_subs
+                        .iter()
+                        .filter(|s| s.team as usize == t)
+                        .map(|s| [s.off, s.on])
+                        .collect(),
+                    kit: ts.setup.kit.clone(),
+                    gk_kit: ts.setup.gk_kit.clone(),
+                }
+            }),
+            rules: self.rules.clone(),
+            puddles: self.env.puddles.clone(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct HudCtl {
+    pub slot: u8,
+    pub team: u8,
+    pub name: String,
+    pub number: u8,
+    pub stamina: f32,
+    pub max_stamina: f32,
+    pub power: f32,
+}
+
+#[derive(Serialize)]
+pub struct Hud {
+    pub phase: u8,
+    pub half: u8,
+    pub minute: u32,
+    pub second: u32,
+    pub added: u32,
+    pub score: [u8; 2],
+    pub set_piece: Option<&'static str>,
+    pub set_piece_team: Option<u8>,
+    pub controllers: Vec<HudCtl>,
+    pub subs_left: [i32; 2],
+    pub wind: [f32; 2],
+    pub wetness: f32,
+    pub paused: bool,
+    pub stats: [TeamStats; 2],
+}
+
+#[derive(Serialize)]
+pub struct RosterPlayer {
+    pub idx: usize,
+    pub name: String,
+    pub number: u8,
+    pub pos: String,
+    pub stamina: f32,
+    pub max_stamina: f32,
+    pub injury: u8,
+    pub yellow: u8,
+    pub red: bool,
+    pub on_pitch: bool,
+    pub goals: u8,
+    pub ovr: u8,
+}
+
+#[derive(Serialize)]
+pub struct RosterTeam {
+    pub name: String,
+    pub short: String,
+    pub formation: String,
+    pub tactics: Tactics,
+    pub slots: Vec<String>,
+    pub lineup: Vec<Option<RosterPlayer>>,
+    pub bench: Vec<RosterPlayer>,
+    pub subbed_off: Vec<RosterPlayer>,
+    pub subs_used: i32,
+    pub pending: Vec<[usize; 2]>,
+    pub kit: Kit,
+    pub gk_kit: Kit,
+}
+
+#[derive(Serialize)]
+pub struct Roster {
+    pub teams: [RosterTeam; 2],
+    pub rules: Rules,
+    pub puddles: Vec<Puddle>,
+}

@@ -1,0 +1,494 @@
+//! Spielerzustand: Bewegung, Ausdauer, Verletzungen, Karten.
+use super::env::*;
+use super::kick::KickReq;
+use super::util::*;
+use crate::data::{Attr, PlayerDef};
+
+/// Spielerwerte normalisiert auf 0..1
+#[derive(Clone, Debug, Default)]
+pub struct Skills {
+    pub pace: f32,
+    pub accel: f32,
+    pub stamina: f32,
+    pub strength: f32,
+    pub agility: f32,
+    pub passing: f32,
+    pub vision: f32,
+    pub shooting: f32,
+    pub curve: f32,
+    pub dribbling: f32,
+    pub control: f32,
+    pub tackling: f32,
+    pub marking: f32,
+    pub heading: f32,
+    pub aggression: f32,
+    pub injury_prone: f32,
+    pub weak_foot: f32,
+    pub gk_diving: f32,
+    pub gk_handling: f32,
+    pub gk_positioning: f32,
+    pub gk_reflexes: f32,
+}
+
+impl Skills {
+    pub fn from_attr(a: &Attr) -> Self {
+        let n = |v: u8| v as f32 / 99.0;
+        Skills {
+            pace: n(a.pace),
+            accel: n(a.accel),
+            stamina: n(a.stamina),
+            strength: n(a.strength),
+            agility: n(a.agility),
+            passing: n(a.passing),
+            vision: n(a.vision),
+            shooting: n(a.shooting),
+            curve: n(a.curve),
+            dribbling: n(a.dribbling),
+            control: n(a.control),
+            tackling: n(a.tackling),
+            marking: n(a.marking),
+            heading: n(a.heading),
+            aggression: n(a.aggression),
+            injury_prone: n(a.injury_prone),
+            weak_foot: (a.weak_foot.clamp(1, 5) as f32 - 1.0) / 4.0,
+            gk_diving: n(a.gk_diving),
+            gk_handling: n(a.gk_handling),
+            gk_positioning: n(a.gk_positioning),
+            gk_reflexes: n(a.gk_reflexes),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Injury {
+    None,
+    /// leichter Schlag: humpelt eine Weile
+    Knock {
+        remaining: f32,
+    },
+    /// spielt angeschlagen weiter (Werte reduziert)
+    Hurt,
+    /// muss raus
+    Serious,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PState {
+    Normal,
+    /// Schuss-/Passbewegung
+    Kicking {
+        t: f32,
+    },
+    /// Stehendes Tackling
+    Tackle {
+        t: f32,
+    },
+    /// Grätsche
+    Slide {
+        t: f32,
+        dir: Vec2,
+    },
+    /// liegt am Boden
+    Fallen {
+        t: f32,
+    },
+    /// Torwart-Hechtsprung
+    Dive {
+        t: f32,
+        dir: Vec2,
+        height: f32,
+    },
+    /// Kopfball-Sprung
+    Jump {
+        t: f32,
+    },
+    Celebrate {
+        t: f32,
+    },
+}
+
+impl PState {
+    pub fn code(&self) -> u8 {
+        match self {
+            PState::Normal => 0,
+            PState::Kicking { .. } => 1,
+            PState::Tackle { .. } => 2,
+            PState::Slide { .. } => 3,
+            PState::Fallen { .. } => 4,
+            PState::Dive { .. } => 5,
+            PState::Jump { .. } => 6,
+            PState::Celebrate { .. } => 7,
+        }
+    }
+    pub fn busy(&self) -> bool {
+        !matches!(self, PState::Normal)
+    }
+}
+
+/// Was der Spieler beim nächsten Ballkontakt tun will.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Intent {
+    /// Ball annehmen / stoppen
+    Trap,
+    /// Ball in Richtung vortreiben (Richtung, Vorlage-Stärke 0..1)
+    Dribble(Vec2, f32),
+    /// Ball mit der Sohle zurückziehen (Stärke 0..1)
+    DragBack(f32),
+    /// Ball hochhalten / anlupfen
+    Juggle,
+    /// wegschlagen, egal wohin (Notfall)
+    Clear,
+    /// Ball bewusst nicht berühren (Modus „Ball-Taste halten“, Taste losgelassen)
+    Leave,
+}
+
+#[derive(Clone, Debug)]
+pub struct Player {
+    pub team: u8,
+    pub def_idx: usize,
+    pub name: String,
+    pub number: u8,
+    pub pos_code: String,
+    pub is_gk: bool,
+    pub left_foot: bool,
+    pub height: f32,
+    pub sk: Skills,
+    pub base_sk: Skills,
+
+    pub pos: Vec2,
+    pub vel: Vec2,
+    pub facing: f32,
+    pub z: f32,
+    /// gewünschte Geschwindigkeit (KI/Mensch setzen das)
+    pub want_vel: Vec2,
+    pub sprint: bool,
+
+    /// kurzfristige Ausdauer (Sprints), 0..1
+    pub stamina: f32,
+    /// langfristige Ermüdung über das Spiel, Obergrenze für `stamina`
+    pub max_stamina: f32,
+    pub injury: Injury,
+    pub yellow: u8,
+    pub red: bool,
+    pub on_pitch: bool,
+    /// Formations-Slot (0..10) wenn auf dem Platz
+    pub slot: usize,
+    pub state: PState,
+    /// Zeit, bis der Spieler den Ball wieder berühren kann
+    pub touch_cd: f32,
+    pub human: Option<u8>,
+    /// Laufanimation
+    pub anim: f32,
+    pub fouls: u8,
+    pub goals: u8,
+    /// Merker: KI soll einen Lauf in die Tiefe machen
+    pub run_target: Option<Vec2>,
+    pub run_t: f32,
+    /// vorgemerkter Schuss/Pass, wird beim nächsten Ballkontakt ausgeführt (mit Restzeit)
+    pub pending: Option<(KickReq, f32)>,
+    pub intent: Intent,
+}
+
+impl Player {
+    pub fn new(team: u8, def_idx: usize, d: &PlayerDef) -> Self {
+        let sk = Skills::from_attr(&d.resolved_attr());
+        Player {
+            team,
+            def_idx,
+            name: d.name.clone(),
+            number: d.number,
+            pos_code: d.pos.clone(),
+            is_gk: d.pos == "TW",
+            left_foot: d
+                .foot
+                .as_deref()
+                .map(|f| f.starts_with('L') || f.starts_with('l'))
+                .unwrap_or(false),
+            height: d.height.map(|h| h as f32 / 100.0).unwrap_or(1.82),
+            base_sk: sk.clone(),
+            sk,
+            pos: Vec2::ZERO,
+            vel: Vec2::ZERO,
+            facing: 0.0,
+            z: 0.0,
+            want_vel: Vec2::ZERO,
+            sprint: false,
+            stamina: 1.0,
+            max_stamina: 1.0,
+            injury: Injury::None,
+            yellow: 0,
+            red: false,
+            on_pitch: false,
+            slot: 0,
+            state: PState::Normal,
+            touch_cd: 0.0,
+            human: None,
+            anim: 0.0,
+            fouls: 0,
+            goals: 0,
+            run_target: None,
+            run_t: 0.0,
+            pending: None,
+            intent: Intent::Trap,
+        }
+    }
+
+    /// Mittelpunkt der Fuß-Reichweite (etwas vor dem Körper)
+    pub fn foot_point(&self) -> Vec2 {
+        self.pos + self.facing_dir() * 0.32
+    }
+
+    pub fn facing_dir(&self) -> Vec2 {
+        Vec2::new(self.facing.cos(), self.facing.sin())
+    }
+
+    /// Ermüdungsfaktor für Fähigkeiten (1 = frisch)
+    pub fn fatigue_factor(&self) -> f32 {
+        0.78 + 0.22 * self.stamina.min(self.max_stamina)
+    }
+
+    pub fn top_speed(&self, with_ball: bool) -> f32 {
+        let mut v = 5.6 + self.sk.pace * 3.9;
+        v *= 0.82 + 0.18 * self.stamina;
+        v *= 0.9 + 0.1 * self.max_stamina;
+        if with_ball {
+            v *= 0.86 + 0.08 * self.sk.dribbling;
+        }
+        match self.injury {
+            Injury::Knock { .. } => v *= 0.72,
+            Injury::Hurt => v *= 0.85,
+            Injury::Serious => v *= 0.4,
+            Injury::None => {}
+        }
+        if !self.sprint {
+            v *= 0.72;
+        }
+        v
+    }
+
+    pub fn can_act(&self) -> bool {
+        self.on_pitch && !self.state.busy()
+    }
+
+    /// Bewegung, Ausdauer und Zustände aktualisieren.
+    /// `game_dt` = vergangene Spielzeit (für Langzeit-Ermüdung).
+    pub fn update(
+        &mut self,
+        env: &Environment,
+        dt: f32,
+        game_dt: f32,
+        has_ball: bool,
+        rng: &mut Rng,
+    ) -> Option<PlayerEvent> {
+        let mut event = None;
+        let surface = env.surface_at(self.pos);
+        self.touch_cd = (self.touch_cd - dt).max(0.0);
+        if let Some((_, ttl)) = &mut self.pending {
+            *ttl -= dt;
+            if *ttl <= 0.0 {
+                self.pending = None;
+            }
+        }
+
+        // Zustandsmaschine
+        match &mut self.state {
+            PState::Kicking { t }
+            | PState::Tackle { t }
+            | PState::Jump { t }
+            | PState::Celebrate { t } => {
+                *t -= dt;
+                if *t <= 0.0 {
+                    self.state = PState::Normal;
+                }
+            }
+            PState::Fallen { t } => {
+                *t -= dt;
+                self.vel *= (-4.0 * dt).exp();
+                if *t <= 0.0 {
+                    self.state = PState::Normal;
+                }
+            }
+            PState::Slide { t, dir } => {
+                *t -= dt;
+                // auf nassem Rasen rutscht man weiter
+                let fr = lerp(5.0, 2.6, env.wetness) + env.snow * 3.0;
+                let sp = (self.vel.length() - fr * dt).max(0.0);
+                self.vel = *dir * sp;
+                if *t <= 0.0 {
+                    self.state = PState::Fallen { t: 0.45 };
+                }
+            }
+            PState::Dive { t, .. } => {
+                *t -= dt;
+                self.vel *= (-2.5 * dt).exp();
+                if *t <= 0.0 {
+                    self.state = PState::Fallen { t: 0.5 };
+                    self.z = 0.0;
+                }
+            }
+            PState::Normal => {}
+        }
+
+        if let Injury::Knock { remaining } = &mut self.injury {
+            *remaining -= game_dt;
+            if *remaining <= 0.0 {
+                self.injury = Injury::None;
+            }
+        }
+
+        if matches!(
+            self.state,
+            PState::Normal | PState::Kicking { .. } | PState::Tackle { .. } | PState::Jump { .. }
+        ) {
+            let mut want = self.want_vel;
+            let top = self.top_speed(has_ball);
+            if want.length() > top {
+                want = want.normalize() * top;
+            }
+            let busy_mult = if matches!(self.state, PState::Normal) {
+                1.0
+            } else {
+                0.35
+            };
+            let acc =
+                (3.2 + self.sk.accel * 3.6) * surface.grip * (0.8 + 0.2 * self.stamina) * busy_mult;
+            let dv = want - self.vel;
+            let max_dv = acc * dt;
+            // Schnelle Richtungswechsel auf rutschigem Rasen → Ausrutschen
+            let speed = self.vel.length();
+            if surface.grip < 0.92
+                && speed > 6.0
+                && dv.length() > speed * 0.9
+                && self.vel.dot(want) < 0.0
+            {
+                let p = (0.92 - surface.grip) * 0.04 * (1.3 - self.sk.agility) * 60.0 * dt;
+                if rng.chance(p) {
+                    self.state = PState::Fallen { t: 0.9 };
+                    event = Some(PlayerEvent::Slipped);
+                }
+            }
+            self.vel += if dv.length() > max_dv {
+                dv.normalize() * max_dv
+            } else {
+                dv
+            };
+            if want.length() > 0.3 {
+                let target = angle_of(want);
+                let turn = (4.0 + 6.0 * self.sk.agility) * dt * if has_ball { 0.8 } else { 1.0 };
+                let d = wrap_angle(target - self.facing);
+                self.facing = wrap_angle(self.facing + d.clamp(-turn, turn));
+            }
+        }
+
+        self.pos += self.vel * dt;
+        // Spielfeldbegrenzung (Werbebanden)
+        self.pos.x = self.pos.x.clamp(-HALF_L - 4.0, HALF_L + 4.0);
+        self.pos.y = self.pos.y.clamp(-HALF_W - 4.0, HALF_W + 4.0);
+
+        let speed = self.vel.length();
+        self.anim += speed * dt * 1.6;
+
+        // Ausdauer
+        let heat = env.heat_factor();
+        let sprinting = self.sprint && speed > 6.0;
+        if sprinting {
+            self.stamina -= dt * 0.03 * (1.35 - self.sk.stamina * 0.7) * heat;
+        } else if speed > 3.5 {
+            self.stamina += dt * 0.006;
+        } else {
+            self.stamina += dt * 0.022;
+        }
+        // Langzeit-Ermüdung, abhängig von Laufleistung und Spielzeit
+        let load = if sprinting {
+            2.2
+        } else if speed > 3.5 {
+            1.0
+        } else {
+            0.35
+        };
+        self.max_stamina -= game_dt / 5400.0 * 0.32 * load * (1.25 - self.sk.stamina * 0.55) * heat;
+        self.max_stamina = self.max_stamina.clamp(0.3, 1.0);
+        self.stamina = self.stamina.clamp(0.0, self.max_stamina);
+
+        // Verletzung ohne Gegnereinwirkung (Muskel) – selten, häufiger bei Erschöpfung
+        if sprinting && self.injury == Injury::None {
+            let p = game_dt / 5400.0
+                * 0.04
+                * (1.0 - self.max_stamina)
+                * (0.3 + self.sk.injury_prone)
+                * heat;
+            if rng.chance(p) {
+                event = Some(PlayerEvent::MuscleInjury);
+            }
+        }
+        event
+    }
+
+    pub fn apply_injury(&mut self, inj: Injury) {
+        match inj {
+            Injury::Hurt => {
+                self.sk.pace *= 0.85;
+                self.sk.accel *= 0.85;
+                self.sk.agility *= 0.85;
+                self.sk.shooting *= 0.92;
+            }
+            Injury::Serious => {
+                self.sk.pace *= 0.5;
+                self.sk.accel *= 0.5;
+            }
+            _ => {}
+        }
+        // schwerere Verletzung überschreibt leichtere
+        let rank = |i: &Injury| match i {
+            Injury::None => 0,
+            Injury::Knock { .. } => 1,
+            Injury::Hurt => 2,
+            Injury::Serious => 3,
+        };
+        if rank(&inj) >= rank(&self.injury) {
+            self.injury = inj;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PlayerEvent {
+    Slipped,
+    MuscleInjury,
+}
+
+/// Spieler stoßen sich gegenseitig weg (Körperkontakt, Stärke zählt).
+pub fn resolve_collisions(players: &mut [Player]) -> Vec<(usize, usize, f32)> {
+    let mut contacts = vec![];
+    let n = players.len();
+    for i in 0..n {
+        if !players[i].on_pitch {
+            continue;
+        }
+        for j in (i + 1)..n {
+            if !players[j].on_pitch {
+                continue;
+            }
+            let d = players[j].pos - players[i].pos;
+            let dist = d.length();
+            let min = 0.62;
+            if dist < min && dist > 1e-4 {
+                let nrm = d / dist;
+                let overlap = min - dist;
+                let si = players[i].sk.strength + 0.3 + players[i].vel.length() * 0.05;
+                let sj = players[j].sk.strength + 0.3 + players[j].vel.length() * 0.05;
+                let wi = sj / (si + sj);
+                let wj = si / (si + sj);
+                players[i].pos -= nrm * overlap * wi;
+                players[j].pos += nrm * overlap * wj;
+                let rel = (players[j].vel - players[i].vel).dot(nrm);
+                if rel < 0.0 {
+                    players[i].vel += nrm * rel * wi * 0.6;
+                    players[j].vel -= nrm * rel * wj * 0.6;
+                }
+                contacts.push((i, j, -rel));
+            }
+        }
+    }
+    contacts
+}

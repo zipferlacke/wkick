@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>WKick</title>
+  <!-- eigene Fallback-Ebene zuerst deklarieren → wuefl-libs gewinnt, wenn geladen -->
+  <style>@layer wk-fallback, reset, layout, components, defaults, custom;</style>
+  <link rel="stylesheet" href="https://open.wuefl.de/wuefl-libs/css/import.css">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <canvas id="game" tabindex="-1"></canvas>
+  <main id="ui" hidden></main>
+  <div id="hud" hidden></div>
+  <div id="overlay"></div>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

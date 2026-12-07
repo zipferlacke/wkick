@@ -1,0 +1,6 @@
+{
+ "packs": [
+  "teams/beispiel-vereine.json",
+  "teams/beispiel-nationen.json"
+ ]
+}

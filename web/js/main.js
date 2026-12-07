@@ -1,0 +1,46 @@
+// Einstiegspunkt: Ladebildschirm, Engine laden, Daten laden, Hauptmenü zeigen.
+import { init } from './engine.js';
+import * as ui from './ui.js';
+import * as data from './data.js';
+import { banner } from './wuefl.js';
+import { input } from './input.js';
+import { bootLoader } from './loading.js';
+import './screens/main.js';
+import './screens/team.js';
+import './screens/setup.js';
+import './screens/classic.js';
+import './screens/ingame.js';
+import './screens/online.js';
+import './screens/pause.js';
+
+async function boot() {
+  const L = bootLoader();
+  L.step('Oberfläche laden (wuefl-libs, Schriften)', 0.01);
+  const fontOk = document.fonts.load('24px "Material Symbols Rounded"', 'home').then((f) => f.length > 0).catch(() => false);
+  const cssOk = [...document.styleSheets].some((s) => (s.href || '').includes('wuefl-libs'));
+  await init('#game', (text, p) => L.step(text, p));
+  L.step(cssOk ? 'wuefl-libs geladen' : 'wuefl-libs nicht erreichbar – nutze eingebaute Stile', 0.87);
+  const packs = await data.loadPacks();
+  for (const p of packs) {
+    const seasons = p.teams.reduce((n, t) => n + t.seasons.length, 0);
+    L.step(`Datenpaket „${p.name}“: ${p.teams.length} Teams, ${seasons} Saisons`, 0.9);
+  }
+  if (!packs.length) L.step('Keine Datenpakete gefunden (web/data/index.json)', 0.9);
+  if (!(await fontOk)) document.body.classList.add('no-icons');
+  L.step('Icons bereit', 0.94);
+  input.poll();
+  const pads = input.list().filter((d) => d.id.startsWith('gp'));
+  L.step(pads.length ? `Controller gefunden: ${pads.map((d) => d.name).join(', ')}` : 'Kein Controller verbunden – Tastatur bereit (Controller kann jederzeit angesteckt werden)', 0.97);
+  L.step('Fertig', 1);
+  await new Promise((r) => setTimeout(r, 350));
+  await L.close();
+  ui.show('main');
+  input.addEventListener('device', (e) => {
+    if (e.detail.connected) banner(`Controller verbunden: ${e.detail.name}`, 'success', 2500);
+  });
+}
+
+boot().catch((e) => {
+  console.error(e);
+  document.getElementById('overlay').innerHTML = `<p class="loader">Fehler beim Start: ${String(e.message).replace(/</g, '&lt;')}</p>`;
+});

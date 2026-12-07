@@ -1,0 +1,5 @@
+# Datenbank und Konfiguration nicht ausliefern
+<FilesMatch "^(config\.php|config\.example\.php)$">
+  Require all denied
+</FilesMatch>
+RedirectMatch 404 ^.*/data/.*$
