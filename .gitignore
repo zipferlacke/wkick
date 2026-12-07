@@ -4,3 +4,4 @@ src-tauri/gen/
 web/pkg/
 server/data/*.sqlite*
 server/config.php
+patches/
