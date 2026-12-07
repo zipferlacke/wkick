@@ -27,10 +27,52 @@ impl Match {
             self.gk_hold_t += dt;
             return;
         }
+        self.close_control(dt);
         self.ball_physics(dt);
         self.body_blocks();
         self.touches();
         self.update_control(dt);
+    }
+
+    /// Ballführung: Wer den Ball am Fuß hat und ihn spielen will (Dribbeln/Annehmen), hält ihn
+    /// zwischen den Kontakten in Reichweite – je besser die Technik und je weniger Druck,
+    /// desto enger. Fliegt der Ball durch einen schlechten Kontakt zu weit weg, ist er frei.
+    fn close_control(&mut self, dt: f32) {
+        let Some(i) = self.ball.owner else { return };
+        let p = &self.players[i];
+        if !matches!(p.state, PState::Normal) || self.ball.pos.z > 0.3 || self.pass_from.is_some() {
+            return;
+        }
+        let (dir, ahead) = match p.intent {
+            Intent::Dribble(d, push) => {
+                let sp = p.vel.length();
+                (d, 0.5 + push * 0.45 + sp * 0.05)
+            }
+            Intent::Trap => (p.facing_dir(), 0.4),
+            _ => return,
+        };
+        let b = self.ball.xy();
+        // Richtungswechsel: sofort nachkorrigieren statt bis zum nächsten Kontakt zu warten
+        let bv = self.ball.vel.truncate();
+        if bv.length() > 1.0 && bv.normalize().dot(dir) < 0.7 && self.players[i].touch_cd > 0.06 {
+            self.players[i].touch_cd = 0.06;
+        }
+        let p = &self.players[i];
+        let target = p.pos + dir * ahead;
+        let off = target - b;
+        if off.length() > 1.8 {
+            return; // zu weit weg – muss erst wieder erlaufen werden
+        }
+        let tech = p.sk.dribbling * 0.6 + p.sk.control * 0.4;
+        let press = self.pressure_on(i);
+        let k = (5.0 + tech * 7.0) * (1.0 - press * 0.45) * (1.0 - self.env.ball_slickness() * 0.3);
+        // gewünschte Ballgeschwindigkeit: mit dem Spieler mit, Abstand ausgleichen
+        let corr = (off * 4.0).clamp_length_max(4.0);
+        let want = p.vel + corr;
+        let v = self.ball.vel.truncate();
+        let nv = v.lerp(want, 1.0 - (-k * dt).exp());
+        self.ball.vel = Vec3::new(nv.x, nv.y, self.ball.vel.z);
+        self.ball.spin.z *= 0.8;
     }
 
     /// "Am Ball" = letzter Berührer, noch in der Nähe und Ball nicht davon.
@@ -48,7 +90,8 @@ impl Match {
             if p.on_pitch
                 && ok_state
                 && d < 2.4
-                && rel < 5.0
+                // nah am Fuß bleibt der Ball auch bei Richtungswechsel unter Kontrolle
+                && (rel < 5.0 || (d < 1.3 && rel < 9.0))
                 && self.ball.pos.z < 1.0
                 && self.pass_from.is_none()
             {
@@ -85,7 +128,7 @@ impl Match {
         }
         for i in self.all_on_pitch() {
             let p = &self.players[i];
-            if p.touch_cd > 0.0 || matches!(p.state, PState::Fallen { .. }) {
+            if p.touch_cd > 0.0 || matches!(p.state, PState::Fallen { .. }) || self.ball.owner == Some(i) {
                 continue;
             }
             let lying = matches!(p.state, PState::Slide { .. } | PState::Dive { .. });
@@ -329,31 +372,29 @@ impl Match {
         self.touch_by(i);
     }
 
-    /// Ball beim Dribbeln vorlegen. `push` 0 = eng am Fuß, 1 = weit vorlegen.
+    /// Ball beim Dribbeln antippen. `push` 0 = eng am Fuß, 1 = weit vorlegen (Sprint).
+    /// Die Ballführung (close_control) hält ihn dazwischen in Reichweite; der Kontakt gibt
+    /// den sichtbaren Rhythmus und – bei Druck/schlechter Technik – Ungenauigkeit.
     pub fn dribble_touch(&mut self, i: usize, dir: Vec2, push: f32) {
         let p = self.players[i].clone();
-        let ball_v = self.ball.vel.truncate();
-        let ahead = (ball_v - p.vel).dot(dir);
-        // Ball läuft schon vor dem Spieler her: nicht nochmal berühren
-        if ahead > 0.6 && self.ball.xy().distance(p.pos) > 0.35 && self.ball.pos.z < 0.3 {
-            return;
-        }
         let (rel, thr) = self.touch_quality(i);
-        if rel > thr * 1.1 {
+        if rel > thr * 1.25 {
             self.deflect(i, 0.5);
             return;
         }
         let tech = p.sk.dribbling * 0.7 + p.sk.control * 0.3;
-        let speed = p.vel.length();
-        let lead = 0.8 + push * (1.2 + speed * 0.28) + (1.0 - tech) * 0.8 + rel * 0.05;
-        let err = (0.04 + (1.0 - tech) * 0.16 + push * 0.06)
-            * (1.0 + self.env.ball_slickness() * 0.5)
-            * (1.0 + self.pressure_on(i) * 0.5);
-        let d = rotate(dir, self.rng.normal() * err);
-        let v = d * (speed.max(1.0) * 0.98 + lead * (0.6 + self.rng.f32() * 0.25));
+        // tatsächliches Tempo + was er bis zum nächsten Kontakt noch beschleunigt
+        let cur = p.vel.dot(dir).max(0.0);
+        let run = cur + (p.want_vel.length() - cur).clamp(0.0, 1.6);
+        let pulse = 0.9 + push * 1.6;
+        let mut v = dir * (run + pulse);
+        let err = (0.015 + (1.0 - tech) * 0.06 + push * 0.04)
+            * (1.0 + self.env.ball_slickness() * 0.6)
+            * (1.0 + self.pressure_on(i) * 1.5);
+        v = rotate(v, self.rng.normal() * err) * (1.0 + self.rng.normal() * err);
         self.ball.vel = Vec3::new(v.x, v.y, if self.ball.pos.z > 0.25 { -0.5 } else { 0.0 });
         self.ball.spin = Vec3::new(-v.y / BALL_R, v.x / BALL_R, 0.0);
-        self.players[i].touch_cd = 0.14 + push * 0.12;
+        self.players[i].touch_cd = 0.26 + push * 0.12;
         self.touch_by(i);
     }
 

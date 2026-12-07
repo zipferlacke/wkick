@@ -154,7 +154,8 @@ impl Ball {
             self.spin = Vec3::new(
                 -self.vel.y / BALL_R,
                 self.vel.x / BALL_R,
-                self.spin.z * (-1.5 * dt).exp(),
+                // Drall um die Hochachse: rollend langsam weg, langsamer/liegender Ball dreht sich nicht weiter
+                self.spin.z * (-(1.5 + 6.0 / (self.vel.length() + 0.5)) * dt).exp(),
             );
             self.pos += self.vel * dt;
         }

@@ -26,7 +26,7 @@ scripts/     build-web.sh, build-desktop.sh, serve.sh, gen_sample_data.py
 
 - **Desktop-App:** `./scripts/build-desktop.sh`. Unter Linux braucht das zuerst `libwebkit2gtk-4.1-dev` und die anderen Pakete aus der Tauri-Anleitung.
 - **Ohne Browser zum Entwickeln:** `cd game && cargo run --release` startet ein Testspiel (Regen) mit Tastatur.
-- **Tests:** `cd game && cargo test --release` simuliert komplette Spiele bei jedem Wetter, mit zufälligen Eingaben und Netzwerk-Snapshots.
+- **Tests:** `cd game && cargo test --release` simuliert komplette Spiele bei jedem Wetter, mit zufälligen Eingaben und Netzwerk-Snapshots. `play_test` prüft die Grundsteuerung wie ein Mensch (Ball am Fuß, Drehen, Sprint, Pass, Schuss, Annahme), `bot_test` spielt je zwei Halbzeiten mit Tastatur- und Controller-Eingaben gegen die CPU.
 
 Fehlt `web/pkg`, laufen die Menüs trotzdem, nur ohne 3D.
 

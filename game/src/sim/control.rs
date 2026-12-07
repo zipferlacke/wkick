@@ -301,6 +301,25 @@ impl Match {
             };
         }
 
+        // Pass kommt und der Spieler steuert nicht: er geht dem Ball automatisch entgegen
+        // (wie in FIFA/PES); sobald der Stick bewegt wird, bestimmt wieder der Mensch.
+        // Mit Stick: er läuft trotzdem den Ball an, der Stick bestimmt die Mitnahme-Richtung
+        // (wer deutlich vom Ball weg steuert, darf das).
+        if self.pass_target == Some(a) && self.ball.owner.is_none() && self.players[a].can_act() {
+            let (_, pt) = self.intercept_time(a);
+            let p = &mut self.players[a];
+            let to = pt - p.pos;
+            let d = to.length();
+            let away = pad.mv.length() > 0.2 && d > 0.5 && pad.mv.normalize().dot(to / d) < -0.3;
+            if !away {
+                let top = p.top_speed(false) * if p.sprint { 1.0 } else { 0.85 };
+                p.want_vel = if d > 0.3 { to / d * (d * 2.5).min(top) } else { Vec2::ZERO };
+                if pad.mv.length() < 0.2 {
+                    p.intent = Intent::Trap;
+                }
+            }
+        }
+
         let near = self.players[a].foot_point().distance(self.ball.xy()) < 3.0;
         let can_play = has_ball
             || self.ball_coming_to(a)
@@ -530,13 +549,19 @@ impl Match {
                     Some(r) => {
                         let rp = &self.players[r];
                         let to = rp.pos + rp.vel * 0.45;
-                        let needed = super::kick::pass_speed_for(&self.env, p.pos, to, 7.0);
+                        let needed = super::kick::pass_speed_for(&self.env, p.pos, to, 10.0);
                         // Passhilfe gleicht die Stärke teilweise aus
-                        let blend = [0.2, 0.5, 0.85][assist.min(2) as usize];
+                        let blend = [0.2, 0.7, 0.9][assist.min(2) as usize];
                         let mut req = KickReq::new(KickKind::Pass, to);
                         req.receiver = Some(r);
                         req.power = power;
-                        req.speed = lerp(raw_speed, needed, blend).max(1.5);
+                        // mit Passhilfe kommt auch ein angetippter Pass sicher an
+                        let min_ok = if assist >= 1 {
+                            super::kick::pass_speed_for(&self.env, p.pos, to, 5.5)
+                        } else {
+                            1.5
+                        };
+                        req.speed = lerp(raw_speed, needed, blend).max(min_ok);
                         req.finesse = finesse;
                         if finesse && matches!(self.phase, crate::sim::Phase::SetPiece { .. }) {
                             req.curl = if p.left_foot { -1.0 } else { 1.0 };
