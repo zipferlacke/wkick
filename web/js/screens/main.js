@@ -11,6 +11,7 @@ import { engine, available } from '../engine.js';
 import * as data from '../data.js';
 import * as audio from '../audio.js';
 import { splashEnabled, setSplashEnabled } from '../splash.js';
+import * as commentary from '../commentary.js';
 import { banner, confirm, esc } from '../wuefl.js';
 
 register('main', {
@@ -65,7 +66,10 @@ register('settings', {
         <label>Kamera <select data-set="camera" class="select">${Object.entries(cams).map(([k, v]) => html`<option value="${k}" ${settings.camera === k ? 'selected' : ''}>${v}</option>`)}</select></label>
         <label>Grafikqualität <select data-set="quality" class="select">${['Niedrig', 'Mittel', 'Hoch'].map((v, i) => html`<option value="${i}" ${Number(settings.quality) === i ? 'selected' : ''}>${v}</option>`)}</select></label>
         <label>Auflösung (weniger = schneller) <select data-set="renderScale" class="select">${[[1, '100 %'], [0.85, '85 %'], [0.75, '75 %'], [0.6, '60 %'], [0.5, '50 %']].map(([v, l]) => html`<option value="${v}" ${Number(settings.renderScale ?? 1) === v ? 'selected' : ''}>${l}</option>`)}</select></label>
-        <label>Tastenhilfe am Spieler <select data-set="ctlHelp" class="select">${[['full', 'Voll (Tasten + Bedeutung)'], ['compact', 'Kompakt (nur Tasten)'], ['off', 'Aus']].map(([v, l]) => html`<option value="${v}" ${(settings.ctlHelp || 'full') === v ? 'selected' : ''}>${l}</option>`)}</select></label>
+        <label>Kommentator <select data-set="commentary" class="select">${[['voice', 'Sprache + Untertitel'], ['text', 'Nur Untertitel'], ['off', 'Aus']].map(([v, l]) => html`<option value="${v}" ${(settings.commentary || 'voice') === v ? 'selected' : ''}>${l}</option>`)}</select></label>
+        <label>Stimme des Kommentators <select data-voice class="select"><option value="">automatisch</option></select></label>
+        <label>Lautstärke Kommentar <input type="range" min="0" max="1" step="0.05" value="${settings.commentaryVolume ?? 0.9}" data-set="commentaryVolume"></label>
+        <button class="button" data-say data-key="say"><span class="msr">record_voice_over</span> Stimme testen</button>
         <label>Lautstärke <input type="range" min="0" max="1" step="0.05" value="${audio.getVolume()}" data-volume></label>
         <label>Musik <input type="range" min="0" max="1" step="0.05" value="${audio.getMusicVolume()}" data-music></label>
         <label class="check"><input type="checkbox" data-splash ${splashEnabled() ? 'checked' : ''}> Start-Intro mit Erkennungsmelodie</label>
@@ -96,6 +100,18 @@ register('settings', {
     el.querySelector('[data-volume]')?.addEventListener('input', (e) => audio.setVolume(Number(e.target.value)));
     el.querySelector('[data-music]')?.addEventListener('input', (e) => audio.setMusicVolume(Number(e.target.value)));
     el.querySelector('[data-splash]')?.addEventListener('change', (e) => setSplashEnabled(e.target.checked));
+    const vs = el.querySelector('[data-voice]');
+    const fillVoices = () => {
+      if (!vs) return;
+      const names = commentary.voiceList();
+      vs.innerHTML = '<option value="">automatisch</option>' + names.map((n) => `<option ${settings.commentaryVoice === n ? 'selected' : ''}>${n.replace(/</g, '&lt;')}</option>`).join('');
+      if (!commentary.speechAvailable()) vs.innerHTML = '<option>Sprachausgabe nicht verfügbar</option>';
+      else if (!names.length) vs.innerHTML = '<option value="">keine deutsche Stimme installiert</option>';
+    };
+    fillVoices();
+    try { speechSynthesis.addEventListener('voiceschanged', fillVoices, { once: true }); } catch { /* */ }
+    vs?.addEventListener('change', () => commentary.saveVoice(vs.value));
+    el.querySelector('[data-say]')?.addEventListener('click', () => commentary.test());
     el.querySelector('[data-jingle]')?.addEventListener('click', async () => { await audio.canPlay(); audio.jingle(); });
     if (settingsTab === 'rules') bindSettingsForm(el, matchSettings, (k, v) => { matchSettings[k] = v; saveMatchSettings(); });
     bindControls(el, () => rerender());

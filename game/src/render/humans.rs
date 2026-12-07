@@ -120,6 +120,14 @@ pub struct HumanLook {
     pub shirt: Handle<StandardMaterial>,
     pub shorts: Handle<StandardMaterial>,
     pub socks: Handle<StandardMaterial>,
+    /// ohne Trikot (Flitzer)
+    pub shirtless: bool,
+}
+
+/// Figur ohne Simulationsspieler (Flitzer, Ordner): Tempo für die Laufanimation
+#[derive(Component, Default)]
+pub struct FreeRunner {
+    pub speed: f32,
 }
 
 const MODEL_HEIGHT: f32 = 1.775;
@@ -231,6 +239,7 @@ pub fn resolve_look(
         shirt: kit.0.clone(),
         shorts: kit.1.clone(),
         socks: kit.2.clone(),
+        shirtless: false,
     }
 }
 
@@ -292,6 +301,18 @@ pub fn spawn_human(parent: &mut ChildSpawnerCommands, model: &HumanModel, look: 
         Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)).with_scale(Vec3::splat(look.scale)),
         look,
         HumanAnim::default(),
+    ));
+}
+
+/// Figur ohne Simulationsspieler (Flitzer, Ordner)
+pub fn spawn_human_free(parent: &mut ChildSpawnerCommands, model: &HumanModel, look: HumanLook) {
+    let Some(scene) = model.scene.clone() else { return };
+    parent.spawn((
+        SceneRoot(scene),
+        Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)).with_scale(Vec3::splat(look.scale)),
+        look,
+        HumanAnim::default(),
+        FreeRunner::default(),
     ));
 }
 
@@ -358,8 +379,8 @@ fn on_scene_ready(
             let (mat, visible) = match n {
                 "skin" => (Some(skin.clone()), true),
                 "eyes" => (None, true),
-                "shirt_short" => (Some(look.shirt.clone()), !look.long_sleeves),
-                "shirt_long" => (Some(look.shirt.clone()), look.long_sleeves),
+                "shirt_short" => (Some(look.shirt.clone()), !look.long_sleeves && !look.shirtless),
+                "shirt_long" => (Some(look.shirt.clone()), look.long_sleeves && !look.shirtless),
                 "shorts" => (Some(look.shorts.clone()), true),
                 "socks" => (Some(look.socks.clone()), true),
                 "boots" => (Some(boots.clone()), true),
@@ -396,6 +417,31 @@ fn on_scene_ready(
     }
 }
 
+/// Laufen ohne Simulationsspieler: nur Fortbewegung nach Tempo
+fn free_locomotion(model: &HumanModel, ap: &mut AnimationPlayer, s: f32) {
+    let w = [
+        1.0 - smoothstep(0.25, 1.4, s),
+        smoothstep(0.25, 1.4, s) * (1.0 - smoothstep(1.6, 2.6, s)),
+        smoothstep(1.6, 2.6, s) * (1.0 - smoothstep(2.8, 3.6, s)),
+        smoothstep(2.8, 3.6, s),
+    ];
+    let sum: f32 = w.iter().sum::<f32>().max(1e-3);
+    let mut cyc = 0.0;
+    for (i, (c, _)) in LOCO.iter().enumerate().skip(1) {
+        if let Some((_, d)) = model.node(*c) {
+            cyc += w[i] / sum * d;
+        }
+    }
+    let tempo = if s > 3.5 { (s / 3.5).min(1.8) } else { 1.0 };
+    for (i, (c, _)) in LOCO.iter().enumerate() {
+        let Some((n, d)) = model.node(*c) else { continue };
+        if let Some(a) = ap.animation_mut(n) {
+            a.set_weight(w[i] / sum);
+            a.set_speed(if i > 0 && cyc > 0.0 { d / cyc * tempo } else { 1.0 });
+        }
+    }
+}
+
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -405,14 +451,19 @@ fn animate_humans(
     game: Res<Game>,
     time: Res<Time>,
     model: Res<HumanModel>,
-    mut humans: Query<(&HumanLook, &mut HumanAnim)>,
+    mut humans: Query<(&HumanLook, &mut HumanAnim, Option<&FreeRunner>)>,
     mut anim_players: Query<&mut AnimationPlayer>,
 ) {
-    let Some(m) = game.view() else { return };
+    let view = game.view();
     let dt = time.delta_secs().min(0.1);
-    for (look, mut ha) in &mut humans {
+    for (look, mut ha, free) in &mut humans {
         let Some(pe) = ha.player else { continue };
         let Ok(mut ap) = anim_players.get_mut(pe) else { continue };
+        if let Some(fr) = free {
+            free_locomotion(&model, &mut ap, fr.speed);
+            continue;
+        }
+        let Some(m) = view else { continue };
         let Some(p) = m.players.get(look.idx) else { continue };
         let speed = p.vel.length();
 

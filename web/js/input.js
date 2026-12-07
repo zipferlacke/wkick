@@ -26,6 +26,9 @@ export const PAD_PROFILES = {
   custom: { name: 'Eigene Belegung', map: null },
 };
 const PAUSE_BUTTON = 9;
+export const QUICK_BUTTON = 8;
+/** Schnellwechsel-Taste der Tastaturen */
+export const QUICK_KEYS = { kb1: 'Tab', kb2: 'Enter' };
 const loadPads = () => { try { return JSON.parse(localStorage.getItem('wkick.pads') || '{}'); } catch { return {}; } };
 
 export const DEVICE_NAMES = { kb1: 'Tastatur 1 (WASD)', kb2: 'Tastatur 2 (Pfeile)' };
@@ -132,6 +135,11 @@ export class Input extends EventTarget {
       if (down && !e.repeat) { const i = ACTIONS.indexOf(NUMPAD_ALT[e.code]); dev.presses[i] = (dev.presses[i] + 1) % 256; }
       return;
     }
+    if (this.mode === 'game' && down && !e.repeat && (e.code === 'Tab' || e.code === 'Enter' || e.code === 'NumpadEnter')) {
+      e.preventDefault();
+      this.emit('quick', { device: e.code === 'Tab' ? 'kb1' : 'kb2' });
+      return;
+    }
     if (this.mode === 'game') {
       // im Spiel: Tasten nicht an den Browser weitergeben (Scrollen etc.)
       for (const id of ['kb1', 'kb2']) {
@@ -233,6 +241,10 @@ export class Input extends EventTarget {
       const pause = btn(PAUSE_BUTTON);
       if (pause && !d.pausePressed && this.mode === 'game') this.emit('pause', { device: id });
       d.pausePressed = pause;
+      // Schnellwechsel bestätigen: View / Share / − (Knopf 8)
+      const quick = btn(QUICK_BUTTON);
+      if (quick && !d.quickPressed && this.mode === 'game') this.emit('quick', { device: id });
+      d.quickPressed = quick;
       if (d.held || mag > 0.3) d.lastActive = now;
       if (this.mode === 'menu') this.gamepadNav(gp, id, x, y, btn, now);
     }

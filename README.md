@@ -183,6 +183,14 @@ Die fertigen Pakete (.rpm/.deb/AppImage) liegen unter `src-tauri/target/release/
 
 ## Tastenhilfe am Spieler & Auflösung
 
-- Neben jedem gesteuerten Spieler steht dauerhaft die Belegung – Tastatur als echte Tastenanordnung (WASD-Pyramide, J/K/L/I usw., auch eigene Belegungen), Controller als Knopf-Raute mit Schultertasten im Stil des Geräts (Xbox/PlayStation/Switch).
-- Die Beschriftung wechselt mit/gegen den Ball (z. B. Schuss ↔ Grätsche). Einstellungen → Allgemein: Voll / Kompakt / Aus.
+- Unten links steht dauerhaft die volle Belegung je Spieler (fast durchsichtig) – Tastatur als echte Tastenanordnung (WASD-Pyramide, J/K/L/I usw., auch eigene Belegungen), Controller als Knopf-Raute mit Schultertasten im Stil des Geräts.
+- Klein über dem gesteuerten Spieler: Pass/Schuss/Flanke/Steil (oder alle Tasten). Beides je Gerät einstellbar (Einstellungen → Steuerung bzw. Pause → Einstellungen).
+- Die Beschriftung wechselt mit/gegen den Ball (z. B. Schuss ↔ Grätsche).
 - Einstellungen → Allgemein → Auflösung: 100 … 50 % Render-Auflösung für mehr Leistung.
+
+## Kommentar, Publikum, Stimmung, Schnellwechsel
+
+- **Kommentator** auf Deutsch über die Sprachausgabe des Systems (Web Speech API) mit Untertiteln: Begrüßung, Schüsse, Paraden, Tore mit Spielstand/Ausgleich/Doppelpack, Fouls, Karten, Ecken, Wechsel, Halbzeit, Abpfiff, Füllsätze zu Ballbesitz/Wetter. Einstellungen → Allgemein: Sprache + Untertitel / nur Untertitel / aus, Stimme, Lautstärke. Unter Linux braucht WebKitGTK dafür eine installierte Sprachausgabe (z. B. speech-dispatcher mit deutscher Stimme); sonst erscheinen nur die Untertitel.
+- **Publikum:** Raunen bei Chancen, Pfiffe/Buhrufe bei Fouls der Gäste, Applaus, Gesänge mit Klatschen nach Toren und zwischendurch.
+- **Stimmung (zufällig je Spiel):** Choreografie in Vereinsfarben hinter dem Tor, Pyrotechnik mit Rauch beim Anpfiff/nach Toren, selten ein Flitzer mit zwei Ordnern (Spiel ruht so lange). Entwickler: `WKICK_ATMOS=all`.
+- **Schnellwechsel:** Bei Ecke, Einwurf, Abstoß, Freistoß oder Foul erscheinen Wechselvorschläge (verletzt, müde, Gelb-Rot-Gefahr). Bestätigen: Controller View/Share/− , Tastatur 1 Tab, Tastatur 2 Enter.

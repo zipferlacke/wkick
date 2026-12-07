@@ -2,6 +2,7 @@
 //! Ball, Kamera, Wetter (Regen, Schnee, Nebel, Nacht, Pfützen, Spritzer).
 //! Koordinaten: Simulation (x, y, z-oben) → Bevy (x, z, -y).
 mod assets;
+mod atmos;
 mod fx;
 mod humans;
 mod players;
@@ -30,6 +31,8 @@ pub struct Game {
     pub generation: u32,
     /// Wiederholung: eigene Anzeige-Simulation, gefüttert mit aufgezeichneten Zuständen
     pub replay: Option<Match>,
+    /// Spielunterbrechung (z. B. Flitzer): Simulation steht so viele Sekunden
+    pub hold: f32,
 }
 
 impl Game {
@@ -96,6 +99,7 @@ pub fn run(canvas: Option<String>) {
             stadium::StadiumPlugin,
             players::PlayersPlugin,
             humans::HumansPlugin,
+            atmos::AtmosPlugin,
             fx::FxPlugin,
         ))
         .add_systems(
@@ -208,6 +212,8 @@ fn bridge_system(mut game: ResMut<Game>, mut fxq: ResMut<FxQueue>, time: Res<Tim
         if let Some(s) = snap_in {
             m.apply_snapshot(&s);
         }
+    } else if g.hold > 0.0 {
+        g.hold -= dt;
     } else {
         g.acc += dt;
         let mut n = 0;
@@ -310,6 +316,17 @@ pub struct MainCamera {
     pub pos: Vec3,
 }
 
+fn dev_look() -> Option<(Vec3, Vec3)> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let v: Vec<f32> = std::env::var("WKICK_LOOK").ok()?.split(',').filter_map(|x| x.parse().ok()).collect();
+        if v.len() == 6 {
+            return Some((Vec3::new(v[0], v[1], v[2]), Vec3::new(v[3], v[4], v[5])));
+        }
+    }
+    None
+}
+
 fn closeup() -> Option<usize> {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -395,6 +412,8 @@ fn camera_system(
             let t = time.elapsed_secs() * 0.05;
             (Vec3::new(t.cos() * 95.0, 38.0, t.sin() * 75.0), Vec3::ZERO)
         }
+        // Entwickler: WKICK_LOOK=px,py,pz,zx,zy,zz – feste Kamera
+        Some(_) if dev_look().is_some() => dev_look().unwrap(),
         // Entwickler: WKICK_CLOSEUP=<Spieler> – Kamera nah an einem Spieler (für Modell-Tests)
         Some(m) if closeup().is_some() => {
             let i = closeup().unwrap().min(m.players.len().saturating_sub(1));

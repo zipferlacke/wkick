@@ -423,3 +423,106 @@ export async function canPlay() {
   if (ctx.state === 'suspended') { try { await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 300))]); } catch { /* */ } }
   return ctx.state === 'running';
 }
+
+// ------------------------------------------------------------------ Publikum: Reaktionen
+// Synthetisch: Raunen („Ooh“), Pfiffe/Buhrufe, Applaus, Gesänge (Chor mit Klatschen).
+
+function crowdBus() {
+  ensure();
+  return master;
+}
+
+/** Chorstimmen auf einem Vokal (Formantfilter) – Grundlage für Ooh, Buh und Gesänge */
+function chorus(t, notes, len, { vowel = 'o', vol = 0.06, attack = 0.25, release = 0.6, voices = 14 } = {}) {
+  const F = { o: [450, 800], u: [320, 750], a: [750, 1150], e: [500, 1750] }[vowel];
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(vol, t + attack);
+  g.gain.setValueAtTime(vol, t + Math.max(attack, len - release));
+  g.gain.linearRampToValueAtTime(0, t + len);
+  const f1 = ctx.createBiquadFilter(); f1.type = 'bandpass'; f1.frequency.value = F[0]; f1.Q.value = 4;
+  const f2 = ctx.createBiquadFilter(); f2.type = 'bandpass'; f2.frequency.value = F[1]; f2.Q.value = 5;
+  const mix = ctx.createGain(); mix.gain.value = 1;
+  f1.connect(g); f2.connect(g); g.connect(crowdBus());
+  for (let v = 0; v < voices; v++) {
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    const det = (Math.random() - 0.5) * 40;
+    const jitter = Math.random() * 0.06;
+    notes.forEach(([nt, at]) => o.frequency.setValueAtTime(440 * 2 ** ((nt - 69) / 12) * (v % 3 === 0 ? 0.5 : 1), t + at + jitter));
+    o.detune.value = det;
+    const vg = ctx.createGain(); vg.gain.value = 1 / voices;
+    o.connect(vg); vg.connect(f1); vg.connect(f2);
+    o.start(t); o.stop(t + len + 0.1);
+  }
+}
+
+/** Raunen bei Chancen (stärker = lauter, steigend bei Schuss, fallend bei Parade/Pfosten) */
+export function ooh(strength = 1, rising = false) {
+  if (!crowdGain) return;
+  const t = ctx.currentTime;
+  const n = rising ? [[57, 0], [60, 0.5]] : [[60, 0], [55, 0.6]];
+  chorus(t, n, 1.6, { vowel: 'o', vol: 0.05 * strength, attack: rising ? 0.6 : 0.15, release: 0.8, voices: 18 });
+}
+
+/** Pfiffe und Buhrufe (Foul der Gäste, Karte, Schiedsrichter) */
+export function boo(strength = 1) {
+  if (!crowdGain) return;
+  const t = ctx.currentTime;
+  chorus(t, [[48, 0], [46, 0.9]], 2.2, { vowel: 'u', vol: 0.05 * strength, attack: 0.3, release: 1, voices: 16 });
+  // Trillerpfeifen
+  for (let k = 0; k < 10 * strength; k++) {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    const st = t + Math.random() * 1.5;
+    o.frequency.setValueAtTime(2600 + Math.random() * 900, st);
+    o.frequency.linearRampToValueAtTime(2400 + Math.random() * 600, st + 0.4);
+    g.gain.setValueAtTime(0, st); g.gain.linearRampToValueAtTime(0.008, st + 0.03); g.gain.linearRampToValueAtTime(0, st + 0.35 + Math.random() * 0.4);
+    o.connect(g).connect(crowdBus()); o.start(st); o.stop(st + 1);
+  }
+}
+
+/** Applaus: viele kurze Klatscher */
+export function applause(sec = 3, strength = 1) {
+  if (!crowdGain) return;
+  const t = ctx.currentTime;
+  const buf = noiseBuffer(0.03);
+  const count = Math.floor(sec * 90 * strength);
+  for (let k = 0; k < count; k++) {
+    const st = t + Math.random() * sec * (Math.random() < 0.7 ? 0.6 : 1);
+    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    s.buffer = buf; f.type = 'bandpass'; f.frequency.value = 900 + Math.random() * 1800; f.Q.value = 1.2;
+    g.gain.value = 0.02 + Math.random() * 0.03;
+    s.connect(f).connect(g).connect(crowdBus()); s.start(st);
+  }
+}
+
+/** Fangesang mit Klatschen (z. B. nach Toren oder zwischendurch) */
+const CHANTS = [
+  // „Oh-oh-oh-oh“-Gesang
+  [[62, 0], [62, 0.45], [64, 0.9], [62, 1.35], [59, 1.8], [62, 2.7], [62, 3.15], [64, 3.6], [66, 4.05], [64, 4.5]],
+  // „Na-na-na“ steigend
+  [[57, 0], [59, 0.5], [61, 1.0], [62, 1.5], [62, 2.25], [61, 2.75], [59, 3.25], [57, 3.75]],
+  // langsamer Hymnen-Gesang
+  [[55, 0], [59, 0.9], [62, 1.8], [64, 2.7], [62, 3.6], [59, 4.5]],
+];
+let chanting = 0;
+export function chant(strength = 1) {
+  if (!crowdGain) return;
+  const t = ctx.currentTime;
+  if (t < chanting) return;
+  const c = CHANTS[Math.floor(Math.random() * CHANTS.length)];
+  const len = c[c.length - 1][1] + 1.2;
+  chanting = t + len + 6;
+  chorus(t, c, len, { vowel: Math.random() < 0.5 ? 'o' : 'a', vol: 0.035 * strength, attack: 0.4, release: 1, voices: 22 });
+  // Klatschen im Takt
+  const buf = noiseBuffer(0.05);
+  for (let b = 0; b < len / 0.45; b++) {
+    for (let k = 0; k < 6; k++) {
+      const st = t + b * 0.45 + Math.random() * 0.03;
+      const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+      s.buffer = buf; f.type = 'bandpass'; f.frequency.value = 1200 + Math.random() * 800;
+      g.gain.value = 0.02 * strength;
+      s.connect(f).connect(g).connect(crowdBus()); s.start(st);
+    }
+  }
+}

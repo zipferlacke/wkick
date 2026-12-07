@@ -25,7 +25,9 @@ export function mount(teams) {
     <div class="hud-ticker" id="hud-ticker" hidden></div>
     <div class="hud-players" id="hud-players"></div>
     <canvas class="hud-radar" id="hud-radar" width="210" height="136"></canvas>
-    <div class="hud-ctl" id="hud-ctl"></div>`;
+    <div class="hud-ctl" id="hud-ctl"></div>
+    <div class="hud-ctl-panel" id="hud-ctl-panel"></div>
+    <div class="hud-quicksub" id="hud-quicksub"></div>`;
   el.hidden = false;
   radar = document.getElementById('hud-radar');
   ctlhelp.mount();

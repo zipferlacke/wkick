@@ -3,7 +3,7 @@
 // Beschriftung passt sich an: mit Ball (Pass, Schuss …) / gegen den Ball (Grätsche, Tackling …).
 import { input, ACTIONS } from './input.js';
 import { family, keyLabel, buttonGlyph } from './hints.js';
-import { settings } from './state.js';
+import { helpCfg } from './screens/controls.js';
 
 const LABEL = {
   att: { pass: 'Pass', shoot: 'Schuss', lob: 'Flanke', through: 'Steil', sprint: 'Sprint', switch: 'Wechsel', finesse: 'Effet', skill: 'Trick' },
@@ -23,11 +23,27 @@ const KEYPOS = {
 };
 
 let root = null;
-const boxes = new Map(); // slot → { el, key }
+let panel = null;
+const boxes = new Map(); // slot → { el, key } (über dem Spieler)
+const cards = new Map(); // slot → { el, key } (unten links)
 
 export function mount() {
   root = document.getElementById('hud-ctl');
+  panel = document.getElementById('hud-ctl-panel');
   boxes.clear();
+  cards.clear();
+}
+
+/** kleine Tastenleiste über dem Spieler: nur Aktionen (oder alle) */
+function chipsHtml(dev, mode, all) {
+  const acts = all ? ['pass', 'shoot', 'lob', 'through', 'sprint', 'switch', 'finesse', 'skill'] : ['pass', 'shoot', 'lob', 'through'];
+  const pad = family(dev) !== 'kb';
+  const b = input.bindings[dev === 'kb2' ? 'kb2' : 'kb1'];
+  const map = pad ? input.padMap(dev) : null;
+  return acts.map((a) => {
+    const g = pad ? buttonGlyph(dev, map[a]) : `<kbd class="glyph key">${keyLabel(b[a])}</kbd>`;
+    return `<span class="ck-chip">${g}<small>${LABEL[mode][a]}</small></span>`;
+  }).join('');
 }
 
 function kbHtml(dev, mode, compact) {
@@ -49,7 +65,7 @@ function kbHtml(dev, mode, compact) {
     if (!list.length) return '';
     const x0 = Math.min(...list.map((k) => k.x)), y0 = Math.min(...list.map((k) => k.y));
     const x1 = Math.max(...list.map((k) => k.x + k.w)), y1 = Math.max(...list.map((k) => k.y + 1));
-    const u = compact ? 1.55 : 2.35; // rem je Taste
+    const u = compact ? 1.55 : 1.95; // rem je Taste
     return `<div class="ck-block" style="width:${(x1 - x0) * u}rem;height:${(y1 - y0) * u}rem">${list.map((k) => `
       <span class="ck-key ${k.a}" style="left:${(k.x - x0) * u}rem;top:${(k.y - y0) * u}rem;width:${k.w * u - 0.15}rem;height:${u - 0.15}rem">
         <b>${keyLabel(k.code)}</b>${compact ? '' : `<small>${['up', 'down', 'left', 'right'].includes(k.a) ? `<span class="msr">${ICON[k.a]}</span>` : LABEL[mode][k.a]}</small>`}</span>`).join('')}</div>`;
@@ -73,37 +89,50 @@ function padHtml(dev, mode, compact) {
 
 /** jedes Bild: list = engine.ctlScreen() (je 5 Werte), assigns = [{ slot, device }], possession = Team am Ball */
 export function draw(list, assigns, possession) {
-  if (!root) return;
-  const modeSet = settings.ctlHelp || 'full';
-  if (modeSet === 'off' || !list) { root.hidden = true; return; }
-  root.hidden = false;
+  if (!root || !list) return;
   const seen = new Set();
   for (let i = 0; i + 4 < list.length; i += 5) {
     const slot = list[i], team = list[i + 1], x = list[i + 2], y = list[i + 3], vis = list[i + 4];
     const a = assigns.find((s) => s.slot === slot);
     if (!a || !a.device) continue;
     seen.add(slot);
+    const cfg = helpCfg(a.device);
     const mode = possession == null || possession === team ? 'att' : 'def';
-    const compact = modeSet === 'compact';
-    const key = `${a.device}|${mode}|${compact}|${family(a.device)}|${input.bindingsVersion || 0}|${JSON.stringify(input.padMap(a.device))}`;
+    const ver = `${a.device}|${mode}|${family(a.device)}|${JSON.stringify(input.bindings)}|${JSON.stringify(input.padMap(a.device))}`;
+    // unten links: volle Belegung
+    let c = cards.get(slot);
+    if (!c) {
+      c = { el: document.createElement('div'), key: '' };
+      c.el.className = `ck-card slot${slot}`;
+      panel?.append(c.el);
+      cards.set(slot, c);
+    }
+    if (c.key !== ver) {
+      c.key = ver;
+      c.el.innerHTML = family(a.device) === 'kb' ? kbHtml(a.device, mode, false) : padHtml(a.device, mode, false);
+    }
+    c.el.hidden = cfg.panel === 'off';
+    // über dem Spieler: kleine Aktionsleiste
     let bx = boxes.get(slot);
     if (!bx) {
       bx = { el: document.createElement('div'), key: '' };
-      bx.el.className = `ck slot${slot}`;
+      bx.el.className = `ck-above slot${slot}`;
       root.append(bx.el);
       boxes.set(slot, bx);
     }
-    if (bx.key !== key) {
-      bx.key = key;
-      bx.el.innerHTML = family(a.device) === 'kb' ? kbHtml(a.device, mode, compact) : padHtml(a.device, mode, compact);
+    const k2 = ver + cfg.above;
+    if (bx.key !== k2) {
+      bx.key = k2;
+      bx.el.innerHTML = chipsHtml(a.device, mode, cfg.above === 'all');
     }
-    bx.el.hidden = !vis;
-    // rechts neben dem Spieler, im Bild halten
-    const w = bx.el.offsetWidth, h = bx.el.offsetHeight;
-    let px = x * innerWidth + 28, py = y * innerHeight - h / 2;
-    if (px + w > innerWidth - 8) px = x * innerWidth - 28 - w;
-    py = Math.max(8, Math.min(innerHeight - h - 8, py));
-    bx.el.style.transform = `translate(${Math.round(px)}px, ${Math.round(py)}px)`;
+    bx.el.hidden = !vis || cfg.above === 'off';
+    if (!bx.el.hidden) {
+      const w = bx.el.offsetWidth, h = bx.el.offsetHeight;
+      const px = Math.max(4, Math.min(innerWidth - w - 4, x * innerWidth - w / 2));
+      const py = Math.max(4, y * innerHeight - h - 6);
+      bx.el.style.transform = `translate(${Math.round(px)}px, ${Math.round(py)}px)`;
+    }
   }
   for (const [slot, bx] of boxes) if (!seen.has(slot)) bx.el.hidden = true;
+  for (const [slot, c] of cards) if (!seen.has(slot)) c.el.hidden = true;
 }

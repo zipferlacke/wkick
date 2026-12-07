@@ -9,6 +9,8 @@ import * as ui from './ui.js';
 import { intro, matchLoader } from './loading.js';
 import * as replay from './replay.js';
 import * as ctlhelp from './ctlhelp.js';
+import * as commentary from './commentary.js';
+import * as quicksub from './quicksub.js';
 
 /** Plätze, die an diesem Bildschirm gesteuert werden (online nur der eigene) */
 function localAssigns() {
@@ -56,8 +58,20 @@ export async function startMatch(cfg, { mode = 'local', assignments = [], sessio
   if (mode !== 'guest') engine.setPaused(false);
   match.loading = false;
   hud.mount([cfg.home, cfg.away]);
+  quicksub.init({
+    match,
+    sendCommand,
+    myTeams,
+    deviceTeam: (dev) => {
+      if (match.mode !== 'local') return match.myTeam;
+      const a = match.assignments.find((x) => x.device === dev) || (dev.startsWith('kb') ? match.assignments.find((x) => x.device?.startsWith('kb')) : null);
+      return a ? a.team : null;
+    },
+  });
   input.mode = 'game';
   audio.music(null);
+  commentary.start(cfg);
+  setTimeout(() => commentary.intro(), 600);
   audio.crowdStart();
   audio.whistle('short');
 }
@@ -67,6 +81,7 @@ export function stopMatch() {
   engine.endMatch();
   hud.unmount();
   audio.crowdStop();
+  commentary.stop();
   audio.music('menu');
   input.mode = 'menu';
   if (match.session) { match.session.close(); match.session = null; }
@@ -86,6 +101,7 @@ export function setPaused(p, { remote = false } = {}) {
   if (match.mode !== 'guest') engine.setPaused(p);
   if (match.session && !remote) match.session.send({ t: 'pause', paused: p });
   input.mode = p ? 'menu' : 'game';
+  commentary.pause(p);
   if (p) ui.show('pause');
   else ui.hideAll();
 }
@@ -110,17 +126,21 @@ function handleEvents(evs) {
   for (const e of evs) {
     switch (e.t) {
       case 'whistle': audio.whistle(e.kind); break;
-      case 'kick': audio.kick(e.power); break;
+      case 'kick':
+        audio.kick(e.power);
+        if ((e.kind === 'shot' || e.kind === 'header_shot') && e.goal_dist < 30) audio.ooh(e.goal_dist < 16 ? 1.2 : 0.7, true);
+        break;
       case 'bounce': if (e.v > 3) audio.thud(Math.min(0.3, e.v / 30), 500); break;
-      case 'post': case 'bar': audio.post(); hud.showTicker(e.t === 'post' ? 'Pfosten!' : 'Latte!'); break;
+      case 'post': case 'bar': audio.post(); audio.ooh(1.4); hud.showTicker(e.t === 'post' ? 'Pfosten!' : 'Latte!'); break;
       case 'net': audio.thud(0.2, 250); break;
       case 'splash': audio.thud(0.15, 1500); break;
       case 'goal':
         audio.cheer();
+        setTimeout(() => audio.chant(1.4), 3500);
         hud.showTicker(`TOR! ${e.scorer}${e.own_goal ? ' (Eigentor)' : ''} – ${e.minute}.`, 4000);
         break;
-      case 'save': hud.showTicker(e.caught ? `${e.keeper} hält!` : `Parade von ${e.keeper}!`); break;
-      case 'foul': hud.showTicker(e.penalty ? `Elfmeter! Foul von ${e.player}` : e.advantage ? 'Vorteil!' : `Foul von ${e.player}`); break;
+      case 'save': audio.ooh(1); if (!e.caught) audio.applause(2, 0.6); hud.showTicker(e.caught ? `${e.keeper} hält!` : `Parade von ${e.keeper}!`); break;
+      case 'foul': if (e.team === 1 || e.penalty) audio.boo(e.penalty ? 1.3 : 0.7); hud.showTicker(e.penalty ? `Elfmeter! Foul von ${e.player}` : e.advantage ? 'Vorteil!' : `Foul von ${e.player}`); break;
       case 'card': {
         const c = { yellow: 'Gelbe Karte', red: 'Rote Karte', yellow_red: 'Gelb-Rot' }[e.color];
         banner(`${c}: ${e.player}`, e.color === 'yellow' ? 'warning' : 'error', 3500);
@@ -133,10 +153,10 @@ function handleEvents(evs) {
         break;
       }
       case 'offside': hud.showTicker(`Abseits: ${e.player}`); break;
-      case 'sub': hud.showTicker(`Wechsel: ${e.on} für ${e.off}`, 3000); break;
+      case 'sub': audio.applause(2.5, 0.7); hud.showTicker(`Wechsel: ${e.on} für ${e.off}`, 3000); break;
       case 'slip': hud.showTicker(`${e.player} rutscht weg`, 1500); break;
       case 'added_time': hud.showTicker(`+${e.minutes} Minuten Nachspielzeit`, 3000); break;
-      case 'half_time': hud.showTicker('Halbzeit', 3000); break;
+      case 'half_time': audio.applause(4, 1); hud.showTicker('Halbzeit', 3000); break;
       case 'message': hud.showTicker(e.text, 1800); break;
       case 'error': banner(e.text, 'warning'); break;
       case 'full_time':
@@ -194,7 +214,9 @@ function frame() {
 
   // Zustand lesen
   const h = engine.hud();
-  if (h) { match.hud = h; hud.update(h); }
+  if (h) { match.hud = h; hud.update(h); if (!match.paused) commentary.tick(h); }
+  // ab und zu stimmen die Fans einen Gesang an
+  if (!match.paused && Math.random() < 1 / (60 * 55)) audio.chant(0.8);
   if (!match.paused) ctlhelp.draw(engine.ctlScreen(), localAssigns(), match.hud?.possession);
   let evs = engine.events();
   if (match.mode !== 'guest') {
@@ -221,7 +243,12 @@ function frame() {
     hud.setRoster(match.roster);
   }
   if (match.mode === 'guest' && s?.lastSnap && s.lastSnap !== match._recSnap) { match._recSnap = s.lastSnap; replay.record(s.lastSnap); replay.record(s.lastSnap); }
-  for (const e of evs) replay.onEvent(e, match.hud?.minute ?? 0);
+  for (const e of evs) {
+    replay.onEvent(e, match.hud?.minute ?? 0);
+    commentary.onEvent(e);
+    if ((e.t === 'set_piece' && ['corner', 'throw_in', 'goal_kick', 'free_kick', 'indirect_free_kick'].includes(e.kind)) || (e.t === 'foul' && !e.advantage)) quicksub.offer();
+    else if (e.t === 'kick' || e.t === 'goal') quicksub.close();
+  }
   handleEvents(evs);
   const snap = match.mode === 'guest' ? s?.lastSnap : match.lastSnap;
   if (snap && snap.length >= 24) {

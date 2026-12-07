@@ -496,7 +496,7 @@ function stamBar(p, withText = false) {
 }
 
 /** Wechselvorschläge: Verletzte, Müde, Gelb-Rot-Gefährdete → bester passender Bankspieler */
-function suggestSubs(T, left) {
+export function suggestSubs(T, left) {
   if (left <= 0) return [];
   const minute = match.hud?.minute || 0;
   const usedOn = new Set(T.pending.map((x) => x[1]));

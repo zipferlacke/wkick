@@ -478,10 +478,16 @@ impl Match {
         }
         self.mark_offside(i);
         self.ball_path = self.ball.predict(&self.env, 3.0, 0.1);
+        let goal_dist = (self.goal_pos(team) - p.pos).length();
         self.event(GameEvent::Kick {
             power: 0.5,
             x: p.pos.x,
             y: p.pos.y,
+            team,
+            player: p.name.clone(),
+            kind: if is_shot { "header_shot" } else { "header" },
+            receiver: None,
+            goal_dist,
         });
     }
 }

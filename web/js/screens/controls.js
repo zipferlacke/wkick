@@ -8,6 +8,13 @@ import { match } from '../game.js';
 import { engine } from '../engine.js';
 
 export const ASSIST = { manual: 'Manuell', semi: 'Halb', auto: 'Voll' };
+export const HELP_PANEL = { on: 'unten links an', off: 'unten links aus' };
+export const HELP_ABOVE = { actions: 'Über dem Spieler: Pass, Schuss …', all: 'Über dem Spieler: alle Tasten', off: 'Über dem Spieler: aus' };
+/** Tastenhilfe-Einstellung eines Geräts */
+export function helpCfg(device) {
+  const c = settings.ctlHelpDev?.[device] || {};
+  return { panel: c.panel || 'on', above: c.above || 'actions' };
+}
 export const BALL_MODE = { standard: 'Standard – LT halten = Finten & Tricks', hold: 'Ball-Taste – LT halten = am Ball, loslassen = Finten' };
 
 const isPad = (id) => id?.startsWith('gp');
@@ -41,6 +48,8 @@ export function controlsHtml(device, keyPrefix = 'c') {
     ${pad ? raw(stepper('profile', 'Profil', PAD_PROFILES[prof.profile].name, `${keyPrefix}-profile`)) : ''}
     ${raw(stepper('assist', 'Passhilfe', ASSIST[settings.assist?.[device] || 'semi'], `${keyPrefix}-assist`))}
     ${raw(stepper('ballmode', 'Ball-Modus', BALL_MODE[settings.ballMode?.[device] || 'standard'], `${keyPrefix}-ballmode`))}
+    ${raw(stepper('helppanel', 'Tastenhilfe', HELP_PANEL[helpCfg(device).panel], `${keyPrefix}-helppanel`))}
+    ${raw(stepper('helpabove', 'Tastenhilfe am Spieler', HELP_ABOVE[helpCfg(device).above], `${keyPrefix}-helpabove`))}
     <div class="ctl-table">${rows}</div>
     <p class="hint">${editable ? 'Aktion wählen und dann die gewünschte Taste drücken.' : 'Für eigene Tasten Profil „Eigene Belegung“ wählen.'}
       Rechter Stick: Richtung für Pass/Schuss. Kurz tippen = schwach, lange halten = fest.</p>
@@ -79,6 +88,13 @@ export function bindControls(el, onChange) {
         } else if (b.dataset.ctl === 'assist') {
           settings.assist[device] = cycle(ASSIST, settings.assist[device] || 'semi', d);
           saveSettings(); applyLive(device);
+        } else if (b.dataset.ctl === 'helppanel' || b.dataset.ctl === 'helpabove') {
+          settings.ctlHelpDev ??= {};
+          const c = { ...helpCfg(device) };
+          if (b.dataset.ctl === 'helppanel') c.panel = cycle(HELP_PANEL, c.panel, d);
+          else c.above = cycle(HELP_ABOVE, c.above, d);
+          settings.ctlHelpDev[device] = c;
+          saveSettings();
         } else {
           settings.ballMode[device] = cycle(BALL_MODE, settings.ballMode[device] || 'standard', d);
           saveSettings(); applyLive(device);

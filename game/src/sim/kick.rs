@@ -464,10 +464,24 @@ impl Match {
             self.mark_offside(i);
         }
         self.ball_path = self.ball.predict(&self.env, 3.0, 0.1);
+        let goal_dist = (self.goal_pos(team) - p.pos).length();
         self.event(GameEvent::Kick {
             power: ev_power,
             x: from.x,
             y: from.y,
+            team,
+            player: p.name.clone(),
+            kind: match req.kind {
+                KickKind::Pass => "pass",
+                KickKind::Through => "through",
+                KickKind::Lob => "lob",
+                KickKind::Shot => "shot",
+                KickKind::Clear => "clear",
+                KickKind::Throw => "throw",
+                KickKind::GkThrow | KickKind::GkPunt => "keeper",
+            },
+            receiver: req.receiver.map(|r| self.players[r].name.clone()),
+            goal_dist,
         });
     }
 }

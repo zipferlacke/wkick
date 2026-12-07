@@ -11,6 +11,12 @@ pub enum GameEvent {
         power: f32,
         x: f32,
         y: f32,
+        /// für Kommentar: wer, was, zu wem, wie weit vom Tor
+        team: u8,
+        player: String,
+        kind: &'static str,
+        receiver: Option<String>,
+        goal_dist: f32,
     },
     Bounce {
         v: f32,
