@@ -17,6 +17,12 @@ impl Plugin for HumansPlugin {
         app.init_resource::<HumanModel>()
             .add_systems(Startup, load_model)
             .add_systems(Update, (prepare_model, animate_humans, preview_system))
+            .add_systems(
+                PostUpdate,
+                arm_pose
+                    .after(bevy::app::Animation)
+                    .before(bevy::transform::TransformSystem::TransformPropagate),
+            )
             .add_observer(on_scene_ready);
     }
 }
@@ -287,6 +293,8 @@ fn freckle_image(images: &mut Assets<Image>, strength: f32) -> Handle<Image> {
 #[derive(Component, Default)]
 pub struct HumanAnim {
     player: Option<Entity>,
+    /// Oberarm L/R, Unterarm L/R (für Haltungen ohne eigene Animation: Einwurf, Torwart mit Ball)
+    arms: Option<[Entity; 6]>,
     last: Option<Clip>,
     oneshot: Option<(Clip, f32)>, // Clip, Restzeit
     phase: f32,
@@ -326,6 +334,7 @@ fn on_scene_ready(
     names: Query<&GltfMaterialName>,
     mut morphs: Query<&mut MorphWeights>,
     mut anim_players: Query<&mut AnimationPlayer>,
+    bone_names: Query<&Name>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut freckles: Local<Vec<(u32, Handle<Image>)>>,
@@ -373,7 +382,15 @@ fn on_scene_ready(
             _ => false,
         }
     };
+    let mut arms: [Option<Entity>; 6] = [None; 6];
     for e in children.iter_descendants(root) {
+        if let Ok(n) = bone_names.get(e) {
+            let n = n.as_str();
+            let k = if n.ends_with("LeftArm") { Some(0) } else if n.ends_with("RightArm") { Some(1) } else if n.ends_with("LeftForeArm") { Some(2) } else if n.ends_with("RightForeArm") { Some(3) } else if n.ends_with("LeftHand") { Some(4) } else if n.ends_with("RightHand") { Some(5) } else { None };
+            if let Some(k) = k {
+                arms[k] = Some(e);
+            }
+        }
         if let Ok(n) = names.get(e) {
             let n = n.0.as_str();
             let (mat, visible) = match n {
@@ -413,6 +430,59 @@ fn on_scene_ready(
                 }
             }
             anim.player = Some(e);
+        }
+    }
+    if let [Some(a), Some(b), Some(c), Some(d), Some(e), Some(f)] = arms {
+        anim.arms = Some([a, b, c, d, e, f]);
+    }
+}
+
+/// Armhaltung nach der Animation überschreiben: Einwurf (Ball über dem Kopf), Torwart hält den Ball.
+/// Richtung im Raum vorgeben – unabhängig von den Knochenachsen des Modells (Knochen zeigen entlang +Y).
+pub fn arm_pose(
+    game: Res<Game>,
+    humans: Query<(&HumanLook, &HumanAnim)>,
+    mut tfs: Query<&mut Transform>,
+    globals: Query<&GlobalTransform>,
+    parents: Query<&ChildOf>,
+) {
+    let Some(m) = game.view() else { return };
+    let thrower = match &m.phase {
+        Phase::SetPiece { kind: crate::sim::SetPieceKind::ThrowIn, taker: Some(tk), .. } if m.sp_aimed => Some(*tk),
+        _ => None,
+    };
+    let holder = if m.ball.held { m.ball.last_touch } else { None };
+    for (look, ha) in &humans {
+        let Some(arms) = ha.arms else { continue };
+        let i = look.idx;
+        let pose = if Some(i) == thrower { 1 } else if Some(i) == holder { 2 } else { continue };
+        let Some(p) = m.players.get(i) else { continue };
+        let f = Vec3::new(p.facing.cos(), 0.0, -p.facing.sin());
+        let u = Vec3::Y;
+        let right = f.cross(u).normalize();
+        // Wunschrichtungen: [Oberarm L, Oberarm R, Unterarm L, Unterarm R]
+        let dirs = if pose == 1 {
+            [u * 0.9 - f * 0.15 - right * 0.3, u * 0.9 - f * 0.15 + right * 0.3, u * 0.35 - f * 0.8 + right * 0.35, u * 0.35 - f * 0.8 - right * 0.35]
+        } else {
+            [f * 0.55 - u * 0.75 - right * 0.15, f * 0.55 - u * 0.75 + right * 0.15, f * 0.9 + u * 0.35 + right * 0.45, f * 0.9 + u * 0.35 - right * 0.45]
+        };
+        // je Seite: Oberarm (Eltern-Drehung aus dem letzten Bild), dann Unterarm mit der neuen Oberarm-Drehung.
+        // Knochenrichtung = Lage des Kindgelenks (unabhängig von den Achsen des Modells).
+        for side in 0..2 {
+            let (upper, fore, hand) = (arms[side], arms[2 + side], arms[4 + side]);
+            let Ok(parent) = parents.get(upper) else { continue };
+            let Ok(pg) = globals.get(parent.parent()) else { continue };
+            let rp = pg.compute_transform().rotation;
+            let (Ok(fore_t), Ok(hand_t)) = (tfs.get(fore).map(|t| *t), tfs.get(hand).map(|t| *t)) else { continue };
+            let Ok(mut up_t) = tfs.get_mut(upper) else { continue };
+            let cur = (rp * up_t.rotation * fore_t.translation).normalize_or_zero();
+            let q = Quat::from_rotation_arc(cur, dirs[side].normalize());
+            up_t.rotation = (rp.inverse() * q * rp * up_t.rotation).normalize();
+            let rp2 = rp * up_t.rotation;
+            let Ok(mut fo_t) = tfs.get_mut(fore) else { continue };
+            let cur2 = (rp2 * fo_t.rotation * hand_t.translation).normalize_or_zero();
+            let q2 = Quat::from_rotation_arc(cur2, dirs[2 + side].normalize());
+            fo_t.rotation = (rp2.inverse() * q2 * rp2 * fo_t.rotation).normalize();
         }
     }
 }

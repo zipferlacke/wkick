@@ -8,6 +8,9 @@ use super::tactics::*;
 use super::util::*;
 use super::{Match, Phase, SetPieceKind};
 
+/// Drehtempo beim Zielen am ruhenden Ball (rad/s)
+const SP_TURN: f32 = 2.2;
+
 impl Match {
     pub fn rules_step(&mut self, dt: f32) {
         // Grätschen-Merker aufräumen
@@ -154,6 +157,13 @@ impl Match {
     /// entscheidet die Ballberührung (touch.rs); trifft es nur den Gegner → Foulgefahr.
     pub fn try_tackle(&mut self, t: usize, _ai: bool) {
         let team = self.players[t].team;
+        // zum Ball drehen und ein Stück hineinstellen (Ausfallschritt)
+        let to_ball = self.ball.xy() - self.players[t].pos;
+        if to_ball.length() < 1.8 && self.ball.pos.z < 0.6 {
+            self.players[t].facing = angle_of(to_ball);
+            let lunge = to_ball.normalize_or_zero() * (to_ball.length() - 0.75).clamp(0.0, 1.0) * 4.0;
+            self.players[t].vel = self.players[t].vel * 0.5 + lunge;
+        }
         self.players[t].state = PState::Tackle { t: 0.45 };
         let tp = self.players[t].clone();
         let leg = tp.pos + tp.facing_dir() * 0.75;
@@ -190,8 +200,15 @@ impl Match {
     }
 
     pub fn start_slide(&mut self, i: usize, dir: Vec2) {
+        // Ball in der Nähe und grob in Richtung: genau auf den Ball zielen
+        let to_ball = self.ball.xy() - self.players[i].pos;
+        let dir = if to_ball.length() < 5.0 && to_ball.normalize_or_zero().dot(dir) > 0.5 {
+            to_ball.normalize()
+        } else {
+            dir
+        };
         let p = &mut self.players[i];
-        let sp = p.vel.length().max(5.0) + 2.0;
+        let sp = (p.vel.length() * 0.9 + 2.5).clamp(4.5, 8.0);
         p.vel = dir * sp;
         p.facing = angle_of(dir);
         p.state = PState::Slide { t: 0.75, dir };
@@ -584,6 +601,8 @@ impl Match {
         let taker = self.choose_taker(kind, team, spot);
         let delay = self.rng.range(1.2, 2.4);
         self.sp_call = None;
+        self.sp_aimed = false;
+        self.sp_view_alt = false;
         self.phase = Phase::SetPiece {
             kind,
             team,
@@ -917,14 +936,30 @@ impl Match {
         };
         self.ball.place(spot);
         self.ball.last_touch_team = 1 - team;
+        // Einwurf: Ball in den Händen über dem Kopf
+        if kind == SetPieceKind::ThrowIn && self.sp_aimed {
+            if let Some(tk) = taker {
+                let p = &self.players[tk];
+                let back = p.pos - p.facing_dir() * 0.18;
+                self.ball.pos = Vec3::new(back.x, back.y, p.height + 0.08);
+            }
+        }
 
         // Spieler laufen auf ihre Positionen (nach 4 s: hinstellen)
         let mut all_ready = true;
         let att_goal = self.goal_pos(team);
         for i in self.all_on_pitch() {
             let target = self.setpiece_target(i);
+            let aimed = self.sp_aimed;
             let p = &mut self.players[i];
             let d = target.distance(p.pos);
+            if Some(i) == taker && aimed {
+                // Schütze steht am Ball: nicht mehr laufen (sonst dreht ihn die Laufrichtung weg)
+                p.pos = p.pos.lerp(target, 0.2);
+                p.want_vel = Vec2::ZERO;
+                p.vel = Vec2::ZERO;
+                continue;
+            }
             if nt > 6.0 && d > 14.0 {
                 // weit weg (z. B. nach Wechsel): hinstellen
                 p.pos = target;
@@ -940,7 +975,7 @@ impl Match {
             }
             if Some(i) == taker {
                 let to_ball = spot - p.pos;
-                if to_ball.length() > 0.05 {
+                if to_ball.length() > 0.05 && !self.sp_aimed {
                     p.facing = angle_of(to_ball);
                 }
                 // Schütze schaut ins Feld
@@ -948,8 +983,10 @@ impl Match {
                     SetPieceKind::ThrowIn => Vec2::new(0.0, -spot.y.signum()),
                     _ => (att_goal - spot).normalize_or_zero(),
                 };
-                if d < 0.8 {
+                // einmal beim Ankommen ins Feld drehen – danach dreht der Mensch selbst
+                if d < 0.8 && !self.sp_aimed {
                     p.facing = angle_of(aim);
+                    self.sp_aimed = true;
                 }
             }
         }
@@ -982,12 +1019,44 @@ impl Match {
             self.phase = Phase::Play;
             return;
         };
-        let ready = (all_ready && nt > 1.0) || nt > 3.0;
+        // Schütze muss am Ball stehen (spätestens nach 5 s wird er hingestellt)
+        let tk_target = self.setpiece_target(tk);
+        let mut tk_d = self.players[tk].pos.distance(tk_target);
+        if nt > 5.0 && tk_d > 0.8 {
+            self.players[tk].pos = tk_target;
+            self.players[tk].vel = Vec2::ZERO;
+            tk_d = 0.0;
+        }
+        if tk_d < 0.8 && !self.sp_aimed {
+            let aim = match kind {
+                SetPieceKind::ThrowIn => Vec2::new(0.0, -spot.y.signum()),
+                _ => (att_goal - spot).normalize_or_zero(),
+            };
+            self.players[tk].facing = angle_of(aim);
+            self.sp_aimed = true;
+        }
+        let ready = ((all_ready && nt > 1.0) || nt > 3.0) && tk_d < 0.8;
         let callers: Vec<usize> = self.controllers.iter().enumerate().filter(|(_, c)| c.team == team && c.active == Some(tk)).map(|(i, _)| i).collect();
         for ci in callers {
             self.setpiece_call(ci, tk);
+            // Trick-Taste beim eigenen Standard: Kamera-Ansicht wechseln
+            if self.controllers[ci].pressed(crate::sim::control::B_SKILL) {
+                self.sp_view_alt = !self.sp_view_alt;
+            }
         }
         if !ready {
+            // schon vor der Freigabe drehen/zielen dürfen
+            if self.sp_aimed {
+                for c in 0..self.controllers.len() {
+                    let cc = &self.controllers[c];
+                    if cc.team == team && cc.active == Some(tk) {
+                        let aim = if cc.pad.aim.length() > 0.35 { cc.pad.aim } else { cc.pad.mv };
+                        if aim.length() > 0.3 {
+                            crate::sim::control::turn_towards(&mut self.players[tk].facing, angle_of(aim), SP_TURN * dt);
+                        }
+                    }
+                }
+            }
             for c in &mut self.controllers {
                 c.consume_input();
             }
@@ -1082,17 +1151,9 @@ impl Match {
         if let Some(tk) = keep {
             self.players[tk].want_vel = Vec2::ZERO;
             // Zielen beim Standard: Richtung dreht sich gleichmäßig zur Eingabe (auch mit WASD fein einstellbar)
-            if mv.length() > 0.3 && self.ball.owner == Some(tk) {
-                let want = angle_of(mv);
-                let mut d = want - self.players[tk].facing;
-                while d > std::f32::consts::PI {
-                    d -= std::f32::consts::TAU;
-                }
-                while d < -std::f32::consts::PI {
-                    d += std::f32::consts::TAU;
-                }
-                let step = 1.6 * dt;
-                self.players[tk].facing += d.clamp(-step, step);
+            let aim = if pad.aim.length() > 0.35 { pad.aim } else { mv };
+            if aim.length() > 0.3 {
+                crate::sim::control::turn_towards(&mut self.players[tk].facing, angle_of(aim), SP_TURN * dt);
             }
         }
     }

@@ -198,11 +198,30 @@ impl Match {
                 }
             }
         }
-        // aktiven Spieler sicherstellen
+        // Torwart hat den Ball in der Hand → der Mensch übernimmt ihn (drehen, abwerfen, abschlagen)
+        if self.ball.held {
+            if let Some(k) = self.ball.last_touch {
+                if self.players[k].team == team && self.players[k].is_gk {
+                    let other = self.controllers.iter().enumerate().any(|(j, c)| j != ci && c.team == team && c.active == Some(k));
+                    if !other {
+                        self.controllers[ci].active = Some(k);
+                        self.keeper_hands(ci, k, dt);
+                        return;
+                    }
+                }
+            }
+        }
+        // aktiven Spieler sicherstellen (Torwart nur beim eigenen Abstoß)
+        let sp_taker = match self.phase {
+            Phase::SetPiece { taker, .. } => taker,
+            _ => None,
+        };
         let act_ok = self.controllers[ci]
             .active
             .map(|a| {
-                self.players[a].on_pitch && self.players[a].team == team && !self.players[a].is_gk
+                self.players[a].on_pitch
+                    && self.players[a].team == team
+                    && (!self.players[a].is_gk || sp_taker == Some(a))
             })
             .unwrap_or(false);
         if !act_ok {
@@ -240,6 +259,10 @@ impl Match {
         let pad = self.controllers[ci].pad.clone();
         let has_ball = self.ball.owner == Some(a);
         let we_have = self.possession_team() == Some(team);
+        // Y/Steil gehalten, während der Gegner den Ball hat: Torwart kommt raus
+        if pad.is_held(B_THROUGH) && !we_have && self.ball_coming_to(a) == false && !has_ball {
+            self.gk_rush[team as usize] = 0.25;
+        }
 
         // Bewegung (bildschirmbezogen: rechts = +x, oben = +y)
         let skill = pad.is_held(B_SKILL);
@@ -414,10 +437,12 @@ impl Match {
                         self.players[a].facing_dir()
                     };
                     self.start_slide(a, dir);
-                } else if self.controllers[ci].pressed(B_THROUGH) {
+                } else if self.controllers[ci].pressed(B_FINESSE) {
+                    // Mitspieler presst mit
                     self.teams[team as usize].press_call = 3.0;
                 }
             }
+
         }
     }
 
@@ -433,6 +458,56 @@ impl Match {
             .iter()
             .take(8)
             .any(|b| b.truncate().distance(p) < 1.6 && b.z < 2.2)
+    }
+
+    /// Torwart mit Ball in der Hand: Richtung mit dem Stick/den Tasten drehen,
+    /// Pass = Abwurf (zum Mitspieler in Blickrichtung), Flanke/Schuss = Abschlag (Weite über Drückdauer).
+    fn keeper_hands(&mut self, ci: usize, k: usize, dt: f32) {
+        let pad = self.controllers[ci].pad.clone();
+        self.players[k].want_vel = Vec2::ZERO;
+        let mv = if pad.aim.length() > 0.35 { pad.aim } else { pad.mv };
+        if mv.length() > 0.3 {
+            turn_towards(&mut self.players[k].facing, angle_of(mv), 3.0 * dt);
+        }
+        for b in [B_PASS, B_SHOOT, B_LOB, B_THROUGH] {
+            if self.controllers[ci].pressed(b) && self.controllers[ci].charging.is_none() {
+                self.controllers[ci].charging = Some(b);
+                self.controllers[ci].charge = 0.0;
+            }
+        }
+        let Some(b) = self.controllers[ci].charging else { return };
+        let c = &mut self.controllers[ci];
+        c.charge = (c.charge + dt / CHARGE_TIME).min(1.0);
+        if !c.released(b) {
+            return;
+        }
+        let power = c.charge.max(0.05);
+        c.charging = None;
+        c.last_power = power;
+        c.last_power_t = 0.8;
+        let p = self.players[k].clone();
+        let dir = p.facing_dir();
+        let req = if b == B_PASS || b == B_THROUGH {
+            let dist = 12.0 + power * 28.0;
+            let r = self.pass_receiver(k, dir, dist + 8.0, 0.75);
+            let target = r.map(|r| self.players[r].pos + self.players[r].vel * 0.4).unwrap_or(p.pos + dir * dist);
+            let mut req = KickReq::new(KickKind::GkThrow, target);
+            req.receiver = r;
+            req
+        } else {
+            let dist = 25.0 + power * 40.0;
+            let r = self.pass_receiver(k, dir, dist + 10.0, 0.8);
+            let target = match r {
+                Some(r) if self.players[r].pos.distance(p.pos + dir * dist) < 15.0 => self.players[r].pos,
+                _ => p.pos + dir * dist,
+            };
+            let mut req = KickReq::new(KickKind::GkPunt, target);
+            req.receiver = r;
+            req.power = power;
+            req
+        };
+        self.ball.held = false;
+        self.kick(k, req);
     }
 
     /// Pass/Schuss/Flanke/Steilpass des menschlichen Spielers.
@@ -716,4 +791,16 @@ pub fn reach_of(env: &Environment, v0: f32) -> f32 {
     let s = env.surface_at(Vec2::ZERO);
     let a = s.roll_decel + s.roll_quad * (v0 * 0.5).powi(2);
     v0 * v0 / (2.0 * a.max(0.1))
+}
+
+/// Blickrichtung gleichmäßig zur Wunschrichtung drehen (höchstens `step` rad).
+pub fn turn_towards(facing: &mut f32, want: f32, step: f32) {
+    let mut d = want - *facing;
+    while d > std::f32::consts::PI {
+        d -= std::f32::consts::TAU;
+    }
+    while d < -std::f32::consts::PI {
+        d += std::f32::consts::TAU;
+    }
+    *facing += d.clamp(-step, step);
 }

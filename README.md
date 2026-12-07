@@ -26,7 +26,8 @@ scripts/     build-web.sh, build-desktop.sh, serve.sh, gen_sample_data.py
 
 - **Desktop-App:** `./scripts/build-desktop.sh`. Unter Linux braucht das zuerst `libwebkit2gtk-4.1-dev` und die anderen Pakete aus der Tauri-Anleitung.
 - **Ohne Browser zum Entwickeln:** `cd game && cargo run --release` startet ein Testspiel (Regen) mit Tastatur.
-- **Tests:** `cd game && cargo test --release` simuliert komplette Spiele bei jedem Wetter, mit zufälligen Eingaben und Netzwerk-Snapshots. `play_test` prüft die Grundsteuerung wie ein Mensch (Ball am Fuß, Drehen, Sprint, Pass, Schuss, Annahme), `bot_test` spielt je zwei Halbzeiten mit Tastatur- und Controller-Eingaben gegen die CPU.
+- **Tests:** `cd game && cargo test --release` simuliert komplette Spiele bei jedem Wetter, mit zufälligen Eingaben und Netzwerk-Snapshots. `play_test` prüft die Grundsteuerung wie ein Mensch (Ball am Fuß, Drehen, Sprint, Pass, Schuss, Annahme), `bot_test` spielt je zwei Halbzeiten mit Tastatur- und Controller-Eingaben gegen die CPU. `setpiece_test` prüft Einwurf, Abstoß, Torwart mit Ball, Torwart raus und Zweikämpfe.
+- **Aufnahme zum Prüfen:** `WKICK_SOFTWARE=1 WKICK_WEATHER=clear WKICK_REC=/tmp/rec/einwurf:300 WKICK_BOT=keyboard WKICK_SCENE=throwin cargo run --release` – ein Bot spielt wie ein Mensch (`keyboard` = 8 Richtungen, `pad` = analog), jedes Bild wird als PNG gespeichert (1/30 s Spielzeit pro Bild), dazu `log.txt` mit Eingaben und Spielzustand. Szenen: `play`, `throwin`, `goalkick`, `freekick`, `corner`, `keeper`, `defend`. Ohne Grafikkarte mit `xvfb-run -a`.
 
 Fehlt `web/pkg`, laufen die Menüs trotzdem, nur ohne 3D.
 
@@ -84,9 +85,12 @@ Bei Controllern bewegt der Stick bzw. das Steuerkreuz den Cursor, A bestätigt, 
 | Spielerwechsel | LB | Q | , (oder Num 4) |
 | Effet (Schlenzer, angeschnittene Pässe) | RB | E | Ü (oder Num 6) |
 | Trick: Stick zurück = Ball zurückziehen, ohne Stick = hochhalten | LT | F | # (oder Num 8) |
-| Abwehr: Tackling / Grätsche / Mitspieler presst | B / X / Y | L / K / I | |
+| Abwehr: Tackling / Grätsche / Torwart raus (halten) / Mitspieler presst | B / X / Y / RB | L / K / I / E | |
 | Pause | Start | Esc | Rücktaste |
 
+- **Standards (Einwurf, Freistoß, Ecke, Abstoß, Elfmeter):** Die Kamera springt hinter den Schützen – tief bei Einwurf, Elfmeter und Freistößen bis 35 m vor dem Tor, sonst hoch mit Überblick. Die Trick-Taste (LT / F) wechselt die Ansicht. Mit Stick oder Richtungstasten dreht sich der Schütze gleichmäßig; Taste loslassen = Richtung bleibt (mit der Tastatur so fein einstellbar). Spielerwechsel-Taste ruft einen Mitspieler zum Ball.
+- **Torwart mit Ball in der Hand:** Du steuerst ihn selbst – drehen wie beim Standard, Pass = Abwurf zum Mitspieler in Blickrichtung, Flanke/Schuss = Abschlag (Weite über die Drückdauer). Nach 12 s wirft er von allein ab.
+- **Hohe Bälle:** Ein gelber Ring markiert, wo der Ball aufkommt.
 - **Tastatur 2** funktioniert ohne Ziffernblock (Laptop); hat die Tastatur einen, gehen dessen Tasten zusätzlich.
 - **Spieler hinzufügen:** auf dem Seiten-Bildschirm unter „Spieler hinzufügen“ – Controller per USB/Bluetooth verbinden und Bestätigen (A / ✕) drücken, oder Tastatur 2 per Knopf dazunehmen. Versehentliche Tasten fügen niemanden hinzu.
 - **Reihenfolge / Entfernen:** Nr. 1 ist der erste Controller. Nr. 1 wählt eine Zeile und schiebt sie mit LB/RB (Q/E) hoch/runter, X (K) entfernt. Mitspieler steigen mit Zurück am eigenen Gerät aus. Mit der Maus über die Pfeile/× in der Zeile. Allein spielen: eigenes Gerät auf „Heim“ lassen, Gast spielt der Computer.

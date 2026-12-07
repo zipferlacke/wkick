@@ -354,3 +354,44 @@ fn ball_at_rest_does_not_spin() {
     println!("Drall nach 1 s Stehen: {:?}", p.m.ball.spin);
     assert!(p.m.ball.spin.length() < 2.0);
 }
+
+/// Jede Aktion muss nach dem Loslassen sofort ausgeführt werden – im Stand und im Lauf.
+#[test]
+fn every_action_executes() {
+    let mut fails = vec![];
+    for (b, name) in [(B_PASS, "Pass"), (B_THROUGH, "Steil"), (B_LOB, "Flanke"), (B_SHOOT, "Schuss")] {
+        for (mv, how) in [(Vec2::ZERO, "Stand"), (R, "Lauf"), (U, "quer"), ((R + U).normalize(), "diagonal")] {
+            for (hold, len) in [(0.05, "tippen"), (0.3, "halten")] {
+                for sprint in [false, true] {
+                    let mut p = Play::new(true);
+                    if sprint {
+                        p.held |= 1 << B_SPRINT;
+                    }
+                    p.run(1.2, mv);
+                    if !p.has_ball() {
+                        fails.push(format!("{name} {how} {len}: Ball vorher weg"));
+                        continue;
+                    }
+                    p.press(b, hold, mv);
+                    let mut done = None;
+                    for k in 0..60 {
+                        p.step(mv, Vec2::ZERO);
+                        if p.m.ball.last_touch != Some(p.me) || p.m.ball.vel.length() > 9.0 || p.m.ball.pos.z > 0.5 || p.m.pass_from.is_some() {
+                            done = Some(k);
+                            break;
+                        }
+                    }
+                    match done {
+                        Some(k) if k < 20 => {}
+                        Some(k) => fails.push(format!("{name} {how} {len} sprint={sprint}: erst nach {k} Bildern")),
+                        None => fails.push(format!("{name} {how} {len} sprint={sprint}: NICHT ausgeführt")),
+                    }
+                }
+            }
+        }
+    }
+    for f in &fails {
+        println!("{f}");
+    }
+    assert!(fails.is_empty(), "{} Aktionen nicht ausgeführt", fails.len());
+}

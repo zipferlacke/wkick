@@ -220,7 +220,7 @@ function frame() {
   // ab und zu stimmen die Fans einen Gesang an
   if (!match.paused && Math.random() < 1 / (60 * 55)) audio.chant(0.8);
   if (!match.paused) interrupt.tick();
-  if (!match.paused) ctlhelp.draw(engine.ctlScreen(), localAssigns(), match.hud?.possession);
+  if (!match.paused) ctlhelp.draw(engine.ctlScreen(), localAssigns(), match.hud?.possession, match.hud?.phase === 0 && match.hud?.set_piece !== 'kick_off' ? match.hud?.set_piece_team : null);
   let evs = engine.events();
   if (match.mode !== 'guest') {
     const snap = engine.snapshot();

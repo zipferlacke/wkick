@@ -133,7 +133,25 @@ impl Match {
                     continue;
                 }
                 if self.ball.held && self.ball.last_touch == Some(i) {
+                    // Mensch steuert den Torwart mit Ball selbst (nach 12 s wirft die KI ab)
+                    if humans.contains(&i) && self.gk_hold_t < 12.0 {
+                        continue;
+                    }
                     self.ai_keeper_hold(i, dt);
+                    continue;
+                }
+                // Torwart raus (vom Menschen angefordert): auf den Ball zu, Winkel verkürzen
+                if self.players[i].is_gk && self.gk_rush[team as usize] > 0.0 && poss != Some(team) {
+                    let (_, pt) = self.intercept_time(i);
+                    let tgt = if self.ball.owner.is_some() { bx } else { pt };
+                    let p = &mut self.players[i];
+                    p.sprint = true;
+                    let to = tgt - p.pos;
+                    p.want_vel = to.normalize_or_zero() * p.top_speed(false).min(to.length() * 3.0);
+                    p.intent = Intent::Clear;
+                    if to.length() < 1.4 && self.ball.owner.is_some() && self.rng.chance(dt * 3.0) {
+                        self.try_tackle(i, true);
+                    }
                     continue;
                 }
                 let slot = self.slot_of(i);

@@ -46,7 +46,7 @@ impl Match {
         let (dir, ahead) = match p.intent {
             Intent::Dribble(d, push) => {
                 let sp = p.vel.length();
-                (d, 0.5 + push * 0.45 + sp * 0.05)
+                (d, (0.42 + push * 0.3 + sp * 0.025).min(0.8))
             }
             Intent::Trap => (p.facing_dir(), 0.4),
             _ => return,
@@ -178,7 +178,9 @@ impl Match {
         let mut cands: Vec<(usize, f32)> = vec![];
         for i in self.all_on_pitch() {
             let p = &self.players[i];
-            if p.touch_cd > 0.0
+            // Ballführender mit vorgemerkter Aktion: sofort ausführen, nicht auf den nächsten Kontakt warten
+            let owner_act = self.ball.owner == Some(i) && p.pending.is_some();
+            if (p.touch_cd > 0.0 && !owner_act)
                 || matches!(p.state, PState::Fallen { .. } | PState::Celebrate { .. })
             {
                 continue;
@@ -212,7 +214,7 @@ impl Match {
                 _ => {
                     if in_box && bp.z < 2.6 && d < 1.0 {
                         cands.push((i, d - 0.5));
-                    } else if bp.z < 0.95 && df < FOOT_REACH {
+                    } else if bp.z < 0.95 && (df < FOOT_REACH || (owner_act && d < 1.4)) {
                         cands.push((i, df));
                     } else if bp.z >= 0.95 && bp.z < p.height + 0.5 && d < 0.75 {
                         cands.push((i, d + 0.1));
@@ -265,10 +267,11 @@ impl Match {
         }
         // Grätsche / Tackling: Ball wird weggespitzelt
         if let PState::Slide { dir, .. } = p.state {
+            // Ball wird weggespitzelt: flach, ein paar Meter in Rutschrichtung
             let sp = p.vel.length();
-            let side = Vec2::new(-dir.y, dir.x) * self.rng.range(-2.0, 2.0);
-            let v = dir * (sp * 0.9 + 2.0) + side;
-            self.ball.vel = Vec3::new(v.x, v.y, self.rng.range(0.0, 1.5));
+            let side = Vec2::new(-dir.y, dir.x) * self.rng.range(-1.2, 1.2);
+            let v = dir * ((sp * 0.5).min(4.0) + 1.5) + side;
+            self.ball.vel = Vec3::new(v.x, v.y, self.rng.range(0.0, 0.4));
             self.touch_by(i);
             self.players[i].touch_cd = 0.6;
             self.slide_won.push(i);
@@ -280,9 +283,10 @@ impl Match {
                 // Ball sauber erobert: vor die eigenen Füße
                 self.trap(i, 0.6);
             } else {
+                // nur angestochert: Ball springt ein Stück weg (flach)
                 let v =
-                    rotate(p.facing_dir(), self.rng.range(-1.0, 1.0)) * self.rng.range(3.0, 7.0);
-                self.ball.vel = Vec3::new(v.x, v.y, self.rng.range(0.0, 0.8));
+                    rotate(p.facing_dir(), self.rng.range(-1.2, 1.2)) * self.rng.range(2.0, 4.0);
+                self.ball.vel = Vec3::new(v.x, v.y, self.rng.range(0.0, 0.2));
                 self.touch_by(i);
             }
             self.players[i].state = PState::Tackle { t: 0.1 };
@@ -456,9 +460,11 @@ impl Match {
     /// Schuss/Pass ausführen, wenn der Ball in Reichweite ist – sonst vormerken.
     pub fn act(&mut self, i: usize, req: KickReq) {
         let p = &self.players[i];
-        let in_reach = p.foot_point().distance(self.ball.xy()) < FOOT_REACH + 0.1
+        let owner = self.ball.owner == Some(i);
+        let in_reach = (p.foot_point().distance(self.ball.xy()) < FOOT_REACH + 0.1
+            || (owner && p.pos.distance(self.ball.xy()) < 1.4))
             && self.ball.pos.z < 1.4
-            && p.touch_cd <= 0.0;
+            && (p.touch_cd <= 0.0 || owner);
         if in_reach && !self.ball.held {
             self.kick(i, req);
         } else {

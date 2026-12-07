@@ -81,9 +81,10 @@ fn main() {
             vec![ControllerAssign {
                 slot: 0,
                 team: 0,
-                assist: None,
+                // wie im Spiel voreingestellt: halbe Passhilfe, Ball-Modus „liegen lassen“
+                assist: Some("semi".into()),
                 hold_ball: None,
-                ball_mode: None,
+                ball_mode: Some("leave".into()),
             }]
         },
     };

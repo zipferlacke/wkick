@@ -10,6 +10,7 @@ pub mod player;
 pub mod rules;
 pub mod snapshot;
 pub mod tactics;
+pub mod testbot;
 pub mod touch;
 pub mod util;
 
@@ -194,6 +195,12 @@ pub struct Match {
     /// Freilaufen: gewählter Punkt und Zeit bis zur Neubewertung je Spieler
     pub ai_spot: Vec<(Vec2, f32)>,
     pub gk_hold_t: f32,
+    /// Schütze beim Standard schon einmal ins Feld gedreht
+    pub sp_aimed: bool,
+    /// Kamera beim Standard: andere Ansicht gewählt (hoch ↔ hinter dem Schützen)
+    pub sp_view_alt: bool,
+    /// Mensch hält „Torwart raus“ (Restzeit je Team)
+    pub gk_rush: [f32; 2],
     /// Vorteil läuft (Team, Restzeit)
     pub advantage: Option<(u8, f32)>,
     pub stoppage_counter: f32,
@@ -296,6 +303,9 @@ impl Match {
             ai_timers: vec![0.0; n],
             ai_spot: Vec::new(),
             gk_hold_t: 0.0,
+            sp_aimed: false,
+            sp_view_alt: false,
+            gk_rush: [0.0; 2],
             advantage: None,
             stoppage_counter: 0.0,
             paused: false,
@@ -361,6 +371,30 @@ impl Match {
         let mut v = self.on_pitch(0);
         v.extend(self.on_pitch(1));
         v
+    }
+
+    /// Wo ein hoher Ball (Abstoß, Flanke, langer Ball) aufkommt – für die Markierung.
+    pub fn landing_point(&self) -> Option<Vec2> {
+        if self.ball.held || (self.ball.pos.z < 0.6 && self.ball.vel.z < 2.0) {
+            return None;
+        }
+        // erster Bodenkontakt: Bahn fällt und ist (fast) unten bzw. steigt danach wieder (Aufsprung
+        // zwischen zwei Stützstellen) – sonst springt die Markierung zwischen 1. und 2. Aufsetzer
+        let path = self.ball.predict(&self.env, 6.0, 0.03);
+        let mut prev = self.ball.pos;
+        let mut up = self.ball.pos.z > 0.3;
+        for (k, b) in path.iter().enumerate() {
+            if b.z > 0.3 {
+                up = true;
+            }
+            let falling = b.z < prev.z;
+            let next_up = path.get(k + 1).map(|n| n.z > b.z).unwrap_or(false);
+            if up && falling && (b.z <= env::BALL_R + 0.15 || next_up) {
+                return Some(b.truncate());
+            }
+            prev = *b;
+        }
+        None
     }
 
     pub fn keeper(&self, team: u8) -> Option<usize> {
@@ -465,6 +499,7 @@ impl Match {
         self.env.update(dt, game_dt, &mut self.rng);
         for t in 0..2 {
             self.teams[t].press_call = (self.teams[t].press_call - dt).max(0.0);
+            self.gk_rush[t] = (self.gk_rush[t] - dt).max(0.0);
         }
 
         match self.phase.clone() {

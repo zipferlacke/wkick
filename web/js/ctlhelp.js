@@ -7,7 +7,8 @@ import { helpCfg } from './screens/controls.js';
 
 const LABEL = {
   att: { pass: 'Pass', shoot: 'Schuss', lob: 'Flanke', through: 'Steil', sprint: 'Sprint', switch: 'Wechsel', finesse: 'Effet', skill: 'Trick' },
-  def: { pass: '–', shoot: 'Grätsche', lob: 'Tackling', through: 'Pressing', sprint: 'Sprint', switch: 'Wechsel', finesse: 'Effet', skill: 'Trick' },
+  sp: { pass: 'Pass/Wurf', shoot: 'Schuss', lob: 'Flanke', through: 'Steil', sprint: '–', switch: 'Rufen', finesse: 'Effet', skill: 'Ansicht' },
+  def: { pass: 'Wechsel', shoot: 'Grätsche', lob: 'Tackling', through: 'Torwart raus', sprint: 'Sprint', switch: 'Wechsel', finesse: 'Pressing', skill: 'Trick' },
 };
 const ICON = { pass: 'sports_soccer', shoot: 'sports_score', lob: 'call_made', through: 'trending_up', sprint: 'speed', switch: 'swap_horiz', finesse: 'rotate_right', skill: 'auto_awesome', up: 'arrow_upward', down: 'arrow_downward', left: 'arrow_back', right: 'arrow_forward' };
 
@@ -88,7 +89,7 @@ function padHtml(dev, mode, compact) {
 }
 
 /** jedes Bild: list = engine.ctlScreen() (je 5 Werte), assigns = [{ slot, device }], possession = Team am Ball */
-export function draw(list, assigns, possession) {
+export function draw(list, assigns, possession, spTeam = null) {
   if (!root || !list) return;
   const seen = new Set();
   for (let i = 0; i + 4 < list.length; i += 5) {
@@ -97,7 +98,7 @@ export function draw(list, assigns, possession) {
     if (!a || !a.device) continue;
     seen.add(slot);
     const cfg = helpCfg(a.device);
-    const mode = possession == null || possession === team ? 'att' : 'def';
+    const mode = spTeam === team ? 'sp' : possession == null || possession === team ? 'att' : 'def';
     const ver = `${a.device}|${mode}|${family(a.device)}|${JSON.stringify(input.bindings)}|${JSON.stringify(input.padMap(a.device))}`;
     // unten links: volle Belegung
     let c = cards.get(slot);

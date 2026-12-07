@@ -353,7 +353,16 @@ impl Player {
             let acc =
                 (3.2 + self.sk.accel * 3.6) * surface.grip * (0.8 + 0.2 * self.stamina) * busy_mult;
             let dv = want - self.vel;
-            let max_dv = acc * dt;
+            // Antritt/Bremsen/Richtungswechsel sind schneller als das Beschleunigen auf Topspeed
+            // (so reagiert die Figur direkt auf den Stick bzw. die Tasten)
+            let sp_now = self.vel.length();
+            let speeding_up = want.length() > sp_now && want.normalize_or_zero().dot(self.vel.normalize_or_zero()) > 0.9;
+            let k = if speeding_up {
+                if sp_now < 3.0 { 1.8 } else { 1.2 }
+            } else {
+                2.4
+            };
+            let max_dv = acc * k * dt;
             // Schnelle Richtungswechsel auf rutschigem Rasen → Ausrutschen
             let speed = self.vel.length();
             if surface.grip < 0.92

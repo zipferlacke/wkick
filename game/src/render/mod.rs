@@ -2,6 +2,8 @@
 //! Ball, Kamera, Wetter (Regen, Schnee, Nebel, Nacht, Pfützen, Spritzer).
 //! Koordinaten: Simulation (x, y, z-oben) → Bevy (x, z, -y).
 mod assets;
+#[cfg(not(target_arch = "wasm32"))]
+mod devrec;
 mod atmos;
 mod fx;
 mod humans;
@@ -117,16 +119,21 @@ pub fn run(canvas: Option<String>) {
                 ctl_screen_system.after(camera_system),
                 render_scale_system,
                 aim_line.after(bridge_system),
+                landing_marker.after(bridge_system),
                 readiness.after(bridge_system),
             ),
         );
     #[cfg(not(target_arch = "wasm32"))]
-    app.add_systems(Update, (native_input.before(bridge_system), dev_screenshot));
+    if devrec::enabled() {
+        devrec::plugin(&mut app);
+    } else {
+        app.add_systems(Update, (native_input.before(bridge_system), dev_screenshot));
+    }
     app.run();
 }
 
 /// Verarbeitet Befehle aus JS, simuliert, schreibt Anzeige-Daten zurück.
-fn bridge_system(mut game: ResMut<Game>, mut fxq: ResMut<FxQueue>, time: Res<Time>) {
+pub(crate) fn bridge_system(mut game: ResMut<Game>, mut fxq: ResMut<FxQueue>, time: Res<Time>) {
     let (cmds, pads, snap_in) = bridge::with(|b| {
         (
             std::mem::take(&mut b.cmds),
@@ -504,11 +511,74 @@ fn director(m: &Match, focus: &CamFocus, t: f32) -> (Vec3, Vec3, f32) {
     }
 }
 
-fn camera_system(
+/// Kamera beim Standard: hinter dem Schützen in Schuss-/Wurfrichtung – tief (nah, z. B. Einwurf,
+/// Freistoß in Tornähe) oder hoch (Überblick, z. B. Abstoß, Ecke, weiter Freistoß).
+/// Die Trick-Taste wechselt zwischen beiden Ansichten.
+fn setpiece_cam(m: &Match) -> Option<(Vec3, Vec3, f32)> {
+    use crate::sim::SetPieceKind as K;
+    // Torwart mit Ball in der Hand, von einem Menschen gesteuert: hoch hinter ihm
+    if m.ball.held && matches!(m.phase, Phase::Play) {
+        if let Some(k) = m.ball.last_touch {
+            if m.controllers.iter().any(|c| c.active == Some(k)) {
+                let p = &m.players[k];
+                let s = w(p.pos.x, p.pos.y, 0.0);
+                let f = p.facing_dir();
+                let d3 = w(f.x, f.y, 0.0);
+                return Some((s - d3 * 11.0 + Vec3::Y * 7.5, s + d3 * 16.0, 3.0));
+            }
+        }
+    }
+    let Phase::SetPiece { kind, team, taker: Some(tk), spot, .. } = &m.phase else { return None };
+    if *kind == K::KickOff || !m.sp_aimed {
+        return None;
+    }
+    let p = &m.players[*tk];
+    // Richtung: Zielrichtung des Menschen, sonst Blickrichtung
+    let dir = m
+        .controllers
+        .iter()
+        .find(|c| c.active == Some(*tk) && c.pad.aim.length() > 0.35)
+        .map(|c| c.pad.aim.normalize())
+        .unwrap_or_else(|| p.facing_dir());
+    let goal_d = spot.distance(m.goal_pos(*team));
+    let low_default = match kind {
+        K::ThrowIn | K::Penalty => true,
+        K::FreeKick | K::IndirectFreeKick => goal_d < 35.0,
+        _ => false,
+    };
+    let low = low_default != m.sp_view_alt;
+    let s = w(spot.x, spot.y, 0.0);
+    let d3 = w(dir.x, dir.y, 0.0);
+    if low {
+        Some((s - d3 * 9.5 + Vec3::Y * 3.6, s + d3 * 20.0 + Vec3::Y * 1.2, 3.0))
+    } else {
+        Some((s - d3 * 15.0 + Vec3::Y * 12.0, s + d3 * 28.0, 3.0))
+    }
+}
+
+/// Markierung, wo ein hoher Ball aufkommt (Abstoß, Flanke, langer Ball)
+fn landing_marker(game: Res<Game>, mut gizmos: Gizmos, time: Res<Time>) {
+    let Some(m) = game.view() else { return };
+    if !matches!(m.phase, Phase::Play) {
+        return;
+    }
+    let Some(l) = m.landing_point() else { return };
+    let rot = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+    let c = w(l.x, l.y, 0.05);
+    let pulse = (time.elapsed_secs() * 5.0).sin() * 0.08;
+    let col = Color::srgba(1.0, 0.92, 0.3, 0.9);
+    gizmos.circle(Isometry3d::new(c, rot), 0.9 + pulse, col);
+    gizmos.circle(Isometry3d::new(c, rot), 0.45, col);
+    gizmos.line(c - Vec3::X * 0.35, c + Vec3::X * 0.35, col);
+    gizmos.line(c - Vec3::Z * 0.35, c + Vec3::Z * 0.35, col);
+}
+
+pub(crate) fn camera_system(
     game: Res<Game>,
     time: Res<Time>,
     focus: Res<CamFocus>,
     mut cams: Query<(&mut Transform, &mut MainCamera)>,
+    mut was_sp: Local<bool>,
 ) {
     let Ok((mut tf, mut cam)) = cams.single_mut() else {
         return;
@@ -547,6 +617,12 @@ fn camera_system(
                 Vec3::new(t.cos() * 70.0, 28.0 + (t * 0.7).sin() * 8.0, t.sin() * 55.0),
                 Vec3::new(0.0, 2.0, 0.0),
             )
+        }
+        // Standard (Einwurf, Freistoß, Ecke, Abstoß, Elfmeter): in jeder Kamera aus Sicht des Schützen
+        Some(m) if focus.target.is_none() && setpiece_cam(m).is_some() => {
+            let (p, l, sp) = setpiece_cam(m).unwrap();
+            speed = sp;
+            (p, l)
         }
         // Regie (TV-Kamera) bzw. besondere Momente in jeder Kamera
         Some(m) if mode.as_str() == "broadcast" || mode.is_empty() || focus.target.is_some() => {
@@ -589,9 +665,13 @@ fn camera_system(
             }
         }
     };
-    let k = 1.0 - (-dt * speed).exp();
+    // Schnitt statt Kamerafahrt, wenn die Standard-Kamera an- oder ausgeht (wie im Fernsehen)
+    let sp_now = game.view().map(|m| setpiece_cam(m).is_some()).unwrap_or(false);
+    let cut = sp_now != *was_sp;
+    *was_sp = sp_now;
+    let k = if cut { 1.0 } else { 1.0 - (-dt * speed).exp() };
     cam.pos = cam.pos.lerp(pos, k);
-    cam.look = cam.look.lerp(look, k * 1.3);
+    cam.look = cam.look.lerp(look, (k * 1.3).min(1.0));
     *tf = Transform::from_translation(cam.pos).looking_at(cam.look, Vec3::Y);
 }
 
