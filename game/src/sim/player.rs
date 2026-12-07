@@ -252,7 +252,8 @@ impl Player {
         v *= 0.82 + 0.18 * self.stamina;
         v *= 0.9 + 0.1 * self.max_stamina;
         if with_ball {
-            v *= 0.86 + 0.08 * self.sk.dribbling;
+            // mit Ball langsamer – im Sprint deutlich (sonst läuft man jedem davon)
+            v *= if self.sprint { 0.8 + 0.08 * self.sk.dribbling } else { 0.88 + 0.06 * self.sk.dribbling };
         }
         match self.injury {
             Injury::Knock { .. } => v *= 0.72,

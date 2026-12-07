@@ -108,7 +108,8 @@ impl Match {
             if prev != Some(o) {
                 self.ai_timers[o] = self.rng.range(0.45, 1.0) * (1.0 - self.pressure_on(o) * 0.6);
                 let team = self.players[o].team;
-                if !self.players[o].is_gk {
+                // auch der Torwart mit Ball am Fuß (Rückpass) wird vom Menschen gespielt
+                {
                     for c in &mut self.controllers {
                         if c.team == team {
                             c.active = Some(o);

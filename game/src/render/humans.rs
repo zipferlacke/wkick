@@ -16,6 +16,7 @@ impl Plugin for HumansPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HumanModel>()
             .add_systems(Startup, load_model)
+            .init_resource::<HandHold>()
             .add_systems(Update, (prepare_model, animate_humans, preview_system))
             .add_systems(
                 PostUpdate,
@@ -437,6 +438,13 @@ fn on_scene_ready(
     }
 }
 
+/// Wo der Ball zwischen den Händen liegt (Einwurf, Torwart) – die Ball-Darstellung setzt ihn dorthin,
+/// damit er wirklich in den Händen ist und nicht darüber schwebt.
+#[derive(Resource, Default)]
+pub struct HandHold {
+    pub pos: Option<Vec3>,
+}
+
 /// Armhaltung nach der Animation überschreiben: Einwurf (Ball über dem Kopf), Torwart hält den Ball.
 /// Richtung im Raum vorgeben – unabhängig von den Knochenachsen des Modells (Knochen zeigen entlang +Y).
 pub fn arm_pose(
@@ -445,7 +453,9 @@ pub fn arm_pose(
     mut tfs: Query<&mut Transform>,
     globals: Query<&GlobalTransform>,
     parents: Query<&ChildOf>,
+    mut hold: ResMut<HandHold>,
 ) {
+    hold.pos = None;
     let Some(m) = game.view() else { return };
     let thrower = match &m.phase {
         Phase::SetPiece { kind: crate::sim::SetPieceKind::ThrowIn, taker: Some(tk), .. } if m.sp_aimed => Some(*tk),
@@ -455,14 +465,27 @@ pub fn arm_pose(
     for (look, ha) in &humans {
         let Some(arms) = ha.arms else { continue };
         let i = look.idx;
-        let pose = if Some(i) == thrower { 1 } else if Some(i) == holder { 2 } else { continue };
+        let throwing = m.throw_anim.filter(|t| t.0 == i).map(|t| 1.0 - t.1 / 0.45);
+        let pose = if Some(i) == thrower { 1 } else if throwing.is_some() { 3 } else if Some(i) == holder { 2 } else { continue };
         let Some(p) = m.players.get(i) else { continue };
         let f = Vec3::new(p.facing.cos(), 0.0, -p.facing.sin());
         let u = Vec3::Y;
         let right = f.cross(u).normalize();
         // Wunschrichtungen: [Oberarm L, Oberarm R, Unterarm L, Unterarm R]
+        // Einwurf-Haltung: Ellbogen hoch und leicht nach vorn, Unterarme nach hinten – Ball hinter dem Kopf
+        let up_pose = [u * 0.75 + f * 0.3 - right * 0.4, u * 0.75 + f * 0.3 + right * 0.4, u * 0.4 - f * 0.85 + right * 0.25, u * 0.4 - f * 0.85 - right * 0.25];
         let dirs = if pose == 1 {
-            [u * 0.9 - f * 0.15 - right * 0.3, u * 0.9 - f * 0.15 + right * 0.3, u * 0.35 - f * 0.8 + right * 0.35, u * 0.35 - f * 0.8 - right * 0.35]
+            up_pose
+        } else if pose == 3 {
+            // Wurfbewegung: von hinter dem Kopf über den Kopf nach vorn, Arme strecken sich
+            let t = throwing.unwrap_or(1.0).clamp(0.0, 1.0);
+            let t = t * t * (3.0 - 2.0 * t);
+            let end = [u * 0.25 + f * 0.95 - right * 0.2, u * 0.25 + f * 0.95 + right * 0.2, f * 1.0 + u * 0.05 + right * 0.1, f * 1.0 + u * 0.05 - right * 0.1];
+            let mut d = up_pose;
+            for k in 0..4 {
+                d[k] = up_pose[k].normalize().lerp(end[k].normalize(), t);
+            }
+            d
         } else {
             [f * 0.55 - u * 0.75 - right * 0.15, f * 0.55 - u * 0.75 + right * 0.15, f * 0.9 + u * 0.35 + right * 0.45, f * 0.9 + u * 0.35 - right * 0.45]
         };
@@ -483,6 +506,14 @@ pub fn arm_pose(
             let cur2 = (rp2 * fo_t.rotation * hand_t.translation).normalize_or_zero();
             let q2 = Quat::from_rotation_arc(cur2, dirs[2 + side].normalize());
             fo_t.rotation = (rp2.inverse() * q2 * rp2 * fo_t.rotation).normalize();
+        }
+        if pose == 1 || pose == 2 {
+            if let (Ok(hl), Ok(hr)) = (globals.get(arms[4]), globals.get(arms[5])) {
+                let (a, b) = (hl.translation(), hr.translation());
+                // Ball zwischen den Handflächen: etwas über bzw. vor den Handgelenken
+                let off = if pose == 1 { u * 0.06 - f * 0.06 } else { f * 0.1 + u * 0.02 };
+                hold.pos = Some((a + b) * 0.5 + off);
+            }
         }
     }
 }
@@ -539,6 +570,8 @@ fn animate_humans(
 
         // Einmal-Bewegungen auslösen
         let want_one = match p.state {
+            // Einwurf: keine Schussbewegung der Beine (Arme macht arm_pose)
+            PState::Kicking { .. } if m.throw_anim.map(|t| t.0) == Some(look.idx) => None,
             PState::Kicking { .. } => Some(if p.left_foot { Clip::KickL } else { Clip::KickR }),
             PState::Jump { .. } | PState::Celebrate { .. } => Some(Clip::Jump),
             _ => None,

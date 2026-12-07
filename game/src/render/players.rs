@@ -482,13 +482,15 @@ fn animate_ball(
     time: Res<Time>,
     mut ball: Query<&mut Transform, (With<BallVis>, Without<BallShadow>)>,
     mut shadow: Query<&mut Transform, (With<BallShadow>, Without<BallVis>)>,
+    hold: Res<super::humans::HandHold>,
 ) {
     let Some(m) = game.view() else { return };
     let dt = time.delta_secs().min(0.1);
     let b = &m.ball;
     if let Ok(mut tf) = ball.single_mut() {
-        let target = w(b.pos.x, b.pos.y, b.pos.z);
-        let k = if game.smooth() {
+        // in den Händen (Einwurf, Torwart): genau dorthin, wo die Hände sind
+        let target = hold.pos.unwrap_or_else(|| w(b.pos.x, b.pos.y, b.pos.z));
+        let k = if game.smooth() && hold.pos.is_none() {
             1.0 - (-dt * 25.0).exp()
         } else {
             1.0

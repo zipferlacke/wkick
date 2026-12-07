@@ -258,3 +258,37 @@ fn landing_point_is_stable_during_flight() {
     println!("Landepunkt {first:?}, max Abweichung {maxdev:.2} m");
     assert!(maxdev < 3.0, "Markierung springt nicht");
 }
+
+#[test]
+fn back_pass_to_keeper_human_plays_it() {
+    let mut t = T::new();
+    let dir = t.m.teams[0].dir;
+    let k = t.m.keeper(0).unwrap();
+    let me = t.m.teams[0].lineup[3].unwrap();
+    for i in t.m.all_on_pitch() {
+        if i != me && i != k {
+            t.m.players[i].pos = Vec2::new(dir * 30.0 + (i % 11) as f32, 30.0);
+        }
+    }
+    t.m.players[k].pos = Vec2::new(-dir * 50.0, 0.0);
+    t.m.players[me].pos = Vec2::new(-dir * 32.0, 3.0);
+    t.m.players[me].facing = if dir > 0.0 { std::f32::consts::PI } else { 0.0 };
+    t.m.ball.place(t.m.players[me].foot_point());
+    t.m.ball.last_touch = Some(me);
+    t.m.ball.last_touch_team = 0;
+    t.m.controllers[0].active = Some(me);
+    t.run(0.3, Vec2::ZERO);
+    // Rückpass zum Torwart (Stick zum eigenen Tor)
+    t.press(B_PASS, 0.15, Vec2::new(-dir, 0.0));
+    t.run(3.0, Vec2::ZERO);
+    println!("Rückpass: Besitzer {:?} (Torwart {k}), aktiv {:?}", t.m.ball.owner, t.m.controllers[0].active);
+    assert_eq!(t.m.ball.owner, Some(k), "Torwart nimmt den Ball an");
+    assert_eq!(t.m.controllers[0].active, Some(k), "Mensch steuert den Torwart");
+    // Torwart spielt selbst ab: Pass nach vorn
+    let before = t.m.ball.xy();
+    t.press(B_PASS, 0.3, Vec2::new(dir, 0.2));
+    t.run(1.0, Vec2::ZERO);
+    println!("Torwart-Pass: Ball {:?} → {:?}", before, t.m.ball.xy());
+    assert!(t.m.ball.xy().distance(before) > 5.0, "Torwart spielt den Ball");
+    assert_ne!(t.m.controllers[0].active, Some(k), "danach wieder Feldspieler");
+}

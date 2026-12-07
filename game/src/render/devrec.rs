@@ -59,6 +59,10 @@ fn setup_scene(m: &mut crate::sim::Match, scene: &str) {
             m.phase = Phase::Play;
             m.set_piece(SetPieceKind::FreeKick, 0, Vec2::new(dir * 30.0, -4.0));
         }
+        "freekick_far" => {
+            m.phase = Phase::Play;
+            m.set_piece(SetPieceKind::FreeKick, 0, Vec2::new(-dir * 5.0, 12.0));
+        }
         "corner" => {
             m.phase = Phase::Play;
             m.set_piece(SetPieceKind::Corner, 0, Vec2::new(dir * 52.5, 34.0));

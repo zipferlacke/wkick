@@ -147,11 +147,13 @@ impl Match {
         let p = self.players[i].clone();
         let team = p.team;
         let from = if matches!(req.kind, KickKind::Throw) {
-            // Ball über dem Kopf kann hinter der Linie sein – geworfen wird auf der Linie
+            // Abwurfpunkt: über dem Kopf, leicht vor der Stirn – aber auf/innerhalb der Linie
+            let rel = p.pos + p.facing_dir() * 0.25;
+            self.throw_anim = Some((i, 0.45));
             Vec3::new(
-                self.ball.pos.x.clamp(-HALF_L + 0.05, HALF_L - 0.05),
-                self.ball.pos.y.clamp(-HALF_W + 0.05, HALF_W - 0.05),
-                2.0,
+                rel.x.clamp(-HALF_L + 0.05, HALF_L - 0.05),
+                rel.y.clamp(-HALF_W + 0.05, HALF_W - 0.05),
+                p.height + 0.15,
             )
         } else if matches!(req.kind, KickKind::GkThrow | KickKind::GkPunt) {
             Vec3::new(p.pos.x, p.pos.y, 1.0) + (p.facing_dir() * 0.4).extend(0.0)

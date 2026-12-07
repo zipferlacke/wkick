@@ -221,7 +221,10 @@ impl Match {
             .map(|a| {
                 self.players[a].on_pitch
                     && self.players[a].team == team
-                    && (!self.players[a].is_gk || sp_taker == Some(a))
+                    && (!self.players[a].is_gk
+                        || sp_taker == Some(a)
+                        || self.ball.owner == Some(a)
+                        || self.pass_target == Some(a))
             })
             .unwrap_or(false);
         if !act_ok {

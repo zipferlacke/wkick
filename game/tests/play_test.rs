@@ -395,3 +395,56 @@ fn every_action_executes() {
     }
     assert!(fails.is_empty(), "{} Aktionen nicht ausgeführt", fails.len());
 }
+
+/// Allein mit Sprint geradeaus aufs Tor: Die Abwehr muss das meist stoppen (nicht über den ganzen Platz).
+#[test]
+fn solo_sprint_gets_stopped() {
+    let mut dists = vec![];
+    for seed in 0..12u64 {
+        let cfg = MatchConfig {
+            home: common::team_pub("Heim", 78),
+            away: common::team_pub("Gast", 78),
+            rules: Rules::default(),
+            weather: WeatherConfig::default(),
+            seed,
+            difficulty: 0.5,
+            controllers: vec![ControllerAssign { slot: 0, team: 0, assist: Some("semi".into()), hold_ball: None, ball_mode: Some("leave".into()) }],
+        };
+        let mut m = Match::new(cfg);
+        m.phase = Phase::Play;
+        let dir = m.teams[0].dir;
+        let me = m.teams[0].lineup[6].unwrap();
+        // Gegner stehen in ihrer Grundordnung
+        for _ in 0..30 { m.step(DT); }
+        m.players[me].pos = Vec2::new(-dir * 10.0, (seed as f32 - 6.0) * 3.0);
+        m.players[me].facing = if dir > 0.0 { 0.0 } else { std::f32::consts::PI };
+        m.ball.place(m.players[me].foot_point());
+        m.ball.last_touch = Some(me);
+        m.ball.last_touch_team = 0;
+        m.controllers[0].active = Some(me);
+        let start = m.players[me].pos.x;
+        let mut lost_at = None;
+        for _ in 0..(12.0 / DT) as usize {
+            let pad = Pad { mv: Vec2::new(dir, 0.0), held: 1 << B_SPRINT, presses: [0; N_BTN], aim: Vec2::ZERO };
+            m.set_pad(0, pad);
+            m.step(DT);
+            if seed == 0 && m.tick % 15 == 0 {
+                let p = &m.players[me];
+                let opp: Vec<String> = m.on_pitch(1).into_iter().filter(|&j| m.players[j].pos.distance(p.pos) < 4.0).map(|j| format!("{j}:{:.1}m {:?} v{:.1}", m.players[j].pos.distance(p.pos), m.players[j].state, m.players[j].vel.length())).collect();
+                println!("  x {:.1} v {:.1} ball {:.2} ahead own {:?} | {}", p.pos.x, p.vel.length(), m.ball.xy().distance(p.pos), m.ball.owner, opp.join(", "));
+            }
+            let gone = m.ball.last_touch.map(|l| m.players[l].team != 0).unwrap_or(false) || !matches!(m.phase, Phase::Play);
+            if gone {
+                if seed < 3 {
+                    println!("  Ende: Phase {:?} letzte Ereignisse {:?}", m.phase.code(), m.events.iter().rev().take(4).map(|e| serde_json::to_string(e).unwrap()).collect::<Vec<_>>());
+                }
+                lost_at = Some((m.players[me].pos.x - start) * dir);
+                break;
+            }
+        }
+        dists.push(lost_at.unwrap_or(99.0));
+    }
+    let through = dists.iter().filter(|&&d| d > 55.0).count();
+    println!("Solo-Sprint: Strecke bis Ballverlust {:?}, durchgekommen {through}/12", dists.iter().map(|d| *d as i32).collect::<Vec<_>>());
+    assert!(through <= 3, "zu leicht durchzulaufen");
+}

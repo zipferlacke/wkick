@@ -199,6 +199,10 @@ pub struct Match {
     pub sp_aimed: bool,
     /// Kamera beim Standard: andere Ansicht gewählt (hoch ↔ hinter dem Schützen)
     pub sp_view_alt: bool,
+    /// Einwurf-Bewegung läuft (Werfer, Restzeit) – für die Darstellung
+    pub throw_anim: Option<(usize, f32)>,
+    /// Grund für das nächste Foul (Anzeige)
+    pub foul_reason: &'static str,
     /// Mensch hält „Torwart raus“ (Restzeit je Team)
     pub gk_rush: [f32; 2],
     /// Vorteil läuft (Team, Restzeit)
@@ -305,6 +309,8 @@ impl Match {
             gk_hold_t: 0.0,
             sp_aimed: false,
             sp_view_alt: false,
+            throw_anim: None,
+            foul_reason: "",
             gk_rush: [0.0; 2],
             advantage: None,
             stoppage_counter: 0.0,
@@ -500,6 +506,9 @@ impl Match {
         for t in 0..2 {
             self.teams[t].press_call = (self.teams[t].press_call - dt).max(0.0);
             self.gk_rush[t] = (self.gk_rush[t] - dt).max(0.0);
+        }
+        if let Some((i, r)) = self.throw_anim {
+            self.throw_anim = if r - dt > 0.0 { Some((i, r - dt)) } else { None };
         }
 
         match self.phase.clone() {

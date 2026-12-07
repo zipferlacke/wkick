@@ -549,10 +549,11 @@ fn setpiece_cam(m: &Match) -> Option<(Vec3, Vec3, f32)> {
     let low = low_default != m.sp_view_alt;
     let s = w(spot.x, spot.y, 0.0);
     let d3 = w(dir.x, dir.y, 0.0);
+    // Schütze ganz im Bild (unteres Drittel), Blick in Schussrichtung
     if low {
-        Some((s - d3 * 9.5 + Vec3::Y * 3.6, s + d3 * 20.0 + Vec3::Y * 1.2, 3.0))
+        Some((s - d3 * 10.5 + Vec3::Y * 3.6, s + d3 * 12.0 + Vec3::Y * 0.4, 3.0))
     } else {
-        Some((s - d3 * 15.0 + Vec3::Y * 12.0, s + d3 * 28.0, 3.0))
+        Some((s - d3 * 17.0 + Vec3::Y * 11.0, s + d3 * 15.0, 3.0))
     }
 }
 

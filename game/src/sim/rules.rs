@@ -167,9 +167,11 @@ impl Match {
         self.players[t].state = PState::Tackle { t: 0.45 };
         let tp = self.players[t].clone();
         let leg = tp.pos + tp.facing_dir() * 0.75;
+        // Ball in Reichweite des Ausfallschritts: Kontakt entscheidet sich in touches() – kein Foul
         let ball_reach = leg.distance(self.ball.xy()) < 0.65 && self.ball.pos.z < 0.6;
-        if ball_reach {
-            return; // Ballkontakt passiert in touches()
+        let lunge_reach = to_ball.length() < 1.8 && self.ball.pos.z < 0.6;
+        if ball_reach || lunge_reach {
+            return;
         }
         // Gegner im Weg, Ball nicht erreichbar → Foul möglich
         let victim = self
@@ -186,14 +188,16 @@ impl Match {
         if let Some(o) = victim {
             let op = self.players[o].clone();
             let behind = clamp01((tp.pos - op.pos).normalize_or_zero().dot(op.facing_dir()) * -1.0);
-            let p_foul = (0.25
-                + behind * 0.45
-                + tp.sk.aggression * 0.15
-                + (1.0 - tp.sk.tackling) * 0.2
-                + (1.0 - self.env.surface_at(tp.pos).grip) * 0.3)
-                .clamp(0.05, 0.9);
+            // nur den Gegner getroffen: von hinten fast immer Foul, von vorn/seitlich selten
+            let p_foul = (0.08
+                + behind * 0.55
+                + tp.sk.aggression * 0.08
+                + (1.0 - tp.sk.tackling) * 0.1
+                + (1.0 - self.env.surface_at(tp.pos).grip) * 0.2)
+                .clamp(0.03, 0.9);
             if self.rng.chance(p_foul) {
                 let sev = 0.15 + behind * 0.35 + tp.sk.aggression * 0.2 + self.rng.f32() * 0.25;
+                self.foul_reason = if behind > 0.5 { "von hinten in die Beine" } else { "Gegner statt Ball getroffen" };
                 self.foul(t, o, sev);
             }
         }
@@ -260,6 +264,7 @@ impl Match {
                             + speed * 0.02
                             + self.rng.f32() * 0.2
                             + if won { -0.25 } else { 0.0 };
+                        self.foul_reason = if behind > 0.5 { "Grätsche von hinten" } else if won { "Grätsche – Gegner nach dem Ball getroffen" } else { "Grätsche – Ball verfehlt" };
                         self.foul(s, o, sev.clamp(0.1, 1.0));
                         // Grätsche zu Ende
                         self.players[s].state = PState::Fallen { t: 0.5 };
@@ -298,6 +303,7 @@ impl Match {
                     .rng
                     .chance(0.08 * self.players[other].sk.aggression * impact.min(3.0))
                 {
+                    self.foul_reason = "Rempler";
                     self.foul(other, carrier, 0.2);
                 }
             }
@@ -315,6 +321,11 @@ impl Match {
         }
         if !self.rules.fouls {
             return;
+        }
+        let reason = std::mem::replace(&mut self.foul_reason, "");
+        if !reason.is_empty() {
+            let n = self.players[offender].name.clone();
+            self.event(GameEvent::Message { text: format!("Foul {n}: {reason}") });
         }
         self.players[offender].fouls += 1;
         self.teams[ot as usize].stats.fouls += 1;

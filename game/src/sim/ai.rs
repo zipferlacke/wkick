@@ -120,7 +120,11 @@ impl Match {
                 .collect();
 
             for &i in &mates {
-                if humans.contains(&i) && !self.players[i].is_gk {
+                if humans.contains(&i)
+                    && (!self.players[i].is_gk
+                        || self.ball.owner == Some(i)
+                        || (self.pass_target == Some(i) && self.ball.owner.is_none()))
+                {
                     continue;
                 }
                 if !self.players[i].can_act()
@@ -183,16 +187,20 @@ impl Match {
                     if let Some(o) = self.ball.owner {
                         let op = &self.players[o];
                         let own = self.own_goal(team);
-                        let goal_side = op.pos + (own - op.pos).normalize_or_zero() * 1.0;
                         let d = p.pos.distance(op.pos);
-                        target = if d > 3.0 {
-                            goal_side.lerp(op.pos, 0.4)
+                        // dahin laufen, wo der Ballführende gleich ist (sonst läuft man ihm nur hinterher)
+                        let lead = (d / 7.5).clamp(0.0, 1.4);
+                        let fut = op.pos + op.vel * lead;
+                        let goal_side = fut + (own - fut).normalize_or_zero() * 1.2;
+                        target = if d > 2.2 {
+                            goal_side
                         } else {
                             self.ball.xy()
                         };
-                        sprint = d > 2.5 || tac.pressing > 0.5;
-                        // Zweikampf suchen
-                        let rate = (0.6 + tac.pressing * 1.2 + diff * 0.8)
+                        sprint = d > 2.0 || tac.pressing > 0.5 || op.vel.length() > 5.0;
+                        // Zweikampf suchen – öfter, wenn man vor ihm steht (Ball kommt auf einen zu)
+                        let in_front = (p.pos - op.pos).normalize_or_zero().dot(op.vel.normalize_or_zero()) > 0.3;
+                        let rate = (0.6 + tac.pressing * 1.2 + diff * 0.8 + if in_front { 2.0 } else { 0.0 })
                             * if self.advantage.is_some() { 0.0 } else { 1.0 };
                         if d < 1.35 && self.rng.chance(dt * rate) {
                             let wet_slide = self.env.wetness * 0.3;
