@@ -29,10 +29,14 @@ const flow = {
 
 const devName = (id) => (id ? input.list().find((d) => d.id === id)?.name || deviceName(id) : 'Computer');
 
-/** Geräte in Reihenfolge: erster Controller zuerst */
+/** Reihenfolge der Spieler (1., 2., …) – der 1. ist der „erste Controller“, der die Menüs bestätigt */
+const order = [];
 function orderedDevices() {
   const list = input.list().map((d) => d.id);
-  return [control.lead, ...list.filter((d) => d !== control.lead)].filter((d) => d && list.includes(d));
+  if (control.lead && !order.includes(control.lead)) order.unshift(control.lead);
+  for (const d of list) if (!order.includes(d)) order.push(d);
+  const lead = control.lead && list.includes(control.lead) ? [control.lead] : [];
+  return [...lead, ...order.filter((d) => list.includes(d) && !lead.includes(d))];
 }
 
 function setupOwners() {
@@ -52,18 +56,25 @@ const ownerNames = (s) => control.owners[s].map(devName).join(' + ');
 
 // ------------------------------------------------------------------ 1. Seiten
 
-// Tastaturen erscheinen erst, wenn sie benutzt oder hinzugefügt werden; Controller sobald verbunden.
+// Mitspieler kommen nur bewusst dazu: Tastaturen über „Spieler hinzufügen“,
+// Controller zusätzlich mit Bestätigen (A / ✕). Versehentliche Pfeiltasten fügen niemanden hinzu.
 const joined = new Set();
 function visibleDevices() {
-  return orderedDevices().filter((d) => d === control.lead || d.startsWith('gp') || joined.has(d) || (deviceSide.get(d) ?? 0) !== 0);
+  return orderedDevices().filter((d) => d === control.lead || joined.has(d) || (deviceSide.get(d) ?? 0) !== 0);
 }
 const devIcon = (id) => (id.startsWith('kb') ? 'keyboard' : 'sports_esports');
 
-function deviceRow(id) {
+function deviceRow(id, i, n) {
   const s = deviceSide.get(id) ?? 0;
-  return html`<div class="device-row" data-dev="${id}" data-key="dev-${id}">
-    <span class="dev pos${s} ${id === control.lead ? 'lead' : ''}">
-      <span class="msr">${devIcon(id)}</span> ${devName(id)}${id === control.lead ? raw(' <small>1.</small>') : ''}</span></div>`;
+  const lead = id === control.lead;
+  return html`<div class="device-row" data-dev="${id}" data-key="dev-${id}" data-nav tabindex="0">
+    <b class="dev-nr ${lead ? 'lead' : ''}" title="${lead ? 'Erster Controller – bestätigt die Menüs' : ''}">${i + 1}.</b>
+    <span class="dev-track"><span class="dev pos${s}"><span class="msr">${devIcon(id)}</span> ${devName(id)}</span></span>
+    <span class="dev-tools">
+      <button class="icon-btn" tabindex="-1" data-move="-1" title="nach oben" ${i === 0 ? 'disabled' : ''}><span class="msr">arrow_upward</span></button>
+      <button class="icon-btn" tabindex="-1" data-move="1" title="nach unten" ${i === n - 1 ? 'disabled' : ''}><span class="msr">arrow_downward</span></button>
+      <button class="icon-btn" tabindex="-1" data-remove title="entfernen" ${lead ? 'disabled' : ''}><span class="msr">close</span></button>
+    </span></div>`;
 }
 
 register('classic-sides', {
@@ -71,23 +82,25 @@ register('classic-sides', {
     if (!deviceSide.has(control.lead)) deviceSide.set(control.lead, -1);
     const devs = visibleDevices();
     const kbFree = ['kb1', 'kb2'].filter((k) => !devs.includes(k));
+    const padsFree = input.list().map((d) => d.id).filter((d) => d.startsWith('gp') && !devs.includes(d));
     return html`<h2><span class="msr">sports_esports</span> Wer spielt auf welcher Seite?</h2>
       <p class="hint">Jeder schiebt sein Gerät mit links / rechts auf eine Seite. Eine leere Seite spielt der Computer –
         <b>allein</b> einfach auf „Heim“ lassen und weiter. Zwei Geräte auf einer Seite spielen zusammen.
-        Weiter mit Bestätigen am <b>ersten Controller</b> (${devName(control.lead)}).</p>
+        Nr. 1 ist der <b>erste Controller</b> (${devName(control.lead)}) und bestätigt die Menüs.</p>
       <div class="sides card">
-        <div class="sides-head"><span><span class="msr">home</span> Heim</span><span>–</span><span><span class="msr">flight</span> Gast</span></div>
-        <div class="device-list">${devs.map((id) => raw(deviceRow(id)))}</div>
+        <div class="sides-head"><span></span><span><span class="msr">home</span> Heim</span><span>–</span><span><span class="msr">flight</span> Gast</span><span></span></div>
+        <div class="device-list">${devs.map((id, i) => raw(deviceRow(id, i, devs.length)))}</div>
       </div>
       <div class="sides-summary">${raw(summary())}</div>
-      <details class="card add-device" data-key="add-dev">
-        <summary><span class="msr">add_circle</span> Spieler hinzufügen</summary>
+      <details class="card add-device" data-key="add-dev" ${padsFree.length && !devs.some((d) => d.startsWith('gp')) ? 'open' : ''}>
+        <summary data-nav data-key="add-sum"><span class="msr">add_circle</span> Spieler hinzufügen</summary>
         <div class="add-grid">
           <div>
             <h4><span class="msr">sports_esports</span> Controller</h4>
-            <p class="hint"><b>USB:</b> einstecken. <b>Bluetooth:</b> zuerst in den System-Einstellungen koppeln
+            ${padsFree.map((d) => raw(html`<button class="button" data-shape="full" data-join="${d}" data-key="join-${d}"><span class="msr">person_add</span> ${devName(d)}</button>`))}
+            <p class="hint"><b>Am Controller Bestätigen drücken</b> (A / ✕) – schon ist er dabei.</p>
+            <p class="hint">Neuer Controller? <b>USB:</b> einstecken. <b>Bluetooth:</b> zuerst in den System-Einstellungen koppeln
               (Xbox: Pair-Taste oben halten · PlayStation: PS + Share halten · Switch Pro: Sync-Taste).</p>
-            <p class="hint">Danach <b>eine Taste am Controller drücken</b> – er erscheint oben automatisch.</p>
             <p class="waiting"><span class="msr">bluetooth_searching</span> Warte auf Controller …</p>
           </div>
           <div>
@@ -100,38 +113,49 @@ register('classic-sides', {
       <div class="wk-row">
         <button class="button hightlight" data-next autofocus>Weiter <span class="glyph-slot" data-act="confirm" data-for="lead"></span></button>
       </div>
-      ${raw(legend([['back', 'Zurück', 'data-back'], ['nav', 'Eigenes Gerät verschieben']]))}`;
+      ${raw(legend([['back', 'Zurück', 'data-back'], ['nav', 'Eigenes Gerät verschieben'], ['tabPrev', 'Reihenfolge ↑'], ['tabNext', 'Reihenfolge ↓'], ['x', 'Entfernen']]))}
+      <p class="hint center">Mitspieler: Zurück am eigenen Gerät = aussteigen. Reihenfolge und Entfernen macht Nr. 1 (Zeile auswählen) – oder mit der Maus.</p>`;
   },
   mount(el) {
     el.querySelector('.device-list').addEventListener('click', (e) => {
       const r = e.target.closest('[data-dev]');
       if (!r) return;
-      const rect = r.getBoundingClientRect();
-      stepDevice(r.dataset.dev, e.clientX < rect.left + rect.width / 2 ? -1 : 1);
+      const id = r.dataset.dev;
+      const mv = e.target.closest('[data-move]');
+      if (mv) return moveOrder(id, Number(mv.dataset.move));
+      if (e.target.closest('[data-remove]')) return removeDevice(id);
+      const tr = r.querySelector('.dev-track').getBoundingClientRect();
+      if (e.clientX < tr.left || e.clientX > tr.right) return;
+      const third = (e.clientX - tr.left) / tr.width;
+      stepDevice(id, third < 1 / 3 ? -1 : third > 2 / 3 ? 1 : -(deviceSide.get(id) ?? 0));
     });
-    el.querySelectorAll('[data-join]').forEach((b) => b.addEventListener('click', () => {
-      joined.add(b.dataset.join);
-      rerender();
-    }));
+    el.querySelectorAll('[data-join]').forEach((b) => b.addEventListener('click', () => joinDevice(b.dataset.join)));
     el.querySelector('[data-back]')?.addEventListener('click', () => back());
     el.querySelector('[data-next]').addEventListener('click', nextFromSides);
-    this._n = visibleDevices().join();
+    const sig = () => visibleDevices().join() + '|' + input.list().length;
+    this._n = sig();
     this._devTimer = setInterval(() => {
-      const n = visibleDevices().join();
+      const n = sig();
       if (n !== this._n) { this._n = n; rerender(); }
     }, 500);
   },
   unmount() { clearInterval(this._devTimer); },
-  // Jedes Gerät bewegt nur sich selbst; Bestätigen/Zurück nur der erste Controller
   onNav({ dir, device }) {
-    if (device && device !== 'mouse' && !visibleDevices().includes(device)) {
-      joined.add(device); // unbekanntes Gerät meldet sich → anzeigen
-      this._n = visibleDevices().join();
-      rerender();
-      if (dir !== 'left' && dir !== 'right') return true;
+    if (!device || device === 'mouse') return false;
+    const visible = visibleDevices().includes(device);
+    // nicht dabei: nur ein Controller mit Bestätigen kommt dazu – alles andere wird ignoriert
+    if (!visible) {
+      if (dir === 'confirm' && device.startsWith('gp')) joinDevice(device);
+      return true;
     }
     if (dir === 'left' || dir === 'right') { stepDevice(device, dir === 'left' ? -1 : 1); return true; }
-    if (device !== control.lead) return true;
+    if (device !== control.lead) {
+      if (dir === 'back') removeDevice(device); // Mitspieler steigt aus
+      return true;
+    }
+    const row = document.activeElement?.closest?.('.screen--classic-sides [data-dev]');
+    if (dir === 'tabPrev' || dir === 'tabNext') { if (row) moveOrder(row.dataset.dev, dir === 'tabPrev' ? -1 : 1); return true; }
+    if (dir === 'x') { if (row) removeDevice(row.dataset.dev); return true; }
     if (dir === 'confirm') {
       const f = document.activeElement;
       if (f?.matches?.('[data-join], summary')) { f.click(); return true; }
@@ -139,10 +163,43 @@ register('classic-sides', {
       return true;
     }
     if (dir === 'back') { back(); return true; }
-    if (dir === 'up' || dir === 'down') return false; // normale Fokus-Navigation (Hinzufügen-Bereich)
+    if (dir === 'up' || dir === 'down') return false; // Fokus: Zeilen, Hinzufügen, Weiter
     return true;
   },
 });
+
+function joinDevice(id) {
+  joined.add(id);
+  const k = order.indexOf(id);
+  if (k >= 0) order.splice(k, 1);
+  order.push(id); // neue Mitspieler hinten anstellen
+  if (!deviceSide.has(id)) deviceSide.set(id, 0);
+  rerender();
+  banner(`${devName(id)} ist dabei – mit links / rechts eine Seite wählen.`, 'success', 2200);
+}
+
+function removeDevice(id) {
+  if (id === control.lead) { banner('Nr. 1 kann nicht entfernt werden – erst einen anderen nach oben schieben.', 'warning'); return; }
+  joined.delete(id);
+  deviceSide.set(id, 0);
+  const focusNext = document.activeElement?.closest?.('[data-dev]');
+  rerender().then(() => { if (focusNext) document.querySelector('.screen--classic-sides .device-row')?.focus(); });
+}
+
+/** Reihenfolge ändern; wer oben steht, ist der erste Controller */
+function moveOrder(id, d) {
+  const vis = visibleDevices();
+  const i = vis.indexOf(id), j = i + d;
+  if (i < 0 || j < 0 || j >= vis.length) return;
+  [vis[i], vis[j]] = [vis[j], vis[i]];
+  const rest = order.filter((x) => !vis.includes(x));
+  order.splice(0, order.length, ...vis, ...rest);
+  if (vis[0] !== control.lead) {
+    joined.add(control.lead);
+    control.lead = vis[0];
+  }
+  rerender().then(() => document.querySelector(`.screen--classic-sides [data-dev="${CSS.escape(id)}"]`)?.focus());
+}
 
 function summary() {
   const on = (v) => orderedDevices().filter((d) => deviceSide.get(d) === v);
@@ -786,6 +843,7 @@ function kickoff() {
 /** vom Hauptmenü: Klassisch starten */
 export function startClassic(leadDevice) {
   control.lead = leadDevice;
+  { const k = order.indexOf(leadDevice); if (k >= 0) order.splice(k, 1); order.unshift(leadDevice); }
   control.owners = [[], []];
   if (![...deviceSide.values()].some((v) => v !== 0)) deviceSide.set(leadDevice, -1);
   show('classic-sides');

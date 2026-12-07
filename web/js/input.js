@@ -157,17 +157,17 @@ export class Input extends EventTarget {
     let dev = null;
     for (const id of ['kb1', 'kb2']) {
       const b = this.bindings[id];
-      const m = { [b.up]: 'up', [b.down]: 'down', [b.left]: 'left', [b.right]: 'right', [b.pass]: 'confirm', [b.lob]: 'back', [b.switch]: 'tabPrev', [b.finesse]: 'tabNext' };
+      const m = { [b.up]: 'up', [b.down]: 'down', [b.left]: 'left', [b.right]: 'right', [b.pass]: 'confirm', [b.lob]: 'back', [b.shoot]: 'x', [b.through]: 'y', [b.switch]: 'tabPrev', [b.finesse]: 'tabNext' };
       if (m[e.code]) { nav = m[e.code]; dev = id; break; }
     }
     if (!nav && NUMPAD_ALT[e.code]) {
-      nav = { pass: 'confirm', lob: 'back', switch: 'tabPrev', finesse: 'tabNext' }[NUMPAD_ALT[e.code]] || null;
+      nav = { pass: 'confirm', lob: 'back', shoot: 'x', through: 'y', switch: 'tabPrev', finesse: 'tabNext' }[NUMPAD_ALT[e.code]] || null;
       if (nav) dev = 'kb2';
     }
     // Pfeile gehören zu Tastatur 2, Buchstaben nicht beim Tippen
     if (typing && dev && !e.code.startsWith('Arrow') && !e.code.startsWith('Numpad')) { nav = null; dev = null; }
     // allgemeine Tasten: gehören zur zuletzt benutzten Tastatur
-    const generic = { Enter: 'confirm', NumpadEnter: 'confirm', Escape: 'back' };
+    const generic = { Enter: 'confirm', NumpadEnter: 'confirm', Escape: 'back', Delete: 'x' };
     if (!typing) Object.assign(generic, { Space: 'confirm', Backspace: 'back' });
     if (!nav && generic[e.code]) { nav = generic[e.code]; dev = this.lastKb || 'kb1'; }
     if (typing && (nav === 'left' || nav === 'right')) nav = null; // Cursor im Textfeld
@@ -244,7 +244,7 @@ export class Input extends EventTarget {
       const rx = gp.axes[2] || 0, ry = -(gp.axes[3] || 0);
       if (Math.hypot(rx, ry) > 0.6) { x = rx; y = ry; }
     }
-    const dirs = { up: y > 0.6, down: y < -0.6, left: x < -0.6, right: x > 0.6, confirm: btn(0), back: btn(1), tabPrev: btn(4), tabNext: btn(5) };
+    const dirs = { up: y > 0.6, down: y < -0.6, left: x < -0.6, right: x > 0.6, confirm: btn(0), back: btn(1), x: btn(2), y: btn(3), tabPrev: btn(4), tabNext: btn(5) };
     for (const [dir, on] of Object.entries(dirs)) {
       const key = id + dir;
       const st = this.navRepeat.get(key);

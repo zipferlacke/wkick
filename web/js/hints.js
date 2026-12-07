@@ -85,7 +85,7 @@ export function keyButton(action, label, { side = 'lead', attrs = '', cls = '' }
  */
 export function legend(items, side = 'lead') {
   const buttons = items.filter(([a]) => a === 'back').map(([a, l, attrs]) => keyButton(a, l, { side, attrs }));
-  const hints = items.filter(([a]) => a === 'nav' || a === 'confirm').map(([a, l]) => hint(a, l, { side, button: false }));
+  const hints = items.filter(([a]) => a !== 'back').map(([a, l]) => hint(a, l, { side, button: false }));
   return `<div class="legend" data-side-legend="${side}">` +
     (buttons.length ? `<div class="legend-btns">${buttons.join('')}</div>` : '') +
     (hints.length ? `<div class="legend-hints">${hints.join('')}</div>` : '') + '</div>';
