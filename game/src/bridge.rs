@@ -31,6 +31,7 @@ pub struct BridgeState {
     pub ctl_screen: Vec<f32>,
     /// Render-Auflösung (Anteil der Fenstergröße), None = 100 %
     pub render_scale: Option<f32>,
+    pub crowd_level: f32,
     pub cmds: Vec<BridgeCmd>,
     pub pads: HashMap<u8, Pad>,
     pub hud: String,
@@ -216,6 +217,12 @@ pub fn preview_view(yaw: f32, zoom: bool) {
         b.preview_yaw = yaw;
         b.preview_zoom = zoom;
     });
+}
+
+/// Stimmung im Stadion 0..1 (für den Ton: Publikum lauter/leiser)
+#[wasm_bindgen]
+pub fn crowd_level() -> f32 {
+    with(|b| b.crowd_level)
 }
 
 /// Render-Auflösung 0.4 … 1.0 (weniger Pixel = schneller)

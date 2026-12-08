@@ -257,10 +257,22 @@ function frame() {
   const snap = match.mode === 'guest' ? s?.lastSnap : match.lastSnap;
   if (snap && snap.length >= 24) {
     hud.drawRadar(snap, hud.snapControllers(snap));
-    // Publikum lauter, wenn der Ball nahe am Tor ist
+    // Publikum: Stimmung aus der Spielsituation (Torgefahr, Standards, Tore, ruhige Phasen)
     const bx = Math.abs(snap[12]);
-    audio.crowdLevel(Math.max(0, (bx - 25) / 28), RAIN[match.cfg.weather?.kind] ? match.cfg.weather.intensity * RAIN[match.cfg.weather.kind] : 0);
+    const mood = engine.crowdLevel() ?? Math.max(0, (bx - 25) / 28);
+    audio.crowdLevel(mood, RAIN[match.cfg.weather?.kind] ? match.cfg.weather.intensity * RAIN[match.cfg.weather.kind] : 0);
+    crowdChants(mood);
   }
 }
 
 requestAnimationFrame(frame);
+
+/** Gesänge: bei anhaltend guter Stimmung immer wieder, in ruhigen Phasen ab und zu zum Anfeuern */
+let chantHigh = 0, chantNext = 0;
+function crowdChants(mood) {
+  const now = performance.now() / 1000;
+  chantHigh = mood > 0.6 ? chantHigh + 1 / 60 : 0;
+  if (now < chantNext) return;
+  if (chantHigh > 4) { audio.chant(0.6 + mood * 0.5); chantNext = now + 12 + Math.random() * 8; }
+  else if (mood < 0.15 && Math.random() < 0.002) { audio.chant(0.5); chantNext = now + 25; }
+}

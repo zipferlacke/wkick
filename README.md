@@ -32,6 +32,11 @@ scripts/     build-web.sh, build-desktop.sh, serve.sh, gen_sample_data.py
 Fehlt `web/pkg`, laufen die Menüs trotzdem, nur ohne 3D.
 
 
+
+### Stadion und Publikum
+Geschlossene Unterrang-Schüssel (auch die Ecken), Oberränge auf allen vier Seiten mit Dach, LED-Band zwischen den Rängen. In den offenen Ecken des Oberrangs stehen die Flutlichtmasten, dahinter sieht man die Umgebung (Bäume, Stadt, Hügel). Das Publikum besteht aus einzelnen Fans in den Trikotfarben, mit Gästeblock in der rechten Kurve (`game/src/render/arena.rs`).
+Die Stimmung richtet sich nach dem Spiel: Torgefahr und Standards vor dem Tor machen das Publikum laut (Fans springen auf, Arme hoch), lange ruhige Phasen im Mittelfeld leiser, ein Tor bringt das Stadion zum Beben; bei anhaltend guter Stimmung gibt es Gesänge. Die Choreo wird von der ersten Reihe aus hochgezogen und am Ende wieder nach unten eingerollt.
+
 ### Bewegungen (Gameplay Football)
 Die Spieler bewegen sich mit ~280 echten Fußball-Bewegungen aus **Gameplay Football** (Teil von Google Research Football, gemeinfrei/„Unlicense“): Annahmen, Pässe, Schüsse, Flanken, Drehungen mit und ohne Ball, Antritte, Zweikämpfe, Grätschen, Stolpern. `scripts/assets/gf_anims.py` überträgt sie auf unser Skelett (im `player.glb`) und schreibt `game/src/sim/anims.json` (Laufweg, Drehung, Ballkontakt je Bewegung).
 Wie in PES/Gameplay Football sucht die Simulation für jede Situation die passende Bewegung aus (Tempo, Richtung, Ballposition, Zielrichtung) und lässt den Spieler ihr folgen; der Ball wird genau im Trefferbild gespielt bzw. angenommen (`game/src/sim/act.rs`, `anims.rs`). Zum Prüfen: Aufnahme mit `WKICK_CAM=close` (Kamera nah am Ball).

@@ -3,6 +3,7 @@ let ctx = null;
 let master = null;
 let crowd = null;
 let crowdGain = null;
+let crowdFilter = null;
 let rainGain = null;
 let volume = Number(localStorage.getItem('wkick.volume') ?? 0.7);
 
@@ -118,6 +119,7 @@ export function crowdStart() {
   f.type = 'bandpass'; f.frequency.value = 700; f.Q.value = 0.5;
   crowdGain = ctx.createGain();
   crowdGain.gain.value = 0.05;
+  crowdFilter = f;
   crowd.connect(f).connect(crowdGain).connect(master);
   crowd.start();
   const rain = ctx.createBufferSource();
@@ -131,10 +133,13 @@ export function crowdStart() {
   rain.start();
 }
 
+/** Stimmung 0..1: leise Phasen dumpf und ruhig, Torgefahr laut und hell (aufgeregtes Publikum) */
 export function crowdLevel(level, rain = 0) {
   if (!crowdGain) return;
   const t = ctx.currentTime;
-  crowdGain.gain.setTargetAtTime(0.04 + level * 0.22, t, 0.4);
+  const l = Math.max(0, Math.min(1, level));
+  crowdGain.gain.setTargetAtTime(0.025 + Math.pow(l, 1.3) * 0.3, t, 0.35);
+  if (crowdFilter?.frequency) crowdFilter.frequency.setTargetAtTime(450 + l * 1500, t, 0.5);
   rainGain.gain.setTargetAtTime(rain * 0.08, t, 1.0);
 }
 

@@ -1,6 +1,7 @@
 //! 3D-Darstellung mit Bevy: Stadion, Spieler (prozedurale Modelle + Animation),
 //! Ball, Kamera, Wetter (Regen, Schnee, Nebel, Nacht, Pfützen, Spritzer).
 //! Koordinaten: Simulation (x, y, z-oben) → Bevy (x, z, -y).
+mod arena;
 mod assets;
 #[cfg(not(target_arch = "wasm32"))]
 mod devrec;
@@ -106,6 +107,7 @@ pub fn run(canvas: Option<String>) {
         .add_plugins((
             assets::AssetsPlugin,
             stadium::StadiumPlugin,
+            arena::ArenaPlugin,
             players::PlayersPlugin,
             humans::HumansPlugin,
             atmos::AtmosPlugin,

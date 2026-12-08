@@ -51,6 +51,9 @@ impl Atmos {
 
 #[derive(Component)]
 struct Tifo {
+    center: Vec3,
+    rot: Quat,
+    depth: f32,
     t: f32,
     life: f32,
 }
@@ -96,23 +99,16 @@ struct Streaker {
     caught: bool,
 }
 
-const TILT: f32 = 0.55;
-const DEPTH: f32 = 26.0;
-
-/// Tribüne hinter dem Tor auf Seite `side` (-1 links, +1 rechts): Mitte und Drehung
+/// Kurve hinter dem Tor (Unterrang) auf Seite `side`: Mitte und Drehung (aus dem Stadion-Bau)
 fn end_stand(side: f32) -> (Vec3, Quat) {
-    let off = DEPTH * 0.5 * TILT.cos();
-    let rise = DEPTH * 0.5 * TILT.sin() + 1.5;
-    let yaw = if side < 0.0 { std::f32::consts::FRAC_PI_2 } else { -std::f32::consts::FRAC_PI_2 };
-    (
-        Vec3::new(side * (HALF_L + 8.0 + off), rise, 0.0),
-        Quat::from_rotation_y(yaw) * Quat::from_rotation_x(TILT),
-    )
+    let (c, r, _, _) = super::arena::end_stand(side);
+    (c, r)
 }
+const DEPTH: f32 = super::arena::LOW_ROWS as f32 * super::arena::ROW_D;
 
-/// Seite der Fans eines Teams = hinter dem eigenen Tor (1. Halbzeit)
-fn fan_side(m: &crate::sim::Match, team: u8) -> f32 {
-    m.own_goal(team).x.signum()
+/// Fankurven stehen fest: Heim links (−X), Gästeblock rechts (+X)
+fn fan_side(_m: &crate::sim::Match, team: u8) -> f32 {
+    if team == 0 { -1.0 } else { 1.0 }
 }
 
 fn plan(
@@ -179,12 +175,16 @@ fn plan(
             cull_mode: None,
             ..default()
         });
-        let mesh = meshes.add(Plane3d::default().mesh().size(PITCH_W + 10.0, DEPTH - 2.0).build());
+        // Gästeblock ist nur ein Drittel der Kurve breit
+        let (_, _, width, depth) = super::arena::end_stand(side);
+        let width = if team == 0 { width } else { width * 0.42 };
+        let mesh = meshes.add(Plane3d::default().mesh().size(width, depth - 1.0).build());
         commands.spawn((
             Mesh3d(mesh),
             MeshMaterial3d(mat),
-            Transform::from_translation(c + rot * Vec3::Y * 0.6).with_rotation(rot).with_scale(Vec3::new(1.0, 1.0, 0.01)),
-            Tifo { t: 0.0, life: 75.0 },
+            // über den Köpfen gehalten
+            Transform::from_translation(c + rot * Vec3::Y * 1.2).with_rotation(rot).with_scale(Vec3::new(1.0, 1.0, 0.01)),
+            Tifo { t: 0.0, life: 75.0, center: c + rot * Vec3::Y * 1.2, rot, depth: depth - 1.0 },
         ));
     }
 }
@@ -231,10 +231,15 @@ fn tifo_anim(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &mut
     for (e, mut t, mut tf) in &mut q {
         t.t += dt;
         any = true;
-        // von unten nach oben ausrollen, am Ende wieder einrollen
-        let up = (t.t / 3.5).clamp(0.0, 1.0);
-        let down = ((t.life - t.t) / 3.0).clamp(0.0, 1.0);
-        tf.scale.z = (up.min(down)).max(0.01);
+        // von der ersten Reihe nach oben ausrollen, am Ende nach unten wieder einrollen
+        // (unterer Rand bleibt liegen – wie echte Blockfahnen)
+        let up = (t.t / 4.0).clamp(0.0, 1.0);
+        let down = ((t.life - t.t) / 6.0).clamp(0.0, 1.0);
+        let k = smooth01(up.min(down)).max(0.01);
+        tf.scale.z = k;
+        // Plane-Ursprung = Mitte; unteren Rand (lokal +Z = vorn/unten) festhalten
+        let front = t.rot * Vec3::Z * (t.depth * 0.5);
+        tf.translation = t.center + front * (1.0 - k);
         if t.t > t.life {
             commands.entity(e).despawn();
         }
@@ -544,4 +549,8 @@ fn streaker(
             s.caught = true;
         }
     }
+}
+
+fn smooth01(x: f32) -> f32 {
+    x * x * (3.0 - 2.0 * x)
 }

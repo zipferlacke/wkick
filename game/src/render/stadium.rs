@@ -377,103 +377,12 @@ fn setup(
         }
     }
 
-    // Tribünen mit Publikum (Punkte-Textur)
-    let crowd = {
-        let (cw, ch) = (256u32, 64u32);
-        let mut d = Vec::with_capacity((cw * ch * 4) as usize);
-        let palette = [
-            [200, 30, 40],
-            [240, 240, 240],
-            [30, 60, 160],
-            [230, 200, 40],
-            [40, 40, 45],
-            [180, 120, 90],
-        ];
-        for y in 0..ch {
-            for x in 0..cw {
-                let seat = (x / 2 + (y / 4) * 7) as u32;
-                let row_gap = y % 4 == 3;
-                let c = if row_gap {
-                    [60, 60, 65]
-                } else {
-                    palette[(hash(seat, y / 4) * 6.0) as usize % 6]
-                };
-                let shade = 0.75 + hash(x, y) * 0.25;
-                d.extend_from_slice(&[
-                    (c[0] as f32 * shade) as u8,
-                    (c[1] as f32 * shade) as u8,
-                    (c[2] as f32 * shade) as u8,
-                    255,
-                ]);
-            }
-        }
-        images.add(rgba_image(cw, ch, d, true))
-    };
-    let stand_mat = mats.add(StandardMaterial {
-        base_color_texture: Some(crowd),
-        perceptual_roughness: 0.9,
-        ..default()
-    });
+    // Tribünen, Dach, Umgebung und Publikum: arena.rs
     let concrete = mats.add(StandardMaterial {
         base_color: Color::srgb(0.45, 0.45, 0.48),
         perceptual_roughness: 0.95,
         ..default()
     });
-    let tilt = 0.55f32;
-    let depth = 26.0;
-    let mut stand = |center: Vec3, length: f32, yaw: f32| {
-        let mut m = Plane3d::default().mesh().size(length, depth).build();
-        if let Some(bevy::render::mesh::VertexAttributeValues::Float32x2(u)) =
-            m.attribute_mut(Mesh::ATTRIBUTE_UV_0)
-        {
-            for uv in u.iter_mut() {
-                uv[0] *= length / 12.0;
-                uv[1] *= depth / 6.0;
-            }
-        }
-        let rot = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(tilt);
-        commands.spawn((
-            Mesh3d(meshes.add(m)),
-            MeshMaterial3d(stand_mat.clone()),
-            Transform::from_translation(center).with_rotation(rot),
-        ));
-        // Rückwand
-        let back = center
-            + Quat::from_rotation_y(yaw)
-                * Vec3::new(
-                    0.0,
-                    depth * 0.5 * tilt.sin() + 3.0,
-                    -depth * 0.5 * tilt.cos() - 0.5,
-                );
-        commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(length, 8.0, 1.0))),
-            MeshMaterial3d(concrete.clone()),
-            Transform::from_translation(back).with_rotation(Quat::from_rotation_y(yaw)),
-        ));
-    };
-    let off = depth * 0.5 * tilt.cos();
-    let rise = depth * 0.5 * tilt.sin() + 1.5;
-    stand(
-        Vec3::new(0.0, rise, -(HALF_W + 7.0 + off)),
-        PITCH_L + 20.0,
-        0.0,
-    );
-    stand(
-        Vec3::new(0.0, rise, HALF_W + 7.0 + off),
-        PITCH_L + 20.0,
-        std::f32::consts::PI,
-    );
-    stand(
-        Vec3::new(-(HALF_L + 8.0 + off), rise, 0.0),
-        PITCH_W + 14.0,
-        std::f32::consts::FRAC_PI_2,
-    );
-    stand(
-        Vec3::new(HALF_L + 8.0 + off, rise, 0.0),
-        PITCH_W + 14.0,
-        -std::f32::consts::FRAC_PI_2,
-    );
-
     // Flutlichtmasten in den Ecken
     let mast = meshes.add(Cylinder::new(0.5, 45.0));
     let lamp = meshes.add(Cuboid::new(6.0, 3.0, 0.6));
