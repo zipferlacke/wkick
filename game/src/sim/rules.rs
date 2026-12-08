@@ -165,6 +165,7 @@ impl Match {
             self.players[t].vel = self.players[t].vel * 0.5 + lunge;
         }
         self.players[t].state = PState::Tackle { t: 0.45 };
+        self.show_act(t, vec!["interfere"], None);
         let tp = self.players[t].clone();
         let leg = tp.pos + tp.facing_dir() * 0.75;
         // Ball in Reichweite des Ausfallschritts: Kontakt entscheidet sich in touches() – kein Foul
@@ -219,6 +220,7 @@ impl Match {
         if self.ball.owner == Some(i) {
             self.ball.owner = None;
         }
+        self.show_act(i, vec!["sliding"], None);
     }
 
     /// Grätschen treffen Gegner: Foul, wenn der Ball nicht zuerst gespielt wurde.
@@ -315,6 +317,7 @@ impl Match {
         let ot = self.players[offender].team;
         let vt = self.players[victim].team;
         self.players[victim].state = PState::Fallen { t: 1.0 + severity };
+        self.show_act(victim, vec!["trip"], Some(if severity > 0.55 { "3" } else { "2" }));
         let was_carrier = self.ball.owner == Some(victim);
         if was_carrier {
             self.ball.owner = None;

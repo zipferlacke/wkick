@@ -649,6 +649,11 @@ pub(crate) fn camera_system(
                     let l = Vec3::new(ball.x * 0.7, 0.0, ball.z * 0.4);
                     (l + Vec3::new(0.0, 42.0, 72.0), l)
                 }
+                // nah am Ball (zum Prüfen der Bewegungen)
+                "close" => {
+                    let l = Vec3::new(ball.x, 0.8, ball.z);
+                    (l + Vec3::new(0.0, 4.0, 9.0), l)
+                }
                 "drone" => {
                     let l = Vec3::new(ball.x, 0.0, ball.z);
                     (l + Vec3::new(0.0, 55.0, 12.0), l)

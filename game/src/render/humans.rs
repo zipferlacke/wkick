@@ -56,6 +56,8 @@ pub struct HumanModel {
     pub scene: Option<Handle<Scene>>,
     pub graph: Option<Handle<AnimationGraph>>,
     pub nodes: Vec<(Clip, AnimationNodeIndex, f32)>, // Clip, Knoten, Dauer
+    /// Bewegungsdatenbank (Gameplay Football): Name → Knoten
+    pub gf: std::collections::HashMap<String, AnimationNodeIndex>,
     pub failed: bool,
     pub kick_contact: f32,
     logged: bool,
@@ -100,13 +102,21 @@ fn prepare_model(
             nodes.push((c, n, dur));
         }
     }
+    let mut gf = std::collections::HashMap::new();
+    for (name, h) in g.named_animations.iter() {
+        if name.starts_with("gf/") {
+            let n = graph.add_clip(h.clone(), 1.0, graph.root);
+            gf.insert(name.to_string(), n);
+        }
+    }
+    model.gf = gf;
     model.kick_contact = 0.75;
     model.nodes = nodes;
     model.graph = Some(graphs.add(graph));
     model.scene = g.default_scene.clone().or_else(|| g.scenes.first().cloned());
     if !model.logged {
         model.logged = true;
-        crate::bridge::log(format!("Spielerfiguren bereit: {} Bewegungen", model.nodes.len()));
+        crate::bridge::log(format!("Spielerfiguren bereit: {} Bewegungen", model.nodes.len() + model.gf.len()));
     }
 }
 
@@ -299,6 +309,9 @@ pub struct HumanAnim {
     last: Option<Clip>,
     oneshot: Option<(Clip, f32)>, // Clip, Restzeit
     phase: f32,
+    /// laufende Bewegung aus der Datenbank (Knoten, Gewicht)
+    act: Option<(AnimationNodeIndex, f32)>,
+    act_id: Option<u16>,
 }
 
 /// Figur als Kind des Spieler-Wurzelknotens anhängen
@@ -568,8 +581,47 @@ fn animate_humans(
         let Some(p) = m.players.get(look.idx) else { continue };
         let speed = p.vel.length();
 
+        // Bewegung aus der Datenbank: Zeit kommt aus der Simulation (Ballkontakt im Trefferbild)
+        let act_node = p.act.and_then(|a| {
+            let info = crate::sim::anims::get(a.id);
+            model.gf.get(&info.name).map(|n| (*n, a.id, a.t.min(info.dur - 0.001)))
+        });
+        if let Some((n, id, t)) = act_node {
+            if ha.act_id != Some(id) {
+                // vorherige Bewegung ausblenden (harter Wechsel ist bei Folgebewegungen kaum sichtbar)
+                if let Some((old, _)) = ha.act {
+                    if old != n {
+                        ap.stop(old);
+                    }
+                }
+                ap.start(n).set_speed(0.0);
+                let w0 = ha.act.map(|a| a.1).unwrap_or(0.0);
+                ha.act = Some((n, w0));
+                ha.act_id = Some(id);
+            }
+            let w = (ha.act.map(|a| a.1).unwrap_or(0.0) + dt / 0.1).min(1.0);
+            ha.act = Some((n, w));
+            if let Some(a) = ap.animation_mut(n) {
+                a.seek_to(t).set_speed(0.0).set_weight(w);
+            }
+        } else if let Some((n, w)) = ha.act {
+            let w = w - dt / 0.15;
+            if w <= 0.0 {
+                ap.stop(n);
+                ha.act = None;
+                ha.act_id = None;
+            } else {
+                ha.act = Some((n, w));
+                if let Some(a) = ap.animation_mut(n) {
+                    a.set_weight(w);
+                }
+            }
+        }
+        let act_w = ha.act.map(|a| a.1).unwrap_or(0.0);
+
         // Einmal-Bewegungen auslösen
         let want_one = match p.state {
+            _ if p.act.is_some() => None,
             // Einwurf: keine Schussbewegung der Beine (Arme macht arm_pose)
             PState::Kicking { .. } if m.throw_anim.map(|t| t.0) == Some(look.idx) => None,
             PState::Kicking { .. } => Some(if p.left_foot { Clip::KickL } else { Clip::KickR }),
@@ -596,7 +648,7 @@ fn animate_humans(
                 ha.oneshot = None;
             } else {
                 ha.oneshot = Some((c, rest.max(0.0)));
-                one_w = smoothstep(0.0, 0.25, rest).max(if want_one == Some(c) { 1.0 } else { 0.0 });
+                one_w = smoothstep(0.0, 0.25, rest).max(if want_one == Some(c) { 1.0 } else { 0.0 }) * (1.0 - act_w);
                 if c == Clip::Jump && matches!(p.state, PState::Celebrate { .. }) && rest <= 0.05 {
                     if let Some((n, _)) = model.node(c) {
                         ap.start(n);
@@ -632,7 +684,7 @@ fn animate_humans(
         for (i, (c, _)) in LOCO.iter().enumerate() {
             let Some((n, d)) = model.node(*c) else { continue };
             if let Some(a) = ap.animation_mut(n) {
-                a.set_weight(weights[i] / loco_w * (1.0 - one_w));
+                a.set_weight(weights[i] / loco_w * (1.0 - one_w) * (1.0 - act_w));
                 if i > 0 && cyc > 0.0 {
                     a.set_speed(d / cyc * tempo);
                 } else {

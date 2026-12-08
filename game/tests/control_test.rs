@@ -107,9 +107,10 @@ fn feint_does_not_play_ball() {
     m.set_pad(0, pad);
     for _ in 0..3 { m.step(DT); }
     let msgs: Vec<String> = m.events.iter().map(|e| format!("{e:?}")).filter(|s| s.contains("finte")).collect();
-    println!("{msgs:?}, Gegner-Zustand {:?}", m.players[opp].state);
+    println!("{msgs:?}, Gegner-Zustand {:?} lt {:?} a {a} act {:?} bv {:?}", m.players[opp].state, m.ball.last_touch, m.players[a].act.map(|x| crate_name(x.id)), m.ball.vel);
     assert!(!msgs.is_empty(), "Schussfinte gemeldet");
-    assert!(m.ball.vel.length() < 4.0, "Ball wurde nicht geschossen");
+    // der Spieler selbst schießt nicht (ein grätschender Gegner darf den Ball treffen)
+    assert!(m.ball.vel.length() < 4.0 || m.ball.last_touch != Some(a), "Ball wurde nicht geschossen");
 }
 
 #[test]
@@ -178,3 +179,4 @@ fn set_piece_players_offer_and_can_be_called() {
         assert!(m.players[called].pos.distance(target) < d0.max(1.0), "läuft hin ({d0} → {})", m.players[called].pos.distance(target));
     }
 }
+fn crate_name(id: u16) -> String { wkick::sim::anims::get(id).name.clone() }

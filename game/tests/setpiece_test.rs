@@ -280,8 +280,13 @@ fn back_pass_to_keeper_human_plays_it() {
     t.run(0.3, Vec2::ZERO);
     // Rückpass zum Torwart (Stick zum eigenen Tor)
     t.press(B_PASS, 0.15, Vec2::new(-dir, 0.0));
-    t.run(3.0, Vec2::ZERO);
-    println!("Rückpass: Besitzer {:?} (Torwart {k}), aktiv {:?}", t.m.ball.owner, t.m.controllers[0].active);
+    for q in 0..180 {
+        t.step(Vec2::ZERO, 0);
+        if std::env::var("BP").is_ok() && q % 6 == 0 {
+            println!("  {q} ball {:?} v {:.1} gk {:?} me {:?} act {:?} tgt {:?}", t.m.ball.pos, t.m.ball.vel.length(), t.m.players[k].pos, t.m.players[me].pos, t.m.players[me].act.map(|a| wkick::sim::anims::get(a.id).name.clone()), t.m.pass_target);
+        }
+    }
+    println!("Rückpass: Besitzer {:?} (Torwart {k}), aktiv {:?} ball {:?} v {:?} held {} gk {:?} lt {:?} act {:?}", t.m.ball.owner, t.m.controllers[0].active, t.m.ball.pos, t.m.ball.vel, t.m.ball.held, t.m.players[k].pos, t.m.ball.last_touch, t.m.players[k].act.map(|a| wkick::sim::anims::get(a.id).name.clone()));
     assert_eq!(t.m.ball.owner, Some(k), "Torwart nimmt den Ball an");
     assert_eq!(t.m.controllers[0].active, Some(k), "Mensch steuert den Torwart");
     // Torwart spielt selbst ab: Pass nach vorn

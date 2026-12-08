@@ -142,6 +142,38 @@ pub enum Intent {
     Leave,
 }
 
+/// Was eine laufende Bewegung (aus der Bewegungsdatenbank) bewirkt
+#[derive(Clone, Copy, Debug)]
+pub enum ActKind {
+    /// Drehung, Antritt, Abbremsen – ohne Ball
+    Move,
+    /// mit Ball am Fuß: Drehung/Mitnahme mit Kontakt
+    Carry,
+    /// Pass/Schuss/Flanke: beim Kontakt wird geschossen
+    Kick(super::kick::KickReq),
+    /// Ballannahme
+    Trap,
+    /// nur Darstellung (Zweikampf, Grätsche, Stolpern, Jubel) – Simulation läuft wie gehabt
+    Show,
+}
+
+/// Laufende Bewegung: Spieler folgt Laufweg und Drehung der Animation, Kontakt zum Trefferzeitpunkt.
+#[derive(Clone, Copy, Debug)]
+pub struct Act {
+    pub id: u16,
+    pub t: f32,
+    pub rate: f32,
+    /// Startpunkt und -ausrichtung der Bewegung
+    pub base: Vec2,
+    pub base_facing: f32,
+    /// Versatz, der bis zum Kontakt eingearbeitet wird (Spieler trifft den Ball genau)
+    pub offset: Vec2,
+    pub kind: ActKind,
+    pub touched: bool,
+    /// Laufweg/Drehung steuern den Spieler (sonst nur Animation)
+    pub driven: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Player {
     pub team: u8,
@@ -187,6 +219,10 @@ pub struct Player {
     /// vorgemerkter Schuss/Pass, wird beim nächsten Ballkontakt ausgeführt (mit Restzeit)
     pub pending: Option<(KickReq, f32)>,
     pub intent: Intent,
+    /// laufende Bewegung aus der Bewegungsdatenbank (PES-artig)
+    pub act: Option<Act>,
+    /// Pause bis zur nächsten Dreh-/Antrittsbewegung (keine Ketten)
+    pub act_cd: f32,
 }
 
 impl Player {
@@ -230,6 +266,8 @@ impl Player {
             run_t: 0.0,
             pending: None,
             intent: Intent::Trap,
+            act: None,
+            act_cd: 0.0,
         }
     }
 
@@ -284,6 +322,7 @@ impl Player {
         let mut event = None;
         let surface = env.surface_at(self.pos);
         self.touch_cd = (self.touch_cd - dt).max(0.0);
+        self.act_cd = (self.act_cd - dt).max(0.0);
         if let Some((_, ttl)) = &mut self.pending {
             *ttl -= dt;
             if *ttl <= 0.0 {
@@ -337,7 +376,11 @@ impl Player {
             }
         }
 
-        if matches!(
+        let driven = self.act.map(|a| a.driven).unwrap_or(false);
+        if driven {
+            // Bewegung aus der Animation: Laufweg/Drehung setzt act_step direkt
+            self.vel = self.want_vel;
+        } else if matches!(
             self.state,
             PState::Normal | PState::Kicking { .. } | PState::Tackle { .. } | PState::Jump { .. }
         ) {

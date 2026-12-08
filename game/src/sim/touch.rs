@@ -39,6 +39,9 @@ impl Match {
     /// desto enger. Fliegt der Ball durch einen schlechten Kontakt zu weit weg, ist er frei.
     fn close_control(&mut self, dt: f32) {
         let Some(i) = self.ball.owner else { return };
+        if self.in_act(i) {
+            return;
+        }
         let p = &self.players[i];
         if !matches!(p.state, PState::Normal) || self.ball.pos.z > 0.3 || self.pass_from.is_some() {
             return;
@@ -178,6 +181,10 @@ impl Match {
         let bxy = bp.truncate();
         let mut cands: Vec<(usize, f32)> = vec![];
         for i in self.all_on_pitch() {
+            // gesteuerte Bewegung: Ballkontakt macht act_step im Trefferbild
+            if self.in_act(i) {
+                continue;
+            }
             let p = &self.players[i];
             // Ballführender mit vorgemerkter Aktion: sofort ausführen, nicht auf den nächsten Kontakt warten
             let owner_act = self.ball.owner == Some(i) && p.pending.is_some();
@@ -460,6 +467,14 @@ impl Match {
 
     /// Schuss/Pass ausführen, wenn der Ball in Reichweite ist – sonst vormerken.
     pub fn act(&mut self, i: usize, req: KickReq) {
+        // läuft schon eine Schussbewegung: nichts Neues
+        if matches!(self.players[i].act, Some(super::player::Act { kind: super::player::ActKind::Kick(_), .. })) {
+            return;
+        }
+        // passende Bewegung aus der Datenbank: Kontakt im Trefferbild
+        if self.start_kick_act(i, req) {
+            return;
+        }
         let p = &self.players[i];
         let owner = self.ball.owner == Some(i);
         let in_reach = (p.foot_point().distance(self.ball.xy()) < FOOT_REACH + 0.1

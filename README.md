@@ -31,6 +31,11 @@ scripts/     build-web.sh, build-desktop.sh, serve.sh, gen_sample_data.py
 
 Fehlt `web/pkg`, laufen die Menüs trotzdem, nur ohne 3D.
 
+
+### Bewegungen (Gameplay Football)
+Die Spieler bewegen sich mit ~280 echten Fußball-Bewegungen aus **Gameplay Football** (Teil von Google Research Football, gemeinfrei/„Unlicense“): Annahmen, Pässe, Schüsse, Flanken, Drehungen mit und ohne Ball, Antritte, Zweikämpfe, Grätschen, Stolpern. `scripts/assets/gf_anims.py` überträgt sie auf unser Skelett (im `player.glb`) und schreibt `game/src/sim/anims.json` (Laufweg, Drehung, Ballkontakt je Bewegung).
+Wie in PES/Gameplay Football sucht die Simulation für jede Situation die passende Bewegung aus (Tempo, Richtung, Ballposition, Zielrichtung) und lässt den Spieler ihr folgen; der Ball wird genau im Trefferbild gespielt bzw. angenommen (`game/src/sim/act.rs`, `anims.rs`). Zum Prüfen: Aufnahme mit `WKICK_CAM=close` (Kamera nah am Ball).
+
 ## Online (PHP-Lobby)
 
 1. Den Ordner `server/` auf einen PHP-Webspace laden (PHP ≥ 7.4 mit `pdo_sqlite`). Der Ordner `server/data/` muss beschreibbar sein.

@@ -1,6 +1,8 @@
 //! Die Spielsimulation. Unabhängig von Bevy – läuft beim Host (bzw. lokal)
 //! und ist komplett testbar.
+pub mod act;
 pub mod ai;
+pub mod anims;
 pub mod ball;
 pub mod control;
 pub mod env;
@@ -203,6 +205,8 @@ pub struct Match {
     pub throw_anim: Option<(usize, f32)>,
     /// Grund für das nächste Foul (Anzeige)
     pub foul_reason: &'static str,
+    /// Entwickler-Zähler (Bewegungen gestartet/getroffen/verfehlt)
+    pub dbg: [u32; 8],
     /// Mensch hält „Torwart raus“ (Restzeit je Team)
     pub gk_rush: [f32; 2],
     /// Vorteil läuft (Team, Restzeit)
@@ -311,6 +315,7 @@ impl Match {
             sp_view_alt: false,
             throw_anim: None,
             foul_reason: "",
+            dbg: [0; 8],
             gk_rush: [0.0; 2],
             advantage: None,
             stoppage_counter: 0.0,
@@ -554,6 +559,7 @@ impl Match {
         }
         self.controllers_step(dt);
         self.ai_step(dt);
+        self.act_step(dt);
         self.players_step(dt, game_dt);
         self.ball_step(dt);
         self.rules_step(dt);

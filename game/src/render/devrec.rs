@@ -93,6 +93,10 @@ fn setup_scene(m: &mut crate::sim::Match, scene: &str) {
 fn rec_input(mut rec: ResMut<Rec>, mut game: ResMut<Game>) {
     let Some(m) = game.m.as_mut() else { return };
     if !rec.started {
+        // WKICK_CAM=tele|behind|…: Kameramodus für die Aufnahme
+        if let Ok(c) = std::env::var("WKICK_CAM") {
+            crate::bridge::set_camera(&c);
+        }
         let scene = rec.scene.clone();
         setup_scene(m, &scene);
         rec.started = true;

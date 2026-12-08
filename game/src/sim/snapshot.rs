@@ -6,7 +6,7 @@ use super::{Match, Phase, SetPieceKind};
 
 const VERSION: f32 = 1.0;
 const HEADER: usize = 24;
-const PER_PLAYER: usize = 12;
+const PER_PLAYER: usize = 13;
 
 impl Match {
     pub fn snapshot(&self) -> Vec<f32> {
@@ -71,6 +71,8 @@ impl Match {
                         0.0
                     },
                 p.anim,
+                // laufende Bewegung (Datenbank): id·4 + Zeit, -1 = keine
+                p.act.map(|a| a.id as f32 * 4.0 + a.t.min(3.99)).unwrap_or(-1.0),
             ]);
         }
         v.push(self.controllers.len() as f32);
@@ -179,6 +181,25 @@ impl Match {
                     self.ball.owner = Some(i);
                 }
                 p.anim = v[o + 11];
+            }
+            if i < self.players.len() {
+                let a = v[o + PER_PLAYER - 1];
+                self.players[i].act = if a < 0.0 {
+                    None
+                } else {
+                    let id = (a / 4.0).floor();
+                    Some(super::player::Act {
+                        id: id as u16,
+                        t: a - id * 4.0,
+                        rate: 1.0,
+                        base: self.players[i].pos,
+                        base_facing: self.players[i].facing,
+                        offset: Vec2::ZERO,
+                        kind: super::player::ActKind::Show,
+                        touched: true,
+                        driven: false,
+                    })
+                };
             }
             o += PER_PLAYER;
         }

@@ -15,7 +15,9 @@ Koordinaten: Meter, Y nach oben, Figur schaut nach +Z, Füße auf y = 0.
 
 Aufruf:  python3 scripts/assets/build_players.py [quellordner]
 """
+import glob
 import gzip
+import re
 import json
 import math
 import os
@@ -849,6 +851,9 @@ p = cmu('013/13_11')
 rots, hips, dt = retarget(p, 200, 330, step=4)
 ANIMS['jump'] = (continuity(rots), hips, dt, False)
 
+# Gameplay Football (gemeinfrei): ~290 Fußball-Bewegungen mit Ballkontakt-Daten
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gf_anims.py')).read())
+
 # ----------------------------------------------------------------------------- glTF schreiben
 
 class Glb:
@@ -944,7 +949,7 @@ for name, (rots, hips, dt, loop) in ANIMS.items():
     n = len(rots)
     tacc = g.add(np.arange(n, dtype=np.float32) * dt, minmax=True)
     samplers, channels = [], []
-    for bi in range(NB):
+    for bi in (NOFINGER if name.startswith('gf/') else range(NB)):
         samplers.append({'input': tacc, 'output': g.add(rots[:, bi].astype(np.float32)), 'interpolation': 'LINEAR'})
         channels.append({'sampler': len(samplers) - 1, 'target': {'node': 2 + bi, 'path': 'rotation'}})
     tr = np.column_stack([HEAD[0, 0] + hips[:, 0], hips[:, 1], HEAD[0, 2] + hips[:, 2]]).astype(np.float32)
@@ -954,7 +959,7 @@ for name, (rots, hips, dt, loop) in ANIMS.items():
 
 doc = {
     'asset': {'version': '2.0', 'generator': 'WKick build_players.py',
-              'copyright': 'Modell: MakeHuman/MPFB2 (CC0). Bewegungen: CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu), BVH: B. Hahne.'},
+              'copyright': 'Modell: MakeHuman/MPFB2 (CC0). Bewegungen: CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu), BVH: B. Hahne; Gameplay Football / Google Research Football (gemeinfrei).'},
     'scene': 0, 'scenes': [{'nodes': [0]}], 'nodes': nodes, 'meshes': meshes, 'skins': skins,
     'materials': materials, 'animations': animations, 'accessors': g.accessors, 'bufferViews': g.views,
     'buffers': [{'byteLength': len(g.bin)}],
