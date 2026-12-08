@@ -247,7 +247,10 @@ impl Match {
                         || (poss.is_none()
                             && self.ball.last_touch_team == team
                             && self.loose_t < 1.0);
-                    target = slot_target(&slot, bx, dir, in_poss, &tac);
+                    // Formation richtet sich am geglätteten Ball aus – wer nah dran ist, am echten
+                    let near_ball = (p.pos.distance(bx) - 8.0).clamp(0.0, 25.0) / 25.0;
+                    let shape_ball = bx.lerp(self.ball_avg, near_ball * 0.8);
+                    target = slot_target(&slot, shape_ball, dir, in_poss, &tac);
                     if in_poss {
                         let base = target;
                         target = self.ai_support_run(i, target, &slot, dt);
@@ -309,8 +312,12 @@ impl Match {
                     }
                 } else if d < 0.4 {
                     0.0
-                } else {
+                } else if pl.sprint {
                     (d * 1.4).min(max)
+                } else {
+                    // wie echte Spieler: kleine Korrekturen gehen, größere traben (nicht ständig sprinten)
+                    let jog = if d < 3.0 { 1.8 + d * 0.5 } else { 5.2 };
+                    (d * 1.2).min(jog).min(max)
                 };
                 pl.want_vel = to.normalize_or_zero() * speed;
                 // wer kaum läuft, schaut zum Ball (Körper offen zum Spiel)

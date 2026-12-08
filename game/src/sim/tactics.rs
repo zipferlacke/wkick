@@ -216,14 +216,21 @@ pub fn slot_target(slot: &Slot, ball: Vec2, dir: f32, in_possession: bool, t: &T
         }
         v = slot.v * (0.85 + t.width * 0.25) + bv * 0.18;
     } else {
-        // kompakt, verschiebt zum Ball
-        u = 0.04 + slot.u * 0.72 + (line - 0.5) * 0.12 + (ment - 0.5) * 0.06;
-        u += (bu - 0.5) * 0.42;
-        v = slot.v * 0.62 + bv * 0.32;
-        if slot.role.defensive() {
-            // Abwehr nicht hinter den Ball zurückfallen lassen, aber auch nicht vor ihn
-            u = u.min(bu - 0.02).max(0.06);
-        }
+        // Gegen den Ball (wie in Gameplay Football): kompakter Block, der als Ganzes mit dem Ball
+        // verschiebt – eine gemeinsame Abwehrkette, Mittelfeld dicht davor, Sturm nicht zu weit weg.
+        let back = (0.13 + (line - 0.5) * 0.12 + (ment - 0.5) * 0.04 + (bu - 0.5) * 0.48)
+            .min(bu - 0.07)
+            .max(0.05);
+        u = if slot.role.defensive() {
+            // eine Linie: Außenverteidiger minimal höher
+            back + (slot.v.abs() > 0.6) as i32 as f32 * 0.012
+        } else {
+            // Abstand zur Kette nach Formationstiefe, insgesamt höchstens ~40 m Blocklänge
+            let depth = ((slot.u - 0.2).max(0.0) * 0.55).min(0.38);
+            back + 0.1 + depth
+        };
+        // seitlich stark zur Ballseite schieben, eng zusammen
+        v = slot.v * 0.55 + bv * 0.4;
     }
     // Stürmer halten sich auf Höhe der Abseitslinie, nicht weiter
     u = u.clamp(0.05, 0.93);

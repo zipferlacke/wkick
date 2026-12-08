@@ -207,6 +207,8 @@ pub struct Match {
     pub foul_reason: &'static str,
     /// Entwickler-Zähler (Bewegungen gestartet/getroffen/verfehlt)
     pub dbg: [u32; 8],
+    /// geglättete Ballposition (≈1,5 s): danach verschiebt sich der Mannschaftsblock
+    pub ball_avg: Vec2,
     /// Mensch hält „Torwart raus“ (Restzeit je Team)
     pub gk_rush: [f32; 2],
     /// Vorteil läuft (Team, Restzeit)
@@ -316,6 +318,7 @@ impl Match {
             throw_anim: None,
             foul_reason: "",
             dbg: [0; 8],
+            ball_avg: Vec2::ZERO,
             gk_rush: [0.0; 2],
             advantage: None,
             stoppage_counter: 0.0,
@@ -557,6 +560,9 @@ impl Match {
         if self.tick % 6 == 0 || self.ball_path.is_empty() {
             self.ball_path = self.ball.predict(&self.env, 3.0, 0.1);
         }
+        // Mannschaften verschieben ruhig mit dem Ball (nicht bei jedem Ballkontakt zucken)
+        let k = 1.0 - (-dt / 1.4).exp();
+        self.ball_avg = self.ball_avg.lerp(self.ball.xy(), k);
         self.controllers_step(dt);
         self.ai_step(dt);
         self.act_step(dt);
