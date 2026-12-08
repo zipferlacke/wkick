@@ -98,7 +98,7 @@ Bei Controllern bewegt der Stick bzw. das Steuerkreuz den Cursor, A bestätigt, 
 | Abwehr: Tackling / Grätsche / Torwart raus (halten) / Mitspieler presst | B / X / Y / RB | L / K / I / E | |
 | Pause | Start | Esc | Rücktaste |
 
-- **Standards (Einwurf, Freistoß, Ecke, Abstoß, Elfmeter):** Die Kamera springt hinter den Schützen – tief bei Einwurf, Elfmeter und Freistößen bis 35 m vor dem Tor, sonst hoch mit Überblick. Die Trick-Taste (LT / F) wechselt die Ansicht. Mit Stick oder Richtungstasten dreht sich der Schütze gleichmäßig; Taste loslassen = Richtung bleibt (mit der Tastatur so fein einstellbar). Spielerwechsel-Taste ruft einen Mitspieler zum Ball.
+- **Standards (Einwurf, Freistoß, Ecke, Abstoß, Elfmeter):** Die Kamera springt hinter den Schützen – tief bei Einwurf, Elfmeter und Freistößen bis 35 m vor dem Tor, sonst hoch mit Überblick. Die Trick-Taste (LT / F) wechselt die Ansicht. Gedreht wird relativ zur Kamera hinter dem Schützen: A/D bzw. Stick nach links/rechts drehen ihn, solange gehalten wird – frei im Kreis (beim Einwurf nur ins Feld). Loslassen = Richtung bleibt. Die Kamera bleibt dabei immer vor den Tribünen. Spielerwechsel-Taste ruft einen Mitspieler zum Ball.
 - **Torwart mit Ball in der Hand:** Du steuerst ihn selbst – drehen wie beim Standard, Pass = Abwurf zum Mitspieler in Blickrichtung, Flanke/Schuss = Abschlag (Weite über die Drückdauer). Nach 12 s wirft er von allein ab.
 - **Hohe Bälle:** Ein gelber Ring markiert, wo der Ball aufkommt.
 - **Torwart am Fuß:** Ein Rückpass zum Torwart wird vom Menschen weitergespielt; danach springt die Steuerung zurück auf den Feldspieler.
@@ -217,7 +217,7 @@ Die fertigen Pakete (.rpm/.deb/AppImage) liegen unter `src-tauri/target/release/
 
 ## Standards ausführen (Abstoß, Einwurf, Ecke, Freistoß)
 
-- **Zielen:** Stick oder WASD/Pfeile drehen die Richtung gleichmäßig – mit Tasten also fein einstellbar. Eine Linie zeigt Richtung (gestrichelt) und beim Aufladen die Kraft (gelb, wird länger; Flanke/Ecke als Bogen).
+- **Zielen:** Stick seitlich oder A/D bzw. Pfeil links/rechts drehen die Richtung gleichmäßig nach links/rechts – mit Tasten also fein einstellbar. Eine Linie zeigt Richtung (gestrichelt) und beim Aufladen die Kraft (gelb, wird länger; Flanke/Ecke als Bogen).
 - **Kraft:** Pass/Schuss/Flanke halten – nach ca. 0,5 s volle Kraft (überall im Spiel).
 - **Andrehen:** Effet-Taste (RB / E) beim Loslassen halten → der Ball bekommt Kurve (rechter Fuß nach links, linker nach rechts); die Linie zeigt die Kurve.
 - Beim ruhenden Ball gibt es keine Finten – Pass usw. führen immer aus, auch im Ball-Tasten-Modus. Jedes Gerät des Teams kann ausführen.

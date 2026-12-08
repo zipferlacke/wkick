@@ -385,7 +385,8 @@ impl Match {
             // Zielrichtung: rechter Stick, sonst Laufrichtung
             let dead = matches!(self.phase, crate::sim::Phase::SetPiece { .. });
             // beim Standard zählt die eingestellte Blickrichtung (WASD dreht sie fein), sonst der Stick
-            let aim = if pad.aim.length() > 0.35 { pad.aim } else if dead { self.players[a].facing_dir() } else { pad.mv };
+            // (Stick/A-D drehen dort relativ, deshalb immer die Blickrichtung)
+            let aim = if dead { self.players[a].facing_dir() } else if pad.aim.length() > 0.35 { pad.aim } else { pad.mv };
             // Abbrechen während des Aufladens (LT antippen) = Finte
             if let Some(b) = self.controllers[ci].charging {
                 if self.controllers[ci].pressed(B_SKILL) {
@@ -468,10 +469,7 @@ impl Match {
     fn keeper_hands(&mut self, ci: usize, k: usize, dt: f32) {
         let pad = self.controllers[ci].pad.clone();
         self.players[k].want_vel = Vec2::ZERO;
-        let mv = if pad.aim.length() > 0.35 { pad.aim } else { pad.mv };
-        if mv.length() > 0.3 {
-            turn_towards(&mut self.players[k].facing, angle_of(mv), 3.0 * dt);
-        }
+        turn_relative(&mut self.players[k].facing, &pad, 2.4, dt);
         for b in [B_PASS, B_SHOOT, B_LOB, B_THROUGH] {
             if self.controllers[ci].pressed(b) && self.controllers[ci].charging.is_none() {
                 self.controllers[ci].charging = Some(b);
@@ -794,6 +792,16 @@ pub fn reach_of(env: &Environment, v0: f32) -> f32 {
     let s = env.surface_at(Vec2::ZERO);
     let a = s.roll_decel + s.roll_quad * (v0 * 0.5).powi(2);
     v0 * v0 / (2.0 * a.max(0.1))
+}
+
+/// Drehen bei Standards / Torwart mit Ball in der Hand: Die Kamera steht dann hinter
+/// dem Spieler, also lenken links/rechts (A/D bzw. Stick seitlich) relativ –
+/// solange gehalten wird, dreht er sich weiter (frei im Kreis).
+pub fn turn_relative(facing: &mut f32, pad: &Pad, rate: f32, dt: f32) {
+    let x = if pad.aim.length() > 0.35 { pad.aim.x } else { pad.mv.x };
+    if x.abs() > 0.15 {
+        *facing = crate::sim::util::wrap_angle(*facing - x.clamp(-1.0, 1.0) * rate * dt);
+    }
 }
 
 /// Blickrichtung gleichmäßig zur Wunschrichtung drehen (höchstens `step` rad).

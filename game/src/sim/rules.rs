@@ -1064,10 +1064,9 @@ impl Match {
                 for c in 0..self.controllers.len() {
                     let cc = &self.controllers[c];
                     if cc.team == team && cc.active == Some(tk) {
-                        let aim = if cc.pad.aim.length() > 0.35 { cc.pad.aim } else { cc.pad.mv };
-                        if aim.length() > 0.3 {
-                            crate::sim::control::turn_towards(&mut self.players[tk].facing, angle_of(aim), SP_TURN * dt);
-                        }
+                        let pad = cc.pad.clone();
+                        crate::sim::control::turn_relative(&mut self.players[tk].facing, &pad, SP_TURN, dt);
+                        self.clamp_sp_facing(tk);
                     }
                 }
             }
@@ -1165,10 +1164,19 @@ impl Match {
         if let Some(tk) = keep {
             self.players[tk].want_vel = Vec2::ZERO;
             // Zielen beim Standard: Richtung dreht sich gleichmäßig zur Eingabe (auch mit WASD fein einstellbar)
-            let aim = if pad.aim.length() > 0.35 { pad.aim } else { mv };
-            if aim.length() > 0.3 {
-                crate::sim::control::turn_towards(&mut self.players[tk].facing, angle_of(aim), SP_TURN * dt);
-            }
+            let _ = mv;
+            crate::sim::control::turn_relative(&mut self.players[tk].facing, &pad, SP_TURN, dt);
+            self.clamp_sp_facing(tk);
+        }
+    }
+
+    /// Einwurf: nur ins Feld zielen (höchstens 80° neben der Senkrechten zur Linie)
+    fn clamp_sp_facing(&mut self, tk: usize) {
+        if let Phase::SetPiece { kind: SetPieceKind::ThrowIn, spot, .. } = self.phase {
+            let inward = angle_of(Vec2::new(0.0, -spot.y.signum()));
+            let f = &mut self.players[tk].facing;
+            let d = crate::sim::util::wrap_angle(*f - inward).clamp(-1.4, 1.4);
+            *f = crate::sim::util::wrap_angle(inward + d);
         }
     }
 

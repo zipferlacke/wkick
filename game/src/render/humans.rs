@@ -306,6 +306,9 @@ pub struct HumanAnim {
     player: Option<Entity>,
     /// Oberarm L/R, Unterarm L/R (für Haltungen ohne eigene Animation: Einwurf, Torwart mit Ball)
     arms: Option<[Entity; 6]>,
+    /// Armdrehungen vor einer Haltung – danach zurücksetzen, sonst bleiben die Arme
+    /// in der Haltung stehen, wenn die laufende Animation die Knochen nicht neu schreibt
+    arm_saved: Option<[Quat; 4]>,
     last: Option<Clip>,
     oneshot: Option<(Clip, f32)>, // Clip, Restzeit
     phase: f32,
@@ -462,7 +465,7 @@ pub struct HandHold {
 /// Richtung im Raum vorgeben – unabhängig von den Knochenachsen des Modells (Knochen zeigen entlang +Y).
 pub fn arm_pose(
     game: Res<Game>,
-    humans: Query<(&HumanLook, &HumanAnim)>,
+    mut humans: Query<(&HumanLook, &mut HumanAnim)>,
     mut tfs: Query<&mut Transform>,
     globals: Query<&GlobalTransform>,
     parents: Query<&ChildOf>,
@@ -475,18 +478,37 @@ pub fn arm_pose(
         _ => None,
     };
     let holder = if m.ball.held { m.ball.last_touch } else { None };
-    for (look, ha) in &humans {
+    for (look, mut ha) in &mut humans {
         let Some(arms) = ha.arms else { continue };
         let i = look.idx;
         let throwing = m.throw_anim.filter(|t| t.0 == i).map(|t| 1.0 - t.1 / 0.45);
-        let pose = if Some(i) == thrower { 1 } else if throwing.is_some() { 3 } else if Some(i) == holder { 2 } else { continue };
-        let Some(p) = m.players.get(i) else { continue };
+        let pose = if Some(i) == thrower { 1 } else if throwing.is_some() { 3 } else if Some(i) == holder { 2 } else { 0 };
+        let Some(p) = m.players.get(i).filter(|_| pose != 0) else {
+            // Haltung vorbei: Arme zurück in die gespeicherte Lage
+            if let Some(saved) = ha.arm_saved.take() {
+                for k in 0..4 {
+                    if let Ok(mut t) = tfs.get_mut(arms[k]) {
+                        t.rotation = saved[k];
+                    }
+                }
+            }
+            continue;
+        };
+        if ha.arm_saved.is_none() {
+            let mut saved = [Quat::IDENTITY; 4];
+            for k in 0..4 {
+                if let Ok(t) = tfs.get(arms[k]) {
+                    saved[k] = t.rotation;
+                }
+            }
+            ha.arm_saved = Some(saved);
+        }
         let f = Vec3::new(p.facing.cos(), 0.0, -p.facing.sin());
         let u = Vec3::Y;
         let right = f.cross(u).normalize();
         // Wunschrichtungen: [Oberarm L, Oberarm R, Unterarm L, Unterarm R]
-        // Einwurf-Haltung: Ellbogen hoch und leicht nach vorn, Unterarme nach hinten – Ball hinter dem Kopf
-        let up_pose = [u * 0.75 + f * 0.3 - right * 0.4, u * 0.75 + f * 0.3 + right * 0.4, u * 0.4 - f * 0.85 + right * 0.25, u * 0.4 - f * 0.85 - right * 0.25];
+        // Einwurf-Haltung: Ellbogen hoch und leicht nach vorn, Unterarme nach hinten und zueinander – Ball zwischen den Händen hinter dem Kopf
+        let up_pose = [u * 0.75 + f * 0.3 - right * 0.32, u * 0.75 + f * 0.3 + right * 0.32, u * 0.35 - f * 0.8 + right * 0.55, u * 0.35 - f * 0.8 - right * 0.55];
         let dirs = if pose == 1 {
             up_pose
         } else if pose == 3 {

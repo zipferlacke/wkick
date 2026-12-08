@@ -526,7 +526,7 @@ fn setpiece_cam(m: &Match) -> Option<(Vec3, Vec3, f32)> {
                 let s = w(p.pos.x, p.pos.y, 0.0);
                 let f = p.facing_dir();
                 let d3 = w(f.x, f.y, 0.0);
-                return Some((s - d3 * 11.0 + Vec3::Y * 7.5, s + d3 * 16.0, 3.0));
+                return Some(behind_cam(s, d3, 11.0, 7.5, 16.0));
             }
         }
     }
@@ -536,12 +536,7 @@ fn setpiece_cam(m: &Match) -> Option<(Vec3, Vec3, f32)> {
     }
     let p = &m.players[*tk];
     // Richtung: Zielrichtung des Menschen, sonst Blickrichtung
-    let dir = m
-        .controllers
-        .iter()
-        .find(|c| c.active == Some(*tk) && c.pad.aim.length() > 0.35)
-        .map(|c| c.pad.aim.normalize())
-        .unwrap_or_else(|| p.facing_dir());
+    let dir = p.facing_dir();
     let goal_d = spot.distance(m.goal_pos(*team));
     let low_default = match kind {
         K::ThrowIn | K::Penalty => true,
@@ -553,10 +548,37 @@ fn setpiece_cam(m: &Match) -> Option<(Vec3, Vec3, f32)> {
     let d3 = w(dir.x, dir.y, 0.0);
     // Schütze ganz im Bild (unteres Drittel), Blick in Schussrichtung
     if low {
-        Some((s - d3 * 10.5 + Vec3::Y * 3.6, s + d3 * 12.0 + Vec3::Y * 0.4, 3.0))
+        // Einwurf: näher dran (hinter der Linie ist wenig Platz bis zur Tribüne)
+        let (mut c, mut l, f) = if *kind == K::ThrowIn { behind_cam(s, d3, 7.0, 3.0, 11.0) } else { behind_cam(s, d3, 10.5, 3.6, 12.0) };
+        // Einwurf: etwas seitlich versetzt, damit der Werfer nicht das halbe Bild verdeckt
+        if *kind == K::ThrowIn {
+            let side = Vec3::new(-d3.z, 0.0, d3.x) * 0.7;
+            c += side;
+            l += side * 0.3;
+        }
+        Some((c, l + Vec3::Y * 0.4, f))
     } else {
-        Some((s - d3 * 17.0 + Vec3::Y * 11.0, s + d3 * 15.0, 3.0))
+        Some(behind_cam(s, d3, 17.0, 11.0, 15.0))
     }
+}
+
+/// Kamera hinter dem Spieler (Abstand `back`, Höhe `h`), Blick `ahead` nach vorn.
+/// Sie bleibt immer im Innenraum vor den Tribünen: Reicht der Platz nach hinten
+/// nicht (Einwurf, Torwart am Tor), rückt sie näher heran und geht dafür höher.
+fn behind_cam(s: Vec3, d3: Vec3, back: f32, h: f32, ahead: f32) -> (Vec3, Vec3, f32) {
+    let (mx, mz) = (arena::LOW_X - 2.0, arena::LOW_Z - 2.0);
+    let mut room = back;
+    if d3.x.abs() > 1e-3 {
+        let lim = if -d3.x > 0.0 { (mx - s.x) / -d3.x } else { (-mx - s.x) / -d3.x };
+        room = room.min(lim.max(0.0));
+    }
+    if d3.z.abs() > 1e-3 {
+        let lim = if -d3.z > 0.0 { (mz - s.z) / -d3.z } else { (-mz - s.z) / -d3.z };
+        room = room.min(lim.max(0.0));
+    }
+    let lost = back - room;
+    let pos = s - d3 * room + Vec3::Y * (h + lost * 0.6);
+    (pos, s + d3 * (ahead + lost * 0.3), 3.0)
 }
 
 /// Markierung, wo ein hoher Ball aufkommt (Abstoß, Flanke, langer Ball)

@@ -42,7 +42,7 @@ register('teampick', {
     });
     el.querySelectorAll('[data-team]').forEach((b) => b.addEventListener('click', () => {
       const t = data.findTeam(b.dataset.team, b.dataset.pack);
-      const season = t.seasons[t.seasons.length - 1].season;
+      const season = data.nearestSeason(t, params.current?.season);
       params.onPick({ teamId: t.id, pack: t.pack, season, kit: 'home' });
       back();
     }));

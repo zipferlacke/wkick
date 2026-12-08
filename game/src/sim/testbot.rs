@@ -122,12 +122,10 @@ impl Bot {
                 if face.dot(want) < 0.985 && self.sp_t < 5.5 {
                     // Controller: Stick genau in die Richtung. Tastatur: seitlich drücken, bis die
                     // Richtung stimmt, dann loslassen (Drehen in kleinen Schritten)
-                    if self.keyboard {
-                        let side = face.perp_dot(want).signum();
-                        let turn = Vec2::new(-face.y, face.x) * side;
-                        return (self.quant(turn), Vec2::ZERO);
-                    }
-                    return (want, want);
+                    // relativ drehen: links (A / Stick links) = gegen den Uhrzeigersinn
+                    let side = face.perp_dot(want);
+                    let x = if self.keyboard { -side.signum() } else { (-side * 3.0).clamp(-1.0, 1.0) };
+                    return (Vec2::new(x, 0.0), Vec2::ZERO);
                 }
                 self.tap(b, hold, &format!("Standard {:?}: Aktion {b}", kind), t);
                 return (Vec2::ZERO, want);
@@ -143,12 +141,9 @@ impl Bot {
             let r = best_mate(35.0);
             let want = r.map(|r| (m.players[r].pos - me.pos).normalize()).unwrap_or(fwd);
             if me.facing_dir().dot(want) < 0.97 {
-                if self.keyboard {
-                    let face = me.facing_dir();
-                    let side = face.perp_dot(want).signum();
-                    return (self.quant(Vec2::new(-face.y, face.x) * side), Vec2::ZERO);
-                }
-                return (want, want);
+                let side = me.facing_dir().perp_dot(want);
+                let x = if self.keyboard { -side.signum() } else { (-side * 3.0).clamp(-1.0, 1.0) };
+                return (Vec2::new(x, 0.0), Vec2::ZERO);
             }
             self.tap(B_PASS, 0.12, "Torwart wirft ab", t);
             return (Vec2::ZERO, want);

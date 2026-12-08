@@ -73,16 +73,33 @@ fn throw_in_can_be_turned_with_keys_and_reaches_mate() {
     t.wait_ready();
     assert_eq!(t.m.controllers[0].active, Some(tk), "Mensch steuert den Einwerfer");
     let f0 = t.m.players[tk].facing;
-    // schräg nach links ins Feld drehen (A+S gedrückt halten)
-    t.run(0.8, Vec2::new(-1.0, -1.0).normalize());
+    // nach links drehen (A gedrückt halten) – relativ zur Blickrichtung
+    t.run(0.5, Vec2::new(-1.0, 0.0));
     let f1 = t.m.players[tk].facing;
     println!("Einwurf: Blick vorher {f0:.2}, nach links {f1:.2}");
-    assert!((f1 - f0).abs() > 0.3, "Einwerfer dreht sich mit den Tasten");
+    assert!(f1 - f0 > 0.3, "A dreht den Einwerfer nach links (gegen den Uhrzeigersinn)");
+    // lange halten: höchstens 80° neben der Senkrechten, nie aus dem Feld heraus
+    t.run(1.0, Vec2::new(-1.0, 0.0));
+    let f2 = t.m.players[tk].facing;
+    let inward = ang(Vec2::new(0.0, -1.0));
+    assert!((f2 - inward).abs() < 1.45, "Einwurf bleibt ins Feld gerichtet ({f2:.2})");
+    // zurück nach rechts (D)
+    t.run(0.2, Vec2::new(1.0, 0.0));
+    let f1 = t.m.players[tk].facing;
+    assert!(f1 < f2 - 0.2, "D dreht nach rechts");
     // Mitspieler 9 m entfernt in Wurfrichtung platzieren und kurz einwerfen
     let dir = Vec2::new(f1.cos(), f1.sin());
-    let mate = t.m.on_pitch(0).into_iter().find(|&j| j != tk && !t.m.players[j].is_gk).unwrap();
     let spot = t.m.players[tk].pos + dir * 9.0;
+    // nächster Mitspieler (wer weit von seiner Standard-Position steht, wird sonst hingestellt)
+    let mate = t
+        .m
+        .on_pitch(0)
+        .into_iter()
+        .filter(|&j| j != tk && !t.m.players[j].is_gk)
+        .min_by(|&a, &b| t.m.players[a].pos.distance(spot).partial_cmp(&t.m.players[b].pos.distance(spot)).unwrap())
+        .unwrap();
     t.m.players[mate].pos = Vec2::new(spot.x, spot.y.min(32.0));
+    println!("Einwurf: Blick {f1:.2}, Mitspieler {mate} bei {:.1},{:.1}", t.m.players[mate].pos.x, t.m.players[mate].pos.y);
     t.press(B_PASS, 0.1, Vec2::ZERO);
     let mut maxd: f32 = 0.0;
     for k in 0..180 {
@@ -110,11 +127,30 @@ fn goal_kick_human_aims_and_kicks() {
     t.wait_ready();
     assert_eq!(t.m.controllers[0].active, Some(tk), "Mensch steuert den Torwart beim Abstoß");
     let f0 = t.m.players[tk].facing;
-    let want = f0 + 1.2;
-    t.run(0.8, Vec2::new(want.cos(), want.sin()));
-    let f1 = t.m.players[tk].facing;
-    println!("Abstoß: Blick {f0:.2} → {f1:.2}");
-    assert!((f1 - f0).abs() > 0.3, "Torwart dreht sich");
+    // A halten: frei im Kreis drehen (eine volle Umdrehung in ~3 s)
+    let mut total = 0.0;
+    let mut last = f0;
+    for _ in 0..12 {
+        t.run(0.25, Vec2::new(-1.0, 0.0));
+        let f = t.m.players[tk].facing;
+        let mut d = f - last;
+        if d > std::f32::consts::PI { d -= std::f32::consts::TAU; }
+        if d < -std::f32::consts::PI { d += std::f32::consts::TAU; }
+        total += d;
+        last = f;
+    }
+    println!("Abstoß: Blick {f0:.2}, gesamt gedreht {total:.2} rad");
+    assert!(total > std::f32::consts::PI * 1.5, "Torwart dreht sich frei (gedreht {total:.2})");
+    // wieder in Richtung Feld drehen (D)
+    let fwd = ang(Vec2::new(t.m.teams[0].dir, 0.0));
+    for _ in 0..400 {
+        let f = t.m.players[tk].facing;
+        let mut d = fwd - f;
+        while d > std::f32::consts::PI { d -= std::f32::consts::TAU; }
+        while d < -std::f32::consts::PI { d += std::f32::consts::TAU; }
+        if d.abs() < 0.08 { break; }
+        t.step(Vec2::new(-d.signum(), 0.0), 0);
+    }
     t.press(B_LOB, 0.3, Vec2::ZERO);
     t.run(0.3, Vec2::ZERO);
     assert!(t.m.ball.vel.length() > 5.0, "Abstoß ausgeführt");
@@ -137,7 +173,7 @@ fn keeper_with_ball_in_hands_human_throws() {
     assert!(t.m.ball.held, "Torwart hält den Ball");
     assert_eq!(t.m.controllers[0].active, Some(k), "Mensch steuert den Torwart mit Ball");
     let f0 = t.m.players[k].facing;
-    t.run(0.8, Vec2::new(0.0, -1.0));
+    t.run(0.8, Vec2::new(1.0, 0.0));
     let f1 = t.m.players[k].facing;
     println!("Torwart: Blick {f0:.2} → {f1:.2}");
     assert!((f1 - f0).abs() > 0.3);

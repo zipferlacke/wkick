@@ -281,7 +281,8 @@ function changeTeam(s, field, d) {
     const seasons = t.seasons.map((x) => x.season);
     selection[s] = { ...sel, season: cycle(seasons, sel.season, d), formation: undefined, starting: undefined, bench: undefined, tactics: undefined };
   } else if (team) {
-    selection[s] = { teamId: team.id, pack: team.pack, season: team.seasons[team.seasons.length - 1].season, kit: 'home' };
+    // Saison bleibt beim Teamwechsel stehen (nur das Team wechselt)
+    selection[s] = { teamId: team.id, pack: team.pack, season: data.nearestSeason(team, sel.season), kit: 'home' };
   }
   if (!flow.humans[s]) flow.cpuTouched = true;
   else suggestCpu();

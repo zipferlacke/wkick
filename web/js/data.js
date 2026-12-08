@@ -206,12 +206,29 @@ export function suggestOpponent(sel) {
     for (const s of t.seasons) {
       if (sel && t.id === sel.teamId && s.season === sel.season) continue;
       const x = { teamId: t.id, pack: t.pack, season: s.season, kit: 'home' };
-      const d = Math.abs(teamStrength(x) - target);
+      // gleiche Saison bevorzugen – sonst springt die Jahreszahl beim Teamwechsel
+      const dy = sel ? Math.abs(yearOf(s.season) - yearOf(sel.season)) : 0;
+      const d = Math.abs(teamStrength(x) - target) + dy * 8;
       cands.push([d + Math.random() * 3, x]);
     }
   }
   cands.sort((a, b) => a[0] - b[0]);
   return cands[0]?.[1] || null;
+}
+
+/** Saison eines Teams, die am besten zur bisher gewählten passt (gleich, sonst nächstes Jahr) */
+export function nearestSeason(t, season) {
+  const list = t.seasons;
+  if (!season) return list[list.length - 1].season;
+  const same = list.find((x) => x.season === season);
+  if (same) return same.season;
+  const y = yearOf(season);
+  let best = list[list.length - 1];
+  for (const x of list) {
+    const d = Math.abs(yearOf(x.season) - y), b = Math.abs(yearOf(best.season) - y);
+    if (d < b || (d === b && yearOf(x.season) > yearOf(best.season))) best = x;
+  }
+  return best.season;
 }
 
 export function findTeam(id, pack) {
