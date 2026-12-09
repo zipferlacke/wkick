@@ -13,6 +13,7 @@ mod stadium;
 
 use crate::bridge::{self, BridgeCmd};
 use crate::data::{TimeOfDay, WeatherKind};
+use crate::sim::env::{HALF_L, HALF_W};
 use crate::sim::{Match, Phase, DT};
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
@@ -335,6 +336,31 @@ fn readiness(game: Res<Game>, time: Res<Time>, mut st: Local<(u32, u32, f32, Vec
 pub struct MainCamera {
     pub look: Vec3,
     pub pos: Vec3,
+    /// Geschwindigkeiten der weichen Kamerafahrt (gedämpfte Feder)
+    pub pos_v: Vec3,
+    pub look_v: Vec3,
+}
+
+/// Gedämpfte Feder ohne Überschwingen (wie „SmoothDamp“): weiche Anfahrt und Abbremsung,
+/// höchstens `max_speed` m/s – die Kamera springt nie und ruckelt nicht bei jedem Pass.
+fn smooth_damp(cur: Vec3, target: Vec3, vel: &mut Vec3, smooth_time: f32, max_speed: f32, dt: f32) -> Vec3 {
+    let st = smooth_time.max(0.05);
+    let omega = 2.0 / st;
+    let x = omega * dt;
+    let exp = 1.0 / (1.0 + x + 0.48 * x * x + 0.235 * x * x * x);
+    let mut change = cur - target;
+    let max_change = max_speed * st;
+    change = change.clamp_length_max(max_change);
+    let tgt = cur - change;
+    let temp = (*vel + change * omega) * dt;
+    *vel = (*vel - temp * omega) * exp;
+    let mut out = tgt + (change + temp) * exp;
+    // nicht über das Ziel hinaus
+    if (target - cur).dot(out - target) > 0.0 {
+        out = target;
+        *vel = (out - target) / dt.max(1e-4);
+    }
+    out
 }
 
 fn dev_look() -> Option<(Vec3, Vec3)> {
@@ -461,7 +487,10 @@ fn director(m: &Match, focus: &CamFocus, t: f32) -> (Vec3, Vec3, f32) {
     // besondere Momente (Fackel, Flitzer)
     if let Some(f) = focus.target {
         let d = focus.dist.max(8.0);
-        return (f + Vec3::new(-d * 0.35, d * 0.42, d), f + Vec3::Y * 0.5, 2.2);
+        // immer vom Platz aus auf das Geschehen schauen, nie aus der Tribüne/Bande
+        let side = if f.z > 8.0 { -1.0 } else { 1.0 };
+        let look = Vec3::new(f.x, 0.5, f.z.clamp(-(HALF_W + 2.0), HALF_W + 2.0));
+        return (look + Vec3::new(-d * 0.35, d * 0.5, side * d), look, 2.2);
     }
     // Wechsel an der Seitenlinie: zeigen, wer geht und wer kommt
     if matches!(m.phase, Phase::SetPiece { .. }) {
@@ -524,14 +553,15 @@ fn director(m: &Match, focus: &CamFocus, t: f32) -> (Vec3, Vec3, f32) {
         }
         _ => {
             // Spiel läuft: Vorausschau in Laufrichtung des Balls, langer Ball → weiter weg
-            let ahead = vel * 0.55;
-            let zoom = (speed / 22.0).clamp(0.0, 1.0);
+            // ruhige Vorausschau (nicht jeden Pass voll mitgehen), Zoom nur bei langen Bällen
+            let ahead = (vel * 0.3).clamp_length_max(6.0);
+            let zoom = ((speed - 12.0) / 16.0).clamp(0.0, 1.0);
             let near_goal = ((b.x.abs() - 30.0) / 22.0).clamp(0.0, 1.0);
             let l = Vec3::new((ball.x + ahead.x) * 0.9, 0.0, (ball.z + ahead.z) * 0.6);
             let height = 15.0 + zoom * 7.0 - near_goal * 2.0;
             let back = 32.0 + zoom * 12.0 - near_goal * 4.0;
             let _ = t;
-            (Vec3::new(l.x * 0.95, height, back + l.z * 0.2), l, 2.6 + zoom * 0.8)
+            (Vec3::new(l.x * 0.95, height, back + l.z * 0.2), l, 1.8)
         }
     }
 }
@@ -726,9 +756,25 @@ pub(crate) fn camera_system(
     let sp_now = game.view().map(|m| setpiece_cam(m).is_some()).unwrap_or(false);
     let cut = sp_now != *was_sp;
     *was_sp = sp_now;
-    let k = if cut { 1.0 } else { 1.0 - (-dt * speed).exp() };
-    cam.pos = cam.pos.lerp(pos, k);
-    cam.look = cam.look.lerp(look, (k * 1.3).min(1.0));
+    if cut {
+        cam.pos = pos;
+        cam.look = look;
+        cam.pos_v = Vec3::ZERO;
+        cam.look_v = Vec3::ZERO;
+    } else {
+        // ruhig wie eine TV-Kamera: weiche Feder, begrenztes Schwenk-/Fahrtempo
+        let st = (1.6 / speed).clamp(0.35, 1.2);
+        let (mut pv, mut lv) = (cam.pos_v, cam.look_v);
+        cam.pos = smooth_damp(cam.pos, pos, &mut pv, st * 1.15, 22.0, dt);
+        cam.look = smooth_damp(cam.look, look, &mut lv, st, 26.0, dt);
+        cam.pos_v = pv;
+        cam.look_v = lv;
+    }
+    // nie in die Tribüne fahren: tiefe Kameras bleiben vor den Werbebanden
+    if cam.pos.y < 12.0 {
+        cam.pos.x = cam.pos.x.clamp(-(HALF_L + 4.0), HALF_L + 4.0);
+        cam.pos.z = cam.pos.z.clamp(-(HALF_W + 3.5), HALF_W + 3.5);
+    }
     *tf = Transform::from_translation(cam.pos).looking_at(cam.look, Vec3::Y);
 }
 

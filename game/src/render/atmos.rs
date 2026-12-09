@@ -475,7 +475,7 @@ fn streaker(
             commands.entity(ent).despawn();
             continue;
         };
-        tf.translation = w(e.pos.x, e.pos.y, 0.0);
+        tf.translation = w(e.pos.x, e.pos.y, e.z);
         tf.rotation = Quat::from_rotation_y(e.facing);
         let vis = !e.gone && e.t >= 0.0;
         commands.entity(ent).insert(if vis { Visibility::Inherited } else { Visibility::Hidden });

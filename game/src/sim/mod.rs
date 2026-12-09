@@ -503,6 +503,10 @@ impl Match {
 
     fn end_interruption(&mut self, skipped: bool) {
         self.extras.clear();
+        for p in self.players.iter_mut() {
+            p.hold_plan = 0;
+            p.hold_t = 0.0;
+        }
         self.hold = 0.0;
         self.hold_kind = None;
         self.skip_votes = 0;

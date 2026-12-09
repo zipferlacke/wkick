@@ -13,6 +13,8 @@ pub struct Run {
     /// Spielerpositionen je Schritt (für Wege/Abstände)
     pub track: Vec<Vec<Vec2>>,
     pub phases: Vec<u8>,
+    /// Mannschaft am Ball je Schritt
+    pub owners: Vec<Option<u8>>,
 }
 
 pub fn run_scene(name: &str, secs: f32) -> Run {
@@ -21,6 +23,7 @@ pub fn run_scene(name: &str, secs: f32) -> Run {
     let mut st = MotionStats::default();
     let mut track = vec![];
     let mut phases = vec![];
+    let mut owners = vec![];
     d.start(&mut m);
     // nur Spieler auf dem Platz (Eingewechselte kommen von der Bank – kein „Sprung“)
     let snap = |m: &Match| -> Vec<Vec2> { m.players.iter().map(|p| if p.on_pitch { p.pos } else { Vec2::NAN }).collect() };
@@ -38,6 +41,7 @@ pub fn run_scene(name: &str, secs: f32) -> Run {
         before = snap(&m);
         track.push(m.players.iter().map(|p| p.pos).collect());
         phases.push(m.phase.code());
+        owners.push(m.ball.owner.map(|o| m.players[o].team));
     }
     for l in &d.log {
         println!("  [{name}] {l}");
@@ -50,7 +54,7 @@ pub fn run_scene(name: &str, secs: f32) -> Run {
         st.rate(st.dir_slip) * 100.0,
         st.teleports
     );
-    Run { m, d, st, track, phases }
+    Run { m, d, st, track, phases, owners }
 }
 
 fn motion_ok(r: &Run, name: &str) {
@@ -112,11 +116,9 @@ fn throwin_free() {
         .count();
     println!("  Mitspieler, die sich freilaufen: {moved}");
     assert!(moved >= 2, "mindestens zwei Mitspieler laufen sich frei");
-    // nach dem Einwurf hat ein Mitspieler den Ball (nicht gleich verloren)
-    let got = r.m.events.iter().any(|e| matches!(e, GameEvent::Kick { team: 0, kind, .. } if *kind != "throw"));
-    let first_after = r.m.events.iter().filter_map(|e| if let GameEvent::Kick { team, kind, .. } = e { Some((*team, *kind)) } else { None }).skip_while(|k| k.1 != "throw").nth(1);
-    println!("  nach dem Einwurf: {first_after:?}");
-    assert!(got || r.m.possession_team() == Some(0), "Einwurf kommt beim Mitspieler an");
+    // nach dem Einwurf hat ein Mitspieler den Ball am Fuß (innerhalb von 3 s)
+    let got = r.owners[kick_t..(kick_t + 180).min(r.owners.len())].iter().any(|o| *o == Some(0));
+    assert!(got, "Einwurf kommt beim Mitspieler an");
 }
 
 #[test]

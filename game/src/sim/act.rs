@@ -305,7 +305,11 @@ impl Match {
         };
         // wie GF: mehrere passende Annahmen prüfen und die nehmen, deren Kontaktpunkt am besten
         // auf der Ballbahn liegt (Spieler kann sich dabei nur wenig „hinstrecken“)
-        let cands = anims::pick_n(&w, 0.8, 10);
+        let cands = anims::pick_n(&w, 0.8, 20);
+        // erste Ballberührung möglichst Richtung gegnerisches Tor (wie ein Spieler, der sich
+        // beim Annehmen schon aufdreht) – nicht mit dem Rücken zum Tor wegdrehen
+        let team = self.players[i].team;
+        let want_dir = super::util::angle_of(self.goal_pos(team) - self.players[i].pos);
         let mut best: Option<(super::player::Act, f32, f32, Vec2, Vec2)> = None;
         let mut best_cost = f32::MAX;
         for pk in cands {
@@ -333,7 +337,9 @@ impl Match {
             if db > max_miss || !(0.8..=1.35).contains(&rate) {
                 continue;
             }
-            let cost = db * 2.0 + (rate - 1.0).abs() * 2.0 + pk.score * 0.3;
+            let end_face = a.base_facing + info.yaw_end();
+            let turn_away = super::util::wrap_angle(end_face - want_dir).abs();
+            let cost = db * 2.0 + (rate - 1.0).abs() * 2.0 + pk.score * 0.3 + turn_away * 0.7;
             if cost < best_cost {
                 best_cost = cost;
                 best = Some((a, rate, db, at, c));

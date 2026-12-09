@@ -160,11 +160,15 @@ impl Match {
                 }
                 let slot = self.slot_of(i);
                 self.players[i].intent = Intent::Trap;
+                if Some(i) != chaser {
+                    self.players[i].jockey_t = 0.0;
+                }
                 let p = self.players[i].clone();
                 let mut target;
                 let mut sprint = false;
 
                 let mut urgent = false;
+                let mut carrier_pace: Option<f32> = None;
                 if Some(i) == chaser {
                     target = if p.pos.distance(bx) < 4.0 {
                         bx
@@ -185,23 +189,42 @@ impl Match {
                     }
                     // Pressing: ballführenden Gegner stellen
                     if let Some(o) = self.ball.owner {
-                        let op = &self.players[o];
+                        let op = self.players[o].clone();
                         let own = self.own_goal(team);
                         let d = p.pos.distance(op.pos);
                         // dahin laufen, wo der Ballführende gleich ist (sonst läuft man ihm nur hinterher)
                         let lead = (d / 7.5).clamp(0.0, 1.4);
                         let fut = op.pos + op.vel * lead;
-                        let goal_side = fut + (own - fut).normalize_or_zero() * 1.2;
-                        target = if d > 2.2 {
-                            goal_side
+                        let to_own = (own - op.pos).normalize_or_zero();
+                        // steht er zwischen Gegner und Tor? (dann stellen, sonst zurücksprinten)
+                        let goal_side_now = (p.pos - op.pos).dot(to_own) > 1.0 && d > 1.3;
+                        let op_goal_d = op.pos.distance(own);
+                        // Hilfe in der Nähe? Dann wird enger gestellt und eher angegriffen
+                        let help = mates.iter().any(|&j| j != i && !self.players[j].is_gk && self.players[j].pos.distance(op.pos) < 4.5);
+                        let mut engage = true;
+                        // Sprintet er mit Ball auf einen zu, wird nicht verzögert, sondern der Weg zugestellt
+                        if goal_side_now && d < 7.0 && op.vel.length() < 5.5 {
+                            // Verzögern („Jockeying“): Abstand halten, rückwärts mitlaufen, den Weg zum Tor
+                            // zustellen – erst angreifen, wenn Hilfe da ist, er nah am Tor ist oder zögert
+                            self.players[i].jockey_t += dt;
+                            let jt = self.players[i].jockey_t;
+                            let gap = if help || op_goal_d < 22.0 || jt > 2.5 { 1.1 } else { 2.3 - (jt * 0.3).min(0.8) };
+                            target = op.pos + op.vel * 0.25 + to_own * gap;
+                            sprint = op.vel.length() > 5.5 || d > 4.0;
+                            engage = help || op_goal_d < 22.0 || jt > 2.5 || op.vel.length() < 1.5 || d < 1.5;
+                            self.players[i].look = Some(angle_of(op.pos - p.pos));
                         } else {
-                            self.ball.xy()
-                        };
-                        sprint = d > 2.0 || tac.pressing > 0.5 || op.vel.length() > 5.0;
+                            // überlaufen: im Vollsprint zurück auf die Linie zwischen Ball und Tor
+                            self.players[i].jockey_t = 0.0;
+                            let goal_side = fut + to_own * if d > 6.0 { 3.0 } else { 1.2 };
+                            target = if d > 2.2 { goal_side } else { self.ball.xy() };
+                            sprint = d > 2.0 || tac.pressing > 0.5 || op.vel.length() > 5.0;
+                        }
                         // Zweikampf suchen – öfter, wenn man vor ihm steht (Ball kommt auf einen zu)
                         let in_front = (p.pos - op.pos).normalize_or_zero().dot(op.vel.normalize_or_zero()) > 0.3;
                         let rate = (0.6 + tac.pressing * 1.2 + diff * 0.8 + if in_front { 2.0 } else { 0.0 })
-                            * if self.advantage.is_some() { 0.0 } else { 1.0 };
+                            * if self.advantage.is_some() { 0.0 } else { 1.0 }
+                            * if engage { 1.0 } else { 0.0 };
                         if d < 1.35 && self.rng.chance(dt * rate) {
                             let wet_slide = self.env.wetness * 0.3;
                             let behind =
@@ -257,7 +280,20 @@ impl Match {
                         sprint = self.players[i].run_target.is_some();
                         if !sprint && poss == Some(team) {
                             target = self.ai_get_open(i, base, dt);
-                            sprint = self.players[i].pos.distance(target) > 7.0;
+                            sprint = self.players[i].pos.distance(target) > 12.0;
+                        }
+                        // mit dem Ballführenden mitgehen, nicht an ihm vorbeistürmen: je nach Rolle
+                        // höchstens so weit vor ihm (Läufe in die Tiefe ausgenommen)
+                        if let Some(c) = self.ball.owner.filter(|&c| self.players[c].team == team) {
+                            if self.players[i].run_target.is_none() {
+                                let cx = self.players[c].pos.x * dir;
+                                let ahead = if slot.role.attacking() { 11.0 } else if slot.role.defensive() { -6.0 } else { 4.0 };
+                                if target.x * dir > cx + ahead {
+                                    target.x = (cx + ahead) * dir;
+                                }
+                                // Tempo des Ballführenden aufnehmen (statt zu sprinten)
+                                carrier_pace = Some(self.players[c].vel.length());
+                            }
                         }
                     } else {
                         // Manndeckung im eigenen Bereich
@@ -316,7 +352,11 @@ impl Match {
                     (d * 1.4).min(max)
                 } else {
                     // wie echte Spieler: kleine Korrekturen gehen, größere traben (nicht ständig sprinten)
-                    let jog = if d < 3.0 { 1.8 + d * 0.5 } else { 5.2 };
+                    let mut jog = if d < 3.0 { 1.8 + d * 0.5 } else if d < 10.0 { 4.2 } else { 5.2 };
+                    if let Some(cp) = carrier_pace {
+                        // im Takt des Angriffs: so schnell wie der Ballführende (etwas mehr bei Rückstand)
+                        jog = jog.min((cp + 0.6 + d * 0.08).max(2.2));
+                    }
                     (d * 1.2).min(jog).min(max)
                 };
                 pl.want_vel = to.normalize_or_zero() * speed;
@@ -450,8 +490,20 @@ impl Match {
         }
         let cp = self.players[c].pos;
         let p = self.players[i].pos;
-        // Startet einen Lauf, wenn der Ballführende im Mittelfeld ist
-        if (cp.x * dir) > -20.0 && self.rng.chance(dt * (0.25 + ment * 0.4)) {
+        if self.players[i].run_cd > 0.0 {
+            self.players[i].run_cd -= dt;
+            return base;
+        }
+        // schon jemand unterwegs? Dann nicht auch noch (ein Lauf zur Zeit, gut getimt)
+        let running = self.on_pitch(team).into_iter().any(|j| j != i && self.players[j].run_target.is_some());
+        let carrier_ok = self.pressure_on(c) < 0.5 && self.players[c].facing_dir().x * dir > 0.2;
+        // Startet einen Lauf, wenn der Ballführende im Mittelfeld ist und nach vorne schauen kann
+        if !running
+            && carrier_ok
+            && self.players[i].sprint_energy > 0.45
+            && (cp.x * dir) > -20.0
+            && self.rng.chance(dt * (0.1 + ment * 0.15))
+        {
             let line = self.offside_line(team);
             if (p.x * dir) > line - 6.0 {
                 let ahead = Vec2::new(
@@ -464,6 +516,7 @@ impl Match {
                 );
                 self.players[i].run_target = Some(ahead);
                 self.players[i].run_t = 2.5;
+                self.players[i].run_cd = 7.0;
                 return ahead;
             }
         }

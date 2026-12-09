@@ -998,6 +998,9 @@ impl Match {
             let aimed = self.sp_aimed;
             let p = &mut self.players[i];
             let d = target.distance(p.pos);
+            if Some(i) == taker {
+                p.no_fidget = true;
+            }
             if Some(i) == taker && aimed {
                 // Schütze steht am Ball: die letzten Zentimeter seitlich hintrippeln, Blick bleibt
                 p.look = Some(p.facing);

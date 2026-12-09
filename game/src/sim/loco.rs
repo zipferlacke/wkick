@@ -214,7 +214,13 @@ fn stretch_sprint(v: f32, top: f32) -> f32 {
 pub fn step(l: &mut Loco, vel: Vec2, want: Vec2, top: f32, dt: f32) -> (Vec2, f32) {
     let info = anims::get(l.id);
     let dur = info.dur.max(0.05);
-    l.t += dt;
+    // Schrittfrequenz passend zum echten Tempo: ist der Spieler langsamer als die Animation,
+    // läuft sie langsamer ab (sonst trippeln die Beine viel zu schnell)
+    let t_now = l.t.min(dur);
+    let (a0, a1) = ((t_now - 0.02).max(0.0), (t_now + 0.02).min(dur));
+    let anim_speed = if a1 > a0 { ((info.root(a1) - info.root(a0)) / (a1 - a0)).length() } else { 0.0 };
+    let rate = if anim_speed > 1.5 { (vel.length() / anim_speed).clamp(0.7, 1.15) } else { 1.0 };
+    l.t += dt * rate;
     let t = l.t.min(dur);
     let fb = (t / dur).clamp(0.0, 1.0);
     let h = 0.02;

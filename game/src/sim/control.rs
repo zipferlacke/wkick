@@ -260,6 +260,8 @@ impl Match {
             return;
         };
         let pad = self.controllers[ci].pad.clone();
+        // der gesteuerte Spieler bewegt sich nur, wenn der Mensch es will
+        self.players[a].no_fidget = true;
         let has_ball = self.ball.owner == Some(a);
         let we_have = self.possession_team() == Some(team);
         // Y/Steil gehalten, während der Gegner den Ball hat: Torwart kommt raus

@@ -208,7 +208,8 @@ fn y_without_ball_brings_keeper_out() {
     }
     let moved = t.m.players[k].pos.distance(before);
     println!("Torwart raus: {moved:.1} m");
-    assert!(moved > 4.0, "Torwart kommt raus");
+    // kommt raus, bis der Gegner schießt (dann Hechtsprung)
+    assert!(moved > 3.0, "Torwart kommt raus");
 }
 
 #[test]

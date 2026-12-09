@@ -197,6 +197,8 @@ pub struct Player {
 
     /// kurzfristige Ausdauer (Sprints), 0..1
     pub stamina: f32,
+    /// Sprint-Reserve (0..1): ein voller Sprint hält ~6–8 s, Erholung dauert ~30 s
+    pub sprint_energy: f32,
     /// langfristige Ermüdung über das Spiel, Obergrenze für `stamina`
     pub max_stamina: f32,
     pub injury: Injury,
@@ -216,6 +218,20 @@ pub struct Player {
     /// Merker: KI soll einen Lauf in die Tiefe machen
     pub run_target: Option<Vec2>,
     pub run_t: f32,
+    /// Pause bis zum nächsten Lauf in die Tiefe
+    pub run_cd: f32,
+    /// wie lange er den Ballführenden schon stellt (verzögern statt reingehen)
+    pub jockey_t: f32,
+    /// Bewegung im Stand (nie wie angewurzelt): Ankerpunkt, Ziel-Versatz, Zeit bis zum Wechsel
+    pub fid_anchor: Option<Vec2>,
+    pub fid_off: Vec2,
+    pub fid_t: f32,
+    /// in diesem Bild nicht herumtrippeln (Mensch steuert, Schütze am Ball)
+    pub no_fidget: bool,
+    /// Unterbrechung: was er gerade macht (0 = noch nichts, 1 = Gruppe, 2 = trinken, 3 = Torwart am Tor)
+    pub hold_plan: u8,
+    pub hold_spot: Vec2,
+    pub hold_t: f32,
     /// vorgemerkter Schuss/Pass, wird beim nächsten Ballkontakt ausgeführt (mit Restzeit)
     pub pending: Option<(KickReq, f32)>,
     pub intent: Intent,
@@ -260,6 +276,7 @@ impl Player {
             want_vel: Vec2::ZERO,
             sprint: false,
             stamina: 1.0,
+            sprint_energy: 1.0,
             max_stamina: 1.0,
             injury: Injury::None,
             yellow: 0,
@@ -274,6 +291,15 @@ impl Player {
             goals: 0,
             run_target: None,
             run_t: 0.0,
+            run_cd: 0.0,
+            jockey_t: 0.0,
+            fid_anchor: None,
+            fid_off: Vec2::ZERO,
+            fid_t: 0.0,
+            no_fidget: false,
+            hold_plan: 0,
+            hold_spot: Vec2::ZERO,
+            hold_t: 0.0,
             pending: None,
             intent: Intent::Trap,
             act: None,
@@ -315,10 +341,13 @@ impl Player {
             Injury::Serious => v *= 0.4,
             Injury::None => {}
         }
+        let jog = v * 0.72;
         if !self.sprint {
-            v *= 0.72;
+            return jog;
         }
-        v
+        // Sprint nur mit Reserve: ist sie leer, bleibt nur noch zügiges Laufen
+        let e = (self.sprint_energy / 0.35).clamp(0.0, 1.0);
+        jog + (v - jog) * e * e * (3.0 - 2.0 * e)
     }
 
     pub fn can_act(&self) -> bool {
@@ -419,6 +448,35 @@ impl Player {
             if !matches!(self.state, PState::Normal) {
                 want *= 0.35;
             }
+            // langsamer als ein Schritt geht nicht (Stand-Animation bewegt sich nicht):
+            // kleine Wege also mit echten kleinen Schritten
+            let wl = want.length();
+            if wl > 0.3 && wl < 0.9 {
+                want = want / wl * 0.9;
+            }
+            // Niemand steht wie angewurzelt: kleine Schritte, Gewicht verlagern, wieder zurück
+            if want.length() < 0.35 && !has_ball && !self.no_fidget && matches!(self.state, PState::Normal) {
+                let anchor = *self.fid_anchor.get_or_insert(self.pos);
+                self.fid_t -= dt;
+                if self.fid_t <= 0.0 {
+                    if rng.chance(0.62) {
+                        self.fid_off = self.fid_off * 0.5;
+                        self.fid_t = rng.range(1.5, 3.5);
+                    } else {
+                        let a = rng.range(0.0, std::f32::consts::TAU);
+                        self.fid_off = Vec2::new(a.cos(), a.sin()) * rng.range(0.35, 1.0);
+                        self.fid_t = rng.range(1.2, 2.4);
+                    }
+                }
+                let to = anchor + self.fid_off - self.pos;
+                if to.length() > 0.25 {
+                    // unter ~0,6 m/s gibt es keinen Schritt (Stand-Animation) – also kleine, echte Schritte
+                    want = to.normalize() * (to.length() * 1.6).clamp(0.9, 1.3);
+                }
+            } else {
+                self.fid_anchor = None;
+            }
+            self.no_fidget = false;
             // Schnelle Richtungswechsel auf rutschigem Rasen → Ausrutschen
             let speed = self.vel.length();
             if surface.grip < 0.92 && speed > 6.0 && (want - self.vel).length() > speed * 0.9 && self.vel.dot(want) < 0.0 {
@@ -479,6 +537,17 @@ impl Player {
         // Ausdauer
         let heat = env.heat_factor();
         let sprinting = self.sprint && speed > 6.0;
+        // Sprint-Reserve: schnell leer, langsam wieder voll (im Stehen/Gehen am schnellsten)
+        if speed > 6.3 {
+            self.sprint_energy -= dt * (0.17 - self.sk.stamina * 0.05) * heat;
+        } else if speed > 4.5 {
+            self.sprint_energy += dt * 0.008;
+        } else if speed > 2.0 {
+            self.sprint_energy += dt * 0.022 * (0.6 + 0.4 * self.max_stamina);
+        } else {
+            self.sprint_energy += dt * 0.035 * (0.6 + 0.4 * self.max_stamina);
+        }
+        self.sprint_energy = self.sprint_energy.clamp(0.0, 1.0);
         if sprinting {
             self.stamina -= dt * 0.03 * (1.35 - self.sk.stamina * 0.7) * heat;
         } else if speed > 3.5 {

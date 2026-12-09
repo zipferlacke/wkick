@@ -47,6 +47,8 @@ fn setup(
         MainCamera {
             look: Vec3::ZERO,
             pos: Vec3::new(0.0, 30.0, 60.0),
+            pos_v: Vec3::ZERO,
+            look_v: Vec3::ZERO,
         },
         DistanceFog {
             color: Color::srgba(0.7, 0.75, 0.8, 1.0),
