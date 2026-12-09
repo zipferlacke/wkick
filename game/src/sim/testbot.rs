@@ -151,7 +151,7 @@ impl Bot {
 
         if m.ball.owner == Some(a) {
             let to_goal = goal - me.pos;
-            if to_goal.length() < 22.0 && to_goal.normalize().dot(fwd) > 0.5 {
+            if to_goal.length() < 27.0 && to_goal.normalize().dot(fwd) > 0.5 {
                 self.tap(B_SHOOT, 0.32, "Schuss", t);
                 return (self.quant(to_goal.normalize()), to_goal.normalize());
             }

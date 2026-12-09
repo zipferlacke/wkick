@@ -322,15 +322,7 @@ impl Match {
                 pl.want_vel = to.normalize_or_zero() * speed;
                 // wer kaum läuft, schaut zum Ball (Körper offen zum Spiel)
                 if speed < 1.5 && pl.vel.length() < 1.8 {
-                    let want = angle_of(bx - pl.pos);
-                    let mut d = want - pl.facing;
-                    while d > std::f32::consts::PI {
-                        d -= std::f32::consts::TAU;
-                    }
-                    while d < -std::f32::consts::PI {
-                        d += std::f32::consts::TAU;
-                    }
-                    pl.facing += d * (dt * 5.0).min(1.0);
+                    pl.look = Some(angle_of(bx - pl.pos));
                 }
             }
         }

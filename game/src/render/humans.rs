@@ -57,7 +57,12 @@ pub struct HumanModel {
     pub graph: Option<Handle<AnimationGraph>>,
     pub nodes: Vec<(Clip, AnimationNodeIndex, f32)>, // Clip, Knoten, Dauer
     /// Bewegungsdatenbank (Gameplay Football): Name → Knoten
-    pub gf: std::collections::HashMap<String, AnimationNodeIndex>,
+    /// GF-Bewegungen (Clip je Name). Sie hängen NICHT im Graphen: jede Figur hat einen eigenen
+    /// kleinen Graphen mit zwei Plätzen, in die der jeweils nötige Clip gelegt wird – sonst
+    /// würde Bevy für jeden Knochen jeder Figur alle ~1000 Bewegungen durchgehen.
+    pub gf: std::collections::HashMap<String, Handle<AnimationClip>>,
+    /// die zwei GF-Plätze im (Vorlagen-)Graphen
+    pub slots: [AnimationNodeIndex; 2],
     pub failed: bool,
     pub kick_contact: f32,
     logged: bool,
@@ -105,10 +110,13 @@ fn prepare_model(
     let mut gf = std::collections::HashMap::new();
     for (name, h) in g.named_animations.iter() {
         if name.starts_with("gf/") {
-            let n = graph.add_clip(h.clone(), 1.0, graph.root);
-            gf.insert(name.to_string(), n);
+            gf.insert(name.to_string(), h.clone());
         }
     }
+    let placeholder = g.named_animations.get("idle").cloned().unwrap_or_default();
+    let s0 = graph.add_clip(placeholder.clone(), 1.0, graph.root);
+    let s1 = graph.add_clip(placeholder, 1.0, graph.root);
+    model.slots = [s0, s1];
     model.gf = gf;
     model.kick_contact = 0.75;
     model.nodes = nodes;
@@ -315,6 +323,11 @@ pub struct HumanAnim {
     /// laufende Bewegung aus der Datenbank (Knoten, Gewicht)
     act: Option<(AnimationNodeIndex, f32)>,
     act_id: Option<u16>,
+    /// vorige Bewegung, wird ausgeblendet (weicher Übergang wie in GF)
+    prev: Option<(AnimationNodeIndex, f32)>,
+    /// eigener Graph und welche Bewegung (id) gerade in welchem GF-Platz liegt
+    graph: Option<Handle<AnimationGraph>>,
+    slot_id: [Option<u16>; 2],
 }
 
 /// Figur als Kind des Spieler-Wurzelknotens anhängen
@@ -351,6 +364,7 @@ fn on_scene_ready(
     names: Query<&GltfMaterialName>,
     mut morphs: Query<&mut MorphWeights>,
     mut anim_players: Query<&mut AnimationPlayer>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
     bone_names: Query<&Name>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
@@ -437,8 +451,11 @@ fn on_scene_ready(
             }
         }
         if let Ok(mut ap) = anim_players.get_mut(e) {
-            if let Some(g) = &model.graph {
-                commands.entity(e).insert(AnimationGraphHandle(g.clone()));
+            if let Some(g) = model.graph.as_ref().and_then(|g| graphs.get(g)).cloned() {
+                // eigener Graph je Figur (GF-Plätze werden je nach Bewegung neu belegt)
+                let h = graphs.add(g);
+                anim.graph = Some(h.clone());
+                commands.entity(e).insert(AnimationGraphHandle(h));
             }
             // Fortbewegung läuft dauerhaft, Gewichte regelt animate_humans
             for (c, _) in LOCO {
@@ -589,6 +606,7 @@ fn animate_humans(
     model: Res<HumanModel>,
     mut humans: Query<(&HumanLook, &mut HumanAnim, Option<&FreeRunner>)>,
     mut anim_players: Query<&mut AnimationPlayer>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
 ) {
     let view = game.view();
     let dt = time.delta_secs().min(0.1);
@@ -603,25 +621,71 @@ fn animate_humans(
         let Some(p) = m.players.get(look.idx) else { continue };
         let speed = p.vel.length();
 
-        // Bewegung aus der Datenbank: Zeit kommt aus der Simulation (Ballkontakt im Trefferbild)
-        let act_node = p.act.and_then(|a| {
-            let info = crate::sim::anims::get(a.id);
-            model.gf.get(&info.name).map(|n| (*n, a.id, a.t.min(info.dur - 0.001)))
-        });
+        // Bewegung aus der Datenbank: Zeit kommt aus der Simulation (Ballkontakt im Trefferbild).
+        // Ohne besondere Bewegung läuft der Spieler in einer GF-Laufbewegung (loco).
+        let kick_oneshot = p.act.is_none()
+            && ((matches!(p.state, PState::Kicking { .. }) && m.throw_anim.map(|t| t.0) != Some(look.idx))
+                || matches!(p.state, PState::Jump { .. } | PState::Celebrate { .. }));
+        let from_db = |id: u16, t: f32| {
+            let info = crate::sim::anims::get(id);
+            model.gf.get(&info.name).map(|h| (h.clone(), id, t.min(info.dur - 0.001).max(0.0)))
+        };
+        let want = p
+            .act
+            .and_then(|a| from_db(a.id, a.t))
+            .or_else(|| if kick_oneshot { None } else { p.loco.and_then(|l| from_db(l.id, l.t)) });
+        // Clip in einen der zwei Plätze legen: dort, wo er schon liegt, sonst in den freien
+        let act_node = match want {
+            None => None,
+            Some((clip, id, t)) => {
+                let slot = if let Some(k) = ha.slot_id.iter().position(|s| *s == Some(id)) {
+                    k
+                } else {
+                    let main = ha.act.and_then(|a| model.slots.iter().position(|s| *s == a.0));
+                    let k = match main { Some(m) => 1 - m, None => 0 };
+                    if let Some(g) = ha.graph.as_ref().and_then(|g| graphs.get_mut(g)) {
+                        if let Some(node) = g.get_mut(model.slots[k]) {
+                            node.node_type = AnimationNodeType::Clip(clip);
+                        }
+                    }
+                    // der Platz wird neu belegt: falls er gerade ausgeblendet wird, ist das vorbei
+                    if ha.prev.map(|p| p.0) == Some(model.slots[k]) {
+                        ha.prev = None;
+                    }
+                    ha.slot_id[k] = Some(id);
+                    // neu starten, damit der Spieler den neuen Clip nimmt
+                    ap.stop(model.slots[k]);
+                    k
+                };
+                Some((model.slots[slot], id, t))
+            }
+        };
+        const FADE: f32 = 0.1;
         if let Some((n, id, t)) = act_node {
             if ha.act_id != Some(id) {
-                // vorherige Bewegung ausblenden (harter Wechsel ist bei Folgebewegungen kaum sichtbar)
-                if let Some((old, _)) = ha.act {
+                if let Some((old, ow)) = ha.act {
                     if old != n {
-                        ap.stop(old);
+                        // alte Bewegung bleibt stehen und wird ausgeblendet
+                        if let Some((pn, _)) = ha.prev {
+                            if pn != n && pn != old {
+                                ap.stop(pn);
+                            }
+                        }
+                        ha.prev = Some((old, ow));
                     }
                 }
-                ap.start(n).set_speed(0.0);
-                let w0 = ha.act.map(|a| a.1).unwrap_or(0.0);
+                if ha.prev.map(|p| p.0) == Some(n) {
+                    ha.prev = None;
+                }
+                let same = ha.act.map(|a| a.0) == Some(n);
+                if !same {
+                    ap.start(n).set_speed(0.0);
+                }
+                let w0 = if same { ha.act.map(|a| a.1).unwrap_or(0.0) } else { 0.0 };
                 ha.act = Some((n, w0));
                 ha.act_id = Some(id);
             }
-            let w = (ha.act.map(|a| a.1).unwrap_or(0.0) + dt / 0.1).min(1.0);
+            let w = (ha.act.map(|a| a.1).unwrap_or(0.0) + dt / FADE).min(1.0);
             ha.act = Some((n, w));
             if let Some(a) = ap.animation_mut(n) {
                 a.seek_to(t).set_speed(0.0).set_weight(w);
@@ -639,7 +703,23 @@ fn animate_humans(
                 }
             }
         }
-        let act_w = ha.act.map(|a| a.1).unwrap_or(0.0);
+        // vorige Bewegung ausblenden
+        if let Some((pn, pw)) = ha.prev {
+            let main_w = ha.act.map(|a| a.1).unwrap_or(0.0);
+            let pw = pw.min(1.0 - main_w) - dt / FADE * 0.25;
+            if pw <= 0.0 {
+                if ha.act.map(|a| a.0) != Some(pn) {
+                    ap.stop(pn);
+                }
+                ha.prev = None;
+            } else {
+                ha.prev = Some((pn, pw));
+                if let Some(a) = ap.animation_mut(pn) {
+                    a.set_weight(pw);
+                }
+            }
+        }
+        let act_w = (ha.act.map(|a| a.1).unwrap_or(0.0) + ha.prev.map(|a| a.1).unwrap_or(0.0)).min(1.0);
 
         // Einmal-Bewegungen auslösen
         let want_one = match p.state {

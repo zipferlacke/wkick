@@ -6,7 +6,7 @@ use super::{Match, Phase, SetPieceKind};
 
 const VERSION: f32 = 1.0;
 const HEADER: usize = 24;
-const PER_PLAYER: usize = 13;
+const PER_PLAYER: usize = 14;
 
 impl Match {
     pub fn snapshot(&self) -> Vec<f32> {
@@ -73,6 +73,8 @@ impl Match {
                 p.anim,
                 // laufende Bewegung (Datenbank): id·4 + Zeit, -1 = keine
                 p.act.map(|a| a.id as f32 * 4.0 + a.t.min(3.99)).unwrap_or(-1.0),
+                // Laufbewegung (GF-Laufen): id·4 + Zeit, -1 = keine
+                p.loco.map(|l| l.id as f32 * 4.0 + l.t.min(3.99)).unwrap_or(-1.0),
             ]);
         }
         v.push(self.controllers.len() as f32);
@@ -183,7 +185,21 @@ impl Match {
                 p.anim = v[o + 11];
             }
             if i < self.players.len() {
-                let a = v[o + PER_PLAYER - 1];
+                let lv = v[o + PER_PLAYER - 1];
+                self.players[i].loco = if lv < 0.0 {
+                    None
+                } else {
+                    let id = (lv / 4.0).floor();
+                    Some(super::loco::Loco {
+                        id: id as u16,
+                        t: lv - id * 4.0,
+                        base_facing: self.players[i].facing,
+                        smuggle: 0.0,
+                        applied: 0.0,
+                        want_at: Vec2::ZERO,
+                    })
+                };
+                let a = v[o + PER_PLAYER - 2];
                 self.players[i].act = if a < 0.0 {
                     None
                 } else {

@@ -213,7 +213,7 @@ impl Match {
             dir
         };
         let p = &mut self.players[i];
-        let sp = (p.vel.length() * 0.9 + 2.5).clamp(4.5, 8.0);
+        let sp = (p.vel.length() + 2.2).clamp(4.5, 10.0);
         p.vel = dir * sp;
         p.facing = angle_of(dir);
         p.state = PState::Slide { t: 0.75, dir };
@@ -260,11 +260,12 @@ impl Match {
                         self.players[o].state = PState::Fallen { t: 0.8 };
                     } else {
                         let speed = self.players[s].vel.length();
-                        let sev = 0.3
-                            + behind * 0.4
-                            + sk.aggression * 0.15
-                            + speed * 0.02
-                            + self.rng.f32() * 0.2
+                        // rücksichtslos (von hinten, schnell) = Gelb; Rot nur bei übermäßiger Härte
+                        let sev = 0.2
+                            + behind * 0.35
+                            + sk.aggression * 0.12
+                            + speed * 0.008
+                            + self.rng.f32() * 0.1
                             + if won { -0.25 } else { 0.0 };
                         self.foul_reason = if behind > 0.5 { "Grätsche von hinten" } else if won { "Grätsche – Gegner nach dem Ball getroffen" } else { "Grätsche – Ball verfehlt" };
                         self.foul(s, o, sev.clamp(0.1, 1.0));
@@ -351,8 +352,11 @@ impl Match {
             let name = self.players[offender].name.clone();
             let red =
                 severity > 0.88 || (dogso && !penalty) || (dogso && penalty && severity > 0.5);
+            // Grätsche/Tritt von hinten ist immer mindestens Gelb (rücksichtslos)
+            let from_behind = reason.contains("von hinten");
             let yellow = !red
-                && (severity > 0.55 && self.rng.chance(0.4 + severity * 0.6)
+                && (from_behind
+                    || severity > 0.55 && self.rng.chance(0.4 + severity * 0.6)
                     || (dogso && penalty)
                     || (self.players[offender].fouls >= 3 && self.rng.chance(0.4)));
             if red {
@@ -617,6 +621,13 @@ impl Match {
         self.sp_call = None;
         self.sp_aimed = false;
         self.sp_view_alt = false;
+        // Abstoß: Torwart schickt die Mannschaft auf eine Seite (dorthin geht der lange Ball)
+        self.gk_side = 0.0;
+        if kind == SetPieceKind::GoalKick {
+            let opp_y: f32 = self.on_pitch(1 - team).iter().map(|&j| self.players[j].pos.y).sum::<f32>();
+            // auf die Seite mit weniger Gegnern, sonst zufällig
+            self.gk_side = if opp_y.abs() > 15.0 { -opp_y.signum() } else if self.rng.chance(0.5) { 1.0 } else { -1.0 };
+        }
         self.phase = Phase::SetPiece {
             kind,
             team,
@@ -863,6 +874,16 @@ impl Match {
                 let poss = attacking;
                 let mut t = slot_target(&slot, spot, dir, poss, &self.teams[my as usize].tactics);
                 let nt = match self.phase { Phase::SetPiece { t, .. } => t, _ => 0.0 };
+                if kind == SetPieceKind::GoalKick && self.gk_side != 0.0 && !p.is_gk {
+                    // ganze Mannschaft verschiebt zur angesagten Seite, Angreifer rücken auf
+                    let side = self.gk_side;
+                    if attacking {
+                        let up = if slot.role.attacking() { 6.0 } else { 0.0 };
+                        t = Vec2::new(t.x + dir * up, (t.y + side * 13.0).clamp(-HALF_W + 3.0, HALF_W - 3.0));
+                    } else {
+                        t.y = (t.y + side * 8.0).clamp(-HALF_W + 3.0, HALF_W - 3.0);
+                    }
+                }
                 if attacking && kind != SetPieceKind::KickOff && !p.is_gk {
                     // gerufener Spieler läuft zum gewünschten Punkt
                     if let Some((ci, ct)) = self.sp_call {
@@ -879,7 +900,8 @@ impl Match {
                     near.sort_by(|&a, &b| {
                         self.players[a].pos.distance(spot).partial_cmp(&self.players[b].pos.distance(spot)).unwrap()
                     });
-                    if let Some(r) = near.iter().take(3).position(|&j| j == i) {
+                    let gk_long = kind == SetPieceKind::GoalKick && self.gk_side != 0.0;
+                    if let Some(r) = near.iter().take(if gk_long { 1 } else { 3 }).position(|&j| j == i) {
                         let ph = nt * (0.7 + r as f32 * 0.17) + i as f32 * 1.7;
                         let to = (t - spot).normalize_or(Vec2::new(dir, 0.0));
                         let perp = Vec2::new(-to.y, to.x);
@@ -963,22 +985,26 @@ impl Match {
         let mut all_ready = true;
         let att_goal = self.goal_pos(team);
         for i in self.all_on_pitch() {
+            if self.sub_waiting(i) {
+                // Wechsel: erst wenn der andere draußen ist (Standard wartet so lange)
+                self.players[i].want_vel = Vec2::ZERO;
+                all_ready = false;
+                continue;
+            }
+            if self.players[i].entering {
+                all_ready = false;
+            }
             let target = self.setpiece_target(i);
             let aimed = self.sp_aimed;
             let p = &mut self.players[i];
             let d = target.distance(p.pos);
             if Some(i) == taker && aimed {
-                // Schütze steht am Ball: nicht mehr laufen (sonst dreht ihn die Laufrichtung weg)
-                p.pos = p.pos.lerp(target, 0.2);
-                p.want_vel = Vec2::ZERO;
-                p.vel = Vec2::ZERO;
+                // Schütze steht am Ball: die letzten Zentimeter seitlich hintrippeln, Blick bleibt
+                p.look = Some(p.facing);
+                p.want_vel = if d > 0.12 { (target - p.pos) / d * (d * 2.5).min(1.2) } else { Vec2::ZERO };
                 continue;
             }
-            if nt > 6.0 && d > 14.0 {
-                // weit weg (z. B. nach Wechsel): hinstellen
-                p.pos = target;
-                p.vel = Vec2::ZERO;
-            } else if d > 0.3 {
+            if d > 0.3 {
                 p.want_vel = (target - p.pos).normalize() * (d * 1.5).min(7.5);
                 p.sprint = d > 6.0;
                 if Some(i) == taker || d > 2.0 {
@@ -987,19 +1013,21 @@ impl Match {
             } else {
                 p.want_vel = Vec2::ZERO;
             }
-            if Some(i) == taker {
-                let to_ball = spot - p.pos;
-                if to_ball.length() > 0.05 && !self.sp_aimed {
-                    p.facing = angle_of(to_ball);
-                }
-                // Schütze schaut ins Feld
+            if Some(i) == taker && !self.sp_aimed {
+                // Schütze schaut ins Feld: auf den letzten Metern mit Drehschritten einschwenken
                 let aim = match kind {
                     SetPieceKind::ThrowIn => Vec2::new(0.0, -spot.y.signum()),
                     _ => (att_goal - spot).normalize_or_zero(),
                 };
-                // einmal beim Ankommen ins Feld drehen – danach dreht der Mensch selbst
-                if d < 0.8 && !self.sp_aimed {
-                    p.facing = angle_of(aim);
+                if d < 3.0 {
+                    p.look = Some(angle_of(aim));
+                }
+                let off = wrap_angle(angle_of(aim) - p.facing).abs();
+                // angekommen und (fast) ausgerichtet – danach dreht der Mensch selbst
+                if d < 0.8 && (off < 0.3 || nt > 6.0) {
+                    if off < 0.3 {
+                        p.facing = angle_of(aim);
+                    }
                     self.sp_aimed = true;
                 }
             }
@@ -1015,15 +1043,8 @@ impl Match {
             }
             let p = &mut self.players[i];
             if p.vel.length() < 1.2 {
-                let want = angle_of(spot - p.pos);
-                let mut d = want - p.facing;
-                while d > std::f32::consts::PI {
-                    d -= std::f32::consts::TAU;
-                }
-                while d < -std::f32::consts::PI {
-                    d += std::f32::consts::TAU;
-                }
-                p.facing += d * (dt * 4.0).min(1.0);
+                // zum Ball schauen: über die Laufbewegung (Drehschritte), nicht auf der Stelle drehen
+                p.look = Some(angle_of(spot - p.pos));
             }
         }
         let _ = resolve_collisions(&mut self.players);
@@ -1036,12 +1057,13 @@ impl Match {
         // Schütze muss am Ball stehen (spätestens nach 5 s wird er hingestellt)
         let tk_target = self.setpiece_target(tk);
         let mut tk_d = self.players[tk].pos.distance(tk_target);
-        if nt > 5.0 && tk_d > 0.8 {
+        // Schütze läuft zum Ball (Notlösung nur, falls er nach 12 s immer noch nicht da ist)
+        if nt > 12.0 && tk_d > 0.8 {
             self.players[tk].pos = tk_target;
             self.players[tk].vel = Vec2::ZERO;
             tk_d = 0.0;
         }
-        if tk_d < 0.8 && !self.sp_aimed {
+        if tk_d < 0.8 && !self.sp_aimed && nt > 8.0 {
             let aim = match kind {
                 SetPieceKind::ThrowIn => Vec2::new(0.0, -spot.y.signum()),
                 _ => (att_goal - spot).normalize_or_zero(),
@@ -1049,7 +1071,9 @@ impl Match {
             self.players[tk].facing = angle_of(aim);
             self.sp_aimed = true;
         }
-        let ready = ((all_ready && nt > 1.0) || nt > 3.0) && tk_d < 0.8;
+        // laufender Wechsel: weiter erst, wenn der Neue auf dem Platz ist (höchstens 25 s)
+        let subs_busy = self.players.iter().any(|p| p.leaving || p.entering) && nt < 25.0;
+        let ready = ((all_ready && nt > 1.0) || nt > 3.0) && tk_d < 0.8 && !subs_busy;
         let callers: Vec<usize> = self.controllers.iter().enumerate().filter(|(_, c)| c.team == team && c.active == Some(tk)).map(|(i, _)| i).collect();
         for ci in callers {
             self.setpiece_call(ci, tk);
@@ -1282,15 +1306,17 @@ impl Match {
                 self.kick(tk, req);
             }
             SetPieceKind::GoalKick => {
-                let long = tac.passing_length > 0.55 || self.rng.chance(0.35);
+                let long = self.gk_side != 0.0 || tac.passing_length > 0.55 || self.rng.chance(0.35);
                 if long {
+                    let side = self.gk_side;
                     let fwd = self
                         .on_pitch(team)
                         .into_iter()
                         .filter(|&j| self.slot_of(j).role.attacking())
                         .min_by(|&a, &b| {
-                            let oa = self.openness(a);
-                            let ob = self.openness(b);
+                            // auf der angesagten Seite, möglichst frei
+                            let oa = self.openness(a) + self.players[a].pos.y * side * 0.08;
+                            let ob = self.openness(b) + self.players[b].pos.y * side * 0.08;
                             ob.partial_cmp(&oa).unwrap()
                         });
                     let target = fwd

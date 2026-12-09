@@ -1,0 +1,254 @@
+//! Spielszenen auf Plausibilität prüfen (dieselben Szenen gibt es als Aufnahme:
+//! WKICK_SCENE=<name>, siehe README). Jede Szene läuft deterministisch ab.
+use glam::Vec2;
+use wkick::sim::env::{HALF_L, HALF_W};
+use wkick::sim::events::GameEvent;
+use wkick::sim::scenes::*;
+use wkick::sim::*;
+
+pub struct Run {
+    pub m: Match,
+    pub d: Director,
+    pub st: MotionStats,
+    /// Spielerpositionen je Schritt (für Wege/Abstände)
+    pub track: Vec<Vec<Vec2>>,
+    pub phases: Vec<u8>,
+}
+
+pub fn run_scene(name: &str, secs: f32) -> Run {
+    let mut m = scene_match(name);
+    let mut d = Director::new(name);
+    let mut st = MotionStats::default();
+    let mut track = vec![];
+    let mut phases = vec![];
+    d.start(&mut m);
+    // nur Spieler auf dem Platz (Eingewechselte kommen von der Bank – kein „Sprung“)
+    let snap = |m: &Match| -> Vec<Vec2> { m.players.iter().map(|p| if p.on_pitch { p.pos } else { Vec2::NAN }).collect() };
+    let mut before: Vec<Vec2> = snap(&m);
+    for _ in 0..(secs / DT) as usize {
+        for (slot, pad) in d.tick(&mut m, DT) {
+            m.set_pad(slot, pad);
+        }
+        let ph0 = m.phase.code();
+        m.step(DT);
+        // Torjubel gehört dazu; beim Phasenwechsel (z. B. Anstoß nach dem Tor: Schnitt) nicht
+        if matches!(m.phase, Phase::Play | Phase::SetPiece { .. } | Phase::Goal { .. }) && m.phase.code() == ph0 {
+            check_step(&m, &before, &mut st);
+        }
+        before = snap(&m);
+        track.push(m.players.iter().map(|p| p.pos).collect());
+        phases.push(m.phase.code());
+    }
+    for l in &d.log {
+        println!("  [{name}] {l}");
+    }
+    println!(
+        "  [{name}] Bewegung: {} Proben, ohne Animation {:.2}%, Tempo daneben {:.2}%, Richtung daneben {:.2}%, Sprünge {}",
+        st.samples,
+        st.rate(st.unanimated) * 100.0,
+        st.rate(st.speed_slip) * 100.0,
+        st.rate(st.dir_slip) * 100.0,
+        st.teleports
+    );
+    Run { m, d, st, track, phases }
+}
+
+fn motion_ok(r: &Run, name: &str) {
+    assert!(r.st.rate(r.st.unanimated) < 0.01, "{name}: Spieler bewegen sich ohne Laufbewegung");
+    assert!(r.st.rate(r.st.speed_slip) < 0.04, "{name}: Tempo passt nicht zur Bewegung (Rutschen)");
+    assert!(r.st.rate(r.st.dir_slip) < 0.04, "{name}: Richtung passt nicht zur Bewegung");
+    assert_eq!(r.st.teleports, 0, "{name}: Spieler springen (Teleport)");
+}
+
+fn events<'a>(m: &'a Match) -> impl Iterator<Item = &'a GameEvent> {
+    m.events.iter()
+}
+
+#[test]
+fn goalkick_side() {
+    let r = run_scene("goalkick_side", 14.0);
+    motion_ok(&r, "Abstoß");
+    let m = &r.m;
+    // die eigene Mannschaft stand beim Abstoß auf der angesagten Seite
+    let kick_t = r.phases.iter().position(|&p| p == Phase::Play.code()).expect("Abstoß ausgeführt");
+    let side = r.m.gk_side;
+    println!("  Abstoß nach {:.1} s, Seite {side}", kick_t as f32 * DT);
+    let mean_y: f32 = m.on_pitch(0).iter().filter(|&&i| !m.players[i].is_gk).map(|&i| r.track[kick_t][i].y).sum::<f32>() / 10.0;
+    println!("  mittlere Breite der Mannschaft beim Abstoß: {mean_y:.1} m");
+    assert!(side != 0.0 && mean_y * side > 5.0, "Mannschaft verschiebt zur angesagten Seite");
+    // langer Ball dorthin, jemand kommt an den Ball
+    let kicks: Vec<_> = events(m).filter_map(|e| if let GameEvent::Kick { .. } = e { Some(e) } else { None }).collect();
+    assert!(kicks.len() >= 2, "Ball wird gespielt und danach wieder berührt");
+    assert!(m.ball.owner.is_some() || m.ball.last_touch != m.keeper(0), "Ball wird erobert/angenommen");
+}
+
+#[test]
+fn buildup() {
+    let r = run_scene("buildup", 25.0);
+    motion_ok(&r, "Spielaufbau");
+    let s = &r.m.teams[0].stats;
+    println!("  Pässe {} angekommen {}", s.passes, s.passes_ok);
+    let own: usize = r.track.len();
+    let _ = own;
+    assert!(s.passes_ok >= 2, "Spielaufbau mit mehreren Pässen");
+}
+
+#[test]
+fn throwin_free() {
+    let r = run_scene("throwin_free", 10.0);
+    motion_ok(&r, "Einwurf");
+    let m = &r.m;
+    let kick_t = r.phases.iter().position(|&p| p == Phase::Play.code()).expect("Einwurf ausgeführt");
+    println!("  Einwurf nach {:.1} s", kick_t as f32 * DT);
+    // Mitspieler haben sich bewegt (Freilaufen), nicht nur gestanden
+    let moved = m
+        .on_pitch(0)
+        .iter()
+        .filter(|&&i| !m.players[i].is_gk)
+        .filter(|&&i| {
+            let path: f32 = (1..kick_t).map(|k| r.track[k][i].distance(r.track[k - 1][i])).sum();
+            path > 8.0 && r.track[kick_t][i].distance(Vec2::new(r.track[0][i].x, r.track[0][i].y)) > 2.0
+        })
+        .count();
+    println!("  Mitspieler, die sich freilaufen: {moved}");
+    assert!(moved >= 2, "mindestens zwei Mitspieler laufen sich frei");
+    // nach dem Einwurf hat ein Mitspieler den Ball (nicht gleich verloren)
+    let got = r.m.events.iter().any(|e| matches!(e, GameEvent::Kick { team: 0, kind, .. } if *kind != "throw"));
+    let first_after = r.m.events.iter().filter_map(|e| if let GameEvent::Kick { team, kind, .. } = e { Some((*team, *kind)) } else { None }).skip_while(|k| k.1 != "throw").nth(1);
+    println!("  nach dem Einwurf: {first_after:?}");
+    assert!(got || r.m.possession_team() == Some(0), "Einwurf kommt beim Mitspieler an");
+}
+
+#[test]
+fn substitution() {
+    let r = run_scene("substitution", 30.0);
+    motion_ok(&r, "Wechsel");
+    let m = &r.m;
+    let (off1, off2, on1, on2) = (r.d.cast[0], r.d.cast[1], r.d.cast[2], r.d.cast[3]);
+    // Ausgewechselte gehen (kein Verschwinden), Eingewechselte kommen von der Seitenlinie
+    for off in [off1, off2] {
+        let mut path = 0.0;
+        let mut max_step: f32 = 0.0;
+        for k in 1..r.track.len() {
+            let s = r.track[k][off].distance(r.track[k - 1][off]);
+            path += s;
+            max_step = max_step.max(s);
+        }
+        let end = r.track.last().unwrap()[off];
+        println!("  raus {off}: Weg {path:.1} m, Ende {:.1},{:.1}, schnellster Schritt {:.2} m", end.x, end.y, max_step);
+        assert!(end.y.abs() > HALF_W || end.x.abs() > HALF_L, "Ausgewechselter hat das Feld verlassen");
+        assert!(max_step < 0.1, "geht vom Platz (kein Sprint/Sprung)");
+        assert!(!m.players[off].on_pitch);
+    }
+    for on in [on1, on2] {
+        let start = r.track[0][on];
+        let p = m.players[on].pos;
+        println!("  rein {on}: von {:.1},{:.1} nach {:.1},{:.1}", start.x, start.y, p.x, p.y);
+        assert!(start.y.abs() > HALF_W, "kommt von außerhalb");
+        assert!(p.y.abs() < HALF_W - 1.0, "ist auf dem Platz");
+        assert!(m.players[on].on_pitch);
+    }
+    // der Einwurf wartet, bis beide draußen bzw. drin sind
+    let kick_t = r.phases.iter().position(|&p| p == Phase::Play.code());
+    println!("  Spiel geht weiter nach {:?} s", kick_t.map(|k| k as f32 * DT));
+    assert!(kick_t.map(|k| k as f32 * DT > 4.0).unwrap_or(false), "Spiel ruht während des Wechsels");
+}
+
+#[test]
+fn streaker() {
+    let r = run_scene("streaker", 45.0);
+    motion_ok(&r, "Flitzer");
+    let m = &r.m;
+    let caught = events(m).any(|e| matches!(e, GameEvent::Message { text } if text.contains("Flitzer")));
+    assert!(caught, "Ordner fangen den Flitzer");
+    assert!(m.extras.is_empty(), "alle wieder vom Platz");
+    assert!(m.hold <= 0.0, "Spiel geht weiter");
+    // Spieler erstarren nicht: sie drehen sich zum Geschehen
+    println!("  Halten vorbei, Phase {}", m.phase.code());
+}
+
+#[test]
+fn attack_goal() {
+    let r = run_scene("attack_goal", 15.0);
+    motion_ok(&r, "Angriff");
+    let goal = events(&r.m).any(|e| matches!(e, GameEvent::Goal { team: 0, .. }));
+    let passes = r.m.teams[0].stats.passes;
+    println!("  Pässe {passes}, Schüsse {}, Tor {goal}", r.m.teams[0].stats.shots);
+    assert!(passes >= 1 && r.m.teams[0].stats.shots >= 1);
+    assert!(goal, "Schuss geht ins Tor");
+    // Jubel: Schütze ist zur Eckfahne gelaufen, Mitspieler zu ihm
+    let jubel = r.m.players.iter().filter(|p| p.team == 0 && p.cele > 0).count();
+    println!("  jubelnde Spieler: {jubel}");
+}
+
+#[test]
+fn attack_save() {
+    let r = run_scene("attack_save", 9.0);
+    motion_ok(&r, "Angriff (gehalten)");
+    let goal = events(&r.m).any(|e| matches!(e, GameEvent::Goal { .. }));
+    let save = events(&r.m).any(|e| matches!(e, GameEvent::Save { team: 1, .. }));
+    println!("  Schüsse {}, aufs Tor {}, Tor {goal}, Parade {save}", r.m.teams[0].stats.shots, r.m.teams[0].stats.on_target);
+    assert!(!goal && save, "Torwart hält");
+}
+
+fn fouls_cards(m: &Match) -> (usize, Vec<&'static str>) {
+    let fouls = events(m).filter(|e| matches!(e, GameEvent::Foul { .. })).count();
+    let cards = events(m).filter_map(|e| if let GameEvent::Card { color, .. } = e { Some(*color) } else { None }).collect();
+    (fouls, cards)
+}
+
+#[test]
+fn duel_clean() {
+    let r = run_scene("duel_clean", 5.0);
+    motion_ok(&r, "Zweikampf sauber");
+    let (fouls, cards) = fouls_cards(&r.m);
+    println!("  Fouls {fouls}, Karten {cards:?}, Ballbesitz {:?}", r.m.possession_team());
+    assert_eq!(fouls, 0, "sauberes Tackling");
+    assert_eq!(r.m.ball.last_touch_team, 0, "Ball geht an den Verteidiger");
+}
+
+#[test]
+fn duel_yellow() {
+    let r = run_scene("duel_yellow", 6.0);
+    let (fouls, cards) = fouls_cards(&r.m);
+    println!("  Fouls {fouls}, Karten {cards:?}");
+    assert!(fouls >= 1 && cards.contains(&"yellow"), "Foul von hinten: Gelb");
+}
+
+#[test]
+fn duel_red() {
+    let r = run_scene("duel_red", 6.0);
+    let (fouls, cards) = fouls_cards(&r.m);
+    println!("  Fouls {fouls}, Karten {cards:?}");
+    assert!(fouls >= 1 && cards.contains(&"red"), "Notbremse: Rot");
+}
+
+#[test]
+#[ignore]
+fn trace_scene() {
+    let name = std::env::var("SCENE").unwrap_or("buildup".into());
+    let secs: f32 = std::env::var("SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(6.0);
+    let mut m = scene_match(&name);
+    let mut d = Director::new(&name);
+    d.start(&mut m);
+    for k in 0..(secs / DT) as usize {
+        for (slot, pad) in d.tick(&mut m, DT) {
+            m.set_pad(slot, pad);
+        }
+        m.step(DT);
+        if k % 6 == 0 {
+            let b = &m.ball;
+            let mut cast = d.cast.clone();
+            if let Some(t) = m.pass_target { cast.push(t); }
+            let who: Vec<String> = cast.iter().map(|&i| {
+                let p = &m.players[i];
+                format!("{i}:{:.1},{:.1} v{:.1} w{:.1} f{:.2} {:?} act {:?} int {:?}", p.pos.x, p.pos.y, p.vel.length(), p.want_vel.length(), p.facing, p.state, p.act.map(|a| wkick::sim::anims::get(a.id).name.clone()), p.intent)
+            }).collect();
+            println!("{:5.2} ball {:.1},{:.1},{:.1} v{:.1} own {:?} lt {:?} ph {} | {}", k as f32 * DT, b.pos.x, b.pos.y, b.pos.z, b.vel.length(), b.owner, b.last_touch, m.phase.code(), who.join(" | "));
+        }
+    }
+    for e in &m.events {
+        let s = format!("{e:?}");
+        if !s.starts_with("Bounce") { println!("EV {s}"); }
+    }
+}

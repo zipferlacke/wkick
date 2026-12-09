@@ -1,0 +1,552 @@
+//! Spielszenen zum Prüfen (Tests und Aufnahmen mit WKICK_SCENE): jede Szene stellt eine
+//! Situation her und spielt sie mit einem „Regie-Bot“ durch, der wie ein Mensch Tasten drückt.
+//! Die Tests in tests/scene_test.rs prüfen danach, ob der Ablauf plausibel war.
+use super::control::*;
+use super::env::{HALF_L, GOAL_HALF_W};
+use super::player::PState;
+use super::{Match, Phase, SetPieceKind};
+use crate::data::*;
+use glam::Vec2;
+
+fn demo_team(id: &str, shirt: &str, ovr: u8) -> TeamSetup {
+    let pos = [
+        "TW", "LV", "IV", "IV", "RV", "LM", "ZM", "ZM", "RM", "ST", "ST", "TW", "IV", "ZM", "LA", "ST", "RV", "ZDM",
+    ];
+    let players = pos
+        .iter()
+        .enumerate()
+        .map(|(i, p)| PlayerDef {
+            name: format!("{} {}", id, i + 1),
+            number: (i + 1) as u8,
+            pos: p.to_string(),
+            alt_pos: vec![],
+            foot: None,
+            height: None,
+            ovr: Some(ovr),
+            attr: None,
+            look: None,
+        })
+        .collect();
+    let kit = |c: &str| Kit {
+        shirt: c.into(),
+        shorts: "#ffffff".into(),
+        socks: c.into(),
+        sleeves: None,
+        pattern: None,
+        pattern_color: None,
+    };
+    TeamSetup {
+        id: id.into(),
+        name: id.into(),
+        short: id.chars().take(3).collect(),
+        season: "2024".into(),
+        kit: kit(shirt),
+        gk_kit: kit("#2a2a2a"),
+        players,
+        starting: (0..11).collect(),
+        bench: (11..18).collect(),
+        formation: "4-4-2".into(),
+        tactics: Tactics::default(),
+    }
+}
+
+/// Standardspiel für Tests/Szenen: Heim (rot) gegen Gast (blau), klares Wetter.
+/// `human`: Platz 0 steuert die Heimmannschaft (sonst Computer gegen Computer).
+pub fn config(seed: u64, human: bool) -> MatchConfig {
+    config_n(seed, if human { 1 } else { 0 })
+}
+
+/// `humans`: 0 = Computer gegen Computer, 1 = Platz 0 steuert Heim, 2 = zusätzlich Platz 1 den Gast
+pub fn config_n(seed: u64, humans: u8) -> MatchConfig {
+        MatchConfig {
+        home: demo_team("Heim", "#c8102e", 80),
+        away: demo_team("Gast", "#1d4ed8", 78),
+        rules: Rules::default(),
+        weather: WeatherConfig { kind: WeatherKind::Clear, intensity: 0.5, wind_speed: 3.0, ..Default::default() },
+        seed,
+        difficulty: 0.5,
+        controllers: (0..humans)
+            .map(|k| ControllerAssign {
+                slot: k,
+                team: k,
+                assist: Some("semi".into()),
+                hold_ball: None,
+                ball_mode: Some("leave".into()),
+            })
+            .collect(),
+    }
+}
+
+pub fn new_match(seed: u64, human: bool) -> Match {
+    Match::new(config(seed, human))
+}
+
+/// Alle Szenen (Name, Beschreibung)
+pub const SCENES: &[(&str, &str)] = &[
+    ("goalkick_side", "Abstoß: Mannschaft verschiebt auf eine Seite, Torwart schlägt den Ball dorthin, Kopfball-/Annahme-Duell"),
+    ("buildup", "Spielaufbau im Mittelfeld mit Pässen und Dribbling"),
+    ("throwin_free", "Einwurf: Mitspieler laufen sich frei, Einwurf zum freien Mann"),
+    ("substitution", "Doppelwechsel: zwei Spieler gehen an der Mittellinie runter, zwei kommen"),
+    ("streaker", "Flitzer läuft übers Feld, Ordner fangen ihn und führen ihn ab"),
+    ("attack_goal", "Dribbling vor dem Strafraum, Doppelpass, Schuss ins Tor"),
+    ("attack_save", "Dribbling vor dem Strafraum, Pass, Schuss – Torwart hält"),
+    ("duel_clean", "Zweikampf: sauberes Tackling, Ball geht an den Gegner"),
+    ("duel_yellow", "Zweikampf: Foul von hinten – Gelbe Karte"),
+    ("duel_red", "Zweikampf: Notbremse als letzter Mann – Rote Karte"),
+];
+
+/// Szene einrichten (nach Match::new). Gibt false zurück, wenn es die Szene nicht gibt.
+pub fn setup(m: &mut Match, scene: &str) -> bool {
+    let dir = m.teams[0].dir;
+    match scene {
+        "throwin" => {
+            m.phase = Phase::Play;
+            m.set_piece(SetPieceKind::ThrowIn, 0, Vec2::new(-8.0 * dir, 34.0));
+        }
+        "goalkick" => {
+            m.phase = Phase::Play;
+            m.set_piece(SetPieceKind::GoalKick, 0, Vec2::new(-dir * 47.0, 6.0));
+        }
+        "freekick" => {
+            m.phase = Phase::Play;
+            m.set_piece(SetPieceKind::FreeKick, 0, Vec2::new(dir * 30.0, -4.0));
+        }
+        "freekick_far" => {
+            m.phase = Phase::Play;
+            m.set_piece(SetPieceKind::FreeKick, 0, Vec2::new(-dir * 5.0, 12.0));
+        }
+        "corner" => {
+            m.phase = Phase::Play;
+            m.set_piece(SetPieceKind::Corner, 0, Vec2::new(dir * 52.5, 34.0));
+        }
+        "keeper" => {
+            m.phase = Phase::Play;
+            let k = m.keeper(0).unwrap();
+            m.players[k].pos = Vec2::new(-dir * 48.0, 2.0);
+            m.ball.place(m.players[k].pos);
+            m.ball.held = true;
+            m.ball.last_touch = Some(k);
+            m.ball.last_touch_team = 0;
+            m.gk_hold_t = 0.0;
+        }
+        "defend" => {
+            m.phase = Phase::Play;
+            let o = m.teams[1].lineup[9].unwrap();
+            m.players[o].pos = Vec2::new(-dir * 15.0, 5.0);
+            m.ball.place(m.players[o].foot_point());
+            m.ball.last_touch = Some(o);
+            m.ball.last_touch_team = 1;
+        }
+        "play" => {}
+        _ => return false,
+    }
+    true
+}
+
+
+// --------------------------------------------------------------------------- Regie
+
+/// Spielt eine Szene durch: richtet sie ein und drückt – wo nötig – Tasten wie ein Mensch.
+pub struct Director {
+    pub scene: String,
+    pub t: f32,
+    stage: u32,
+    stage_t: f32,
+    pr: [[u8; N_BTN]; 2],
+    /// beteiligte Spieler (je nach Szene: Angreifer, Mitspieler, Verteidiger …)
+    pub cast: Vec<usize>,
+    pub log: Vec<String>,
+    started: bool,
+}
+
+/// Wie viele gesteuerte Plätze die Szene braucht (0 = nur Computer)
+pub fn humans_for(scene: &str) -> u8 {
+    match scene {
+        "attack_goal" | "attack_save" => 1,
+        "duel_clean" | "duel_yellow" | "duel_red" => 2,
+        "throwin" | "goalkick" | "freekick" | "freekick_far" | "corner" | "keeper" | "defend" | "play" => 1,
+        _ => 0,
+    }
+}
+
+/// Seed je Szene (die Simulation ist deterministisch – so ist jede Szene reproduzierbar)
+pub fn seed_for(scene: &str) -> u64 {
+    match scene {
+        "attack_goal" => 1,
+        "attack_save" => 3,
+        "duel_clean" => 5,
+        "duel_yellow" => 4,
+        "duel_red" => 2,
+        _ => 42,
+    }
+}
+
+pub fn scene_match(scene: &str) -> Match {
+    Match::new(config_n(seed_for(scene), humans_for(scene)))
+}
+
+fn place_rest_far(m: &mut Match, keep: &[usize]) {
+    // alle anderen in ihre Grundordnung (Anstoß-Aufstellung), Torhüter ins Tor
+    for i in m.all_on_pitch() {
+        if keep.contains(&i) {
+            continue;
+        }
+        let p = &mut m.players[i];
+        p.vel = glam::Vec2::ZERO;
+        p.state = PState::Normal;
+        p.act = None;
+        p.loco = None;
+    }
+}
+
+impl Director {
+    pub fn new(scene: &str) -> Director {
+        Director { scene: scene.into(), t: 0.0, stage: 0, stage_t: 0.0, pr: [[0; N_BTN]; 2], cast: vec![], log: vec![], started: false }
+    }
+
+    fn next(&mut self, note: &str) {
+        self.stage += 1;
+        self.stage_t = 0.0;
+        self.log.push(format!("{:5.2} s: {note}", self.t));
+    }
+
+    fn press(&mut self, slot: usize, b: usize) {
+        self.pr[slot][b] = self.pr[slot][b].wrapping_add(1);
+    }
+
+    fn pad(&self, slot: usize, mv: Vec2, held: u8) -> Pad {
+        Pad { mv: mv.clamp_length_max(1.0), held, presses: self.pr[slot], aim: Vec2::ZERO }
+    }
+
+    /// Szene einrichten (einmal, vor dem ersten Schritt)
+    pub fn start(&mut self, m: &mut Match) {
+        if self.started {
+            return;
+        }
+        self.started = true;
+        let dir = m.teams[0].dir;
+        if setup(m, &self.scene) {
+            return;
+        }
+        match self.scene.as_str() {
+            "goalkick_side" => {
+                m.phase = Phase::Play;
+                m.set_piece(SetPieceKind::GoalKick, 0, Vec2::new(-dir * 47.0, 6.0));
+            }
+            "buildup" => {
+                m.phase = Phase::Play;
+                let cm = m.teams[0].lineup[6].unwrap();
+                m.players[cm].pos = Vec2::new(-dir * 14.0, -2.0);
+                m.players[cm].facing = if dir > 0.0 { 0.0 } else { std::f32::consts::PI };
+                m.ball.place(m.players[cm].foot_point());
+                m.ball.last_touch = Some(cm);
+                m.ball.last_touch_team = 0;
+                self.cast = vec![cm];
+            }
+            "throwin_free" => {
+                m.phase = Phase::Play;
+                m.set_piece(SetPieceKind::ThrowIn, 0, Vec2::new(dir * 8.0, 34.0));
+            }
+            "substitution" => {
+                m.phase = Phase::Play;
+                m.set_piece(SetPieceKind::ThrowIn, 1, Vec2::new(-dir * 20.0, -34.0));
+                let off1 = m.teams[0].lineup[9].unwrap();
+                let off2 = m.teams[0].lineup[5].unwrap();
+                let on1 = m.teams[0].bench[3];
+                let on2 = m.teams[0].bench[2];
+                let _ = m.command(super::Command::Substitute { team: 0, off: off1, on: on1 });
+                let _ = m.command(super::Command::Substitute { team: 0, off: off2, on: on2 });
+                self.cast = vec![off1, off2, on1, on2];
+            }
+            "streaker" => {
+                m.phase = Phase::Play;
+                m.set_piece(SetPieceKind::FreeKick, 0, Vec2::new(-dir * 12.0, 8.0));
+            }
+            "attack_goal" | "attack_save" => {
+                m.phase = Phase::Play;
+                let a = m.teams[0].lineup[9].unwrap();
+                let b = m.teams[0].lineup[10].unwrap();
+                let gx = dir * HALF_L;
+                let keep: Vec<usize> = vec![a, b];
+                place_rest_far(m, &keep);
+                m.players[a].pos = Vec2::new(gx - dir * 27.0, -4.0);
+                m.players[a].facing = if dir > 0.0 { 0.0 } else { std::f32::consts::PI };
+                m.players[b].pos = Vec2::new(gx - dir * 19.0, 10.0);
+                // Abwehr: zwei Innenverteidiger vor dem Strafraum, Rest weiter weg
+                let defs: Vec<usize> = (1..5).filter_map(|k| m.teams[1].lineup[k]).collect();
+                // Abwehr aufgerückt/zu weit außen: Angriff in Überzahl durch die Mitte
+                let spots = if self.scene == "attack_save" {
+                    [Vec2::new(gx - dir * 16.0, -13.0), Vec2::new(gx - dir * 22.0, 14.0), Vec2::new(gx - dir * 12.0, 17.0), Vec2::new(gx - dir * 10.0, -18.0)]
+                } else {
+                    [Vec2::new(gx - dir * 13.0, -7.0), Vec2::new(gx - dir * 15.0, -1.0), Vec2::new(gx - dir * 14.0, 5.0), Vec2::new(gx - dir * 10.0, 13.0)]
+                };
+                for (k, &d) in defs.iter().enumerate() {
+                    m.players[d].pos = spots[k];
+                    m.players[d].facing = if dir > 0.0 { std::f32::consts::PI } else { 0.0 };
+                }
+                // Mittelfeld des Gegners hinter dem Ball (kommt zu spät)
+                for k in 5..11 {
+                    if let Some(j) = m.teams[1].lineup[k] {
+                        m.players[j].pos = Vec2::new(gx - dir * (38.0 + k as f32 * 2.0), (k as f32 - 7.5) * 7.0);
+                    }
+                }
+                for k in 1..9 {
+                    if let Some(j) = m.teams[0].lineup[k] {
+                        m.players[j].pos = Vec2::new(gx - dir * (40.0 + k as f32 * 3.0), (k as f32 - 4.5) * 7.0);
+                    }
+                }
+                if let Some(k) = m.keeper(1) {
+                    m.players[k].pos = Vec2::new(gx - dir * 1.5, 0.0);
+                }
+                m.ball.place(m.players[a].foot_point());
+                m.ball.last_touch = Some(a);
+                m.ball.last_touch_team = 0;
+                m.controllers[0].active = Some(a);
+                self.cast = vec![a, b];
+            }
+            "duel_clean" | "duel_yellow" | "duel_red" => {
+                m.phase = Phase::Play;
+                let o = m.teams[1].lineup[9].unwrap();
+                let d = m.teams[0].lineup[2].unwrap();
+                let og = m.own_goal(0);
+                place_rest_far(m, &[o, d]);
+                // Gegner (Platz 1) läuft mit Ball auf unser Tor
+                let (opos, dpos) = match self.scene.as_str() {
+                    // frontal: Verteidiger stellt sich
+                    "duel_clean" => (Vec2::new(-dir * 8.0, 2.0), Vec2::new(-dir * 20.0, 1.0)),
+                    // von hinten im Mittelfeld (andere Verteidiger sichern ab)
+                    "duel_yellow" => (Vec2::new(dir * 4.0, -6.0), Vec2::new(dir * 7.0, -5.5)),
+                    // durchgebrochen, letzter Mann von hinten
+                    _ => (Vec2::new(-dir * 20.0, 3.0), Vec2::new(-dir * 16.5, 3.5)),
+                };
+                m.players[o].pos = opos;
+                m.players[o].facing = if dir > 0.0 { std::f32::consts::PI } else { 0.0 };
+                m.players[d].pos = dpos;
+                m.players[d].facing = m.players[o].facing + if self.scene == "duel_clean" { std::f32::consts::PI } else { 0.0 };
+                if self.scene == "duel_red" {
+                    // alle anderen Verteidiger weit weg (aufgerückt)
+                    for k in 1..11 {
+                        if let Some(j) = m.teams[0].lineup[k] {
+                            if j != d {
+                                m.players[j].pos = Vec2::new(dir * (6.0 + k as f32 * 2.0), (k as f32 - 5.0) * 6.0);
+                            }
+                        }
+                    }
+                } else {
+                    // Abwehr steht ordentlich zwischen Ball und Tor
+                    for (n, k) in [1usize, 3, 4].iter().enumerate() {
+                        if let Some(j) = m.teams[0].lineup[*k] {
+                            m.players[j].pos = og + Vec2::new(dir * (22.0 + n as f32), (n as f32 - 1.0) * 10.0);
+                        }
+                    }
+                }
+                if let Some(k) = m.keeper(0) {
+                    m.players[k].pos = og + Vec2::new(dir * 1.5, 0.0);
+                }
+                m.ball.place(m.players[o].foot_point());
+                m.ball.last_touch = Some(o);
+                m.ball.last_touch_team = 1;
+                m.controllers[0].active = Some(d);
+                m.controllers[1].active = Some(o);
+                self.cast = vec![o, d];
+            }
+            _ => {}
+        }
+    }
+
+    /// Ein Schritt: Tasten für die gesteuerten Plätze (Platz, Pad)
+    pub fn tick(&mut self, m: &mut Match, dt: f32) -> Vec<(u8, Pad)> {
+        if !self.started {
+            self.start(m);
+        }
+        self.t += dt;
+        self.stage_t += dt;
+        let dir = m.teams[0].dir;
+        let mut out = vec![];
+        match self.scene.as_str() {
+            "streaker" => {
+                if self.stage == 0 && self.t > 1.5 {
+                    m.start_streaker();
+                    self.next("Flitzer springt aufs Feld");
+                }
+            }
+            "attack_goal" | "attack_save" => {
+                let (a, b) = (self.cast[0], self.cast[1]);
+                let gx = dir * HALF_L;
+                let active = m.controllers[0].active.unwrap_or(a);
+                let me = m.players[active].pos;
+                match self.stage {
+                    0 => {
+                        // Dribbling Richtung Strafraum
+                        let to = Vec2::new(gx - dir * 19.0, -3.0) - me;
+                        out.push((0, self.pad(0, to.normalize_or_zero(), 0)));
+                        if self.stage_t > 1.0 || to.length() < 1.5 {
+                            self.next("Pass zum Mitspieler");
+                        }
+                    }
+                    1 => {
+                        let to_b = (m.players[b].pos - m.players[a].pos).normalize_or_zero();
+                        if self.stage_t < 0.02 {
+                            self.press(0, B_PASS);
+                        }
+                        out.push((0, self.pad(0, to_b, if self.stage_t < 0.12 { 1 << B_PASS } else { 0 })));
+                        if self.stage_t > 0.15 {
+                            self.next("Mitspieler nimmt an");
+                        }
+                    }
+                    2 => {
+                        // Mitspieler läuft Richtung Tor, bis er den Ball hat
+                        let to = (Vec2::new(gx, 0.0) - me).normalize_or_zero();
+                        out.push((0, self.pad(0, to * 0.5, 0)));
+                        if m.ball.owner == Some(b) && self.stage_t > 0.25 {
+                            self.next("Schuss");
+                        }
+                        if self.stage_t > 3.0 {
+                            self.next("Schuss (ohne saubere Annahme)");
+                        }
+                    }
+                    3 => {
+                        // Ziel: langes Eck (Tor) bzw. Mitte auf den Torwart (gehalten)
+                        // wie am Pad: Stick seitlich = Ecke, Stick neutral = Mitte
+                        let to_goal = (Vec2::new(gx, 0.0) - me).normalize_or_zero();
+                        let lateral = Vec2::new(-to_goal.y, to_goal.x);
+                        let far = if me.y * lateral.y > 0.0 { -1.0 } else { 1.0 };
+                        let aim = if self.scene == "attack_goal" { lateral * far } else { Vec2::ZERO };
+                        let _ = GOAL_HALF_W;
+                        let hold = if self.scene == "attack_goal" { 0.32 } else { 0.22 };
+                        if self.stage_t < 0.02 {
+                            self.press(0, B_SHOOT);
+                        }
+                        let held = if self.stage_t < hold { 1 << B_SHOOT } else { 0 };
+                        out.push((0, self.pad(0, aim, held)));
+                        if self.stage_t > hold + 0.1 {
+                            self.next("geschossen");
+                        }
+                    }
+                    _ => out.push((0, self.pad(0, Vec2::ZERO, 0))),
+                }
+            }
+            "duel_clean" | "duel_yellow" | "duel_red" => {
+                let (o, d) = (self.cast[0], self.cast[1]);
+                let og = m.own_goal(0);
+                // Gegner (Platz 1): dribbelt Richtung Tor (bei Rot: etwas schräg)
+                let op = m.players[o].pos;
+                let to_goal = (og - op).normalize_or_zero();
+                let o_mv = if self.scene == "duel_clean" { to_goal * 0.6 } else { to_goal };
+                let o_held = if self.scene == "duel_clean" { 0 } else { 1 << B_SPRINT };
+                out.push((1, self.pad(1, o_mv, o_held)));
+                // Verteidiger (Platz 0)
+                let dp = m.players[d].pos;
+                let bx = m.ball.xy();
+                let to_ball = bx - dp;
+                match self.stage {
+                    0 => {
+                        let held = if self.scene == "duel_clean" { 0 } else { 1 << B_SPRINT };
+                        // frontal: auf die Linie zwischen Ball und Tor stellen; sonst hinterher
+                        let tgt = if self.scene == "duel_clean" { bx + to_goal * 1.0 } else { bx };
+                        out.push((0, self.pad(0, (tgt - dp).normalize_or_zero(), held)));
+                        let ready = match self.scene.as_str() {
+                            "duel_clean" => to_ball.length() < 1.5,
+                            _ => to_ball.length() < 2.2,
+                        };
+                        if ready || self.t > 8.0 {
+                            let b = if self.scene == "duel_clean" { B_LOB } else { B_SHOOT };
+                            self.press(0, b);
+                            out.pop();
+                            out.push((0, self.pad(0, to_ball.normalize_or_zero(), 1 << b)));
+                            self.next(if self.scene == "duel_clean" { "Tackling" } else { "Grätsche von hinten" });
+                        }
+                    }
+                    _ => out.push((0, self.pad(0, Vec2::ZERO, 0))),
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+}
+
+// --------------------------------------------------------------------------- Plausibilität
+
+use super::anims;
+use super::player::ActKind;
+
+#[derive(Default, Debug)]
+pub struct MotionStats {
+    pub samples: u64,
+    /// bewegt sich (> 0,5 m/s), aber weder Bewegung noch Laufen aus der Datenbank
+    pub unanimated: u64,
+    /// Tempo weicht stark vom Tempo der Animation ab (> 2 m/s)
+    pub speed_slip: u64,
+    /// Bewegungsrichtung passt nicht zur Animation (> 50° bei > 2 m/s)
+    pub dir_slip: u64,
+    /// Sprung der Position in einem Schritt (Teleport, > 0,4 m)
+    pub teleports: u64,
+}
+
+impl MotionStats {
+    pub fn rate(&self, n: u64) -> f32 {
+        n as f32 / self.samples.max(1) as f32
+    }
+}
+
+/// Erwartete Bewegung laut Animation (Welt): Geschwindigkeit des Laufwegs bei t
+fn anim_vel(id: u16, t: f32, base_facing: f32, smuggle: f32) -> glam::Vec2 {
+    let info = anims::get(id);
+    let dur = info.dur.max(0.05);
+    let t = t.min(dur);
+    let h = 0.02;
+    let (t0, t1) = ((t - h).max(0.0), (t + h).min(dur));
+    let v = if t1 > t0 { (info.root(t1) - info.root(t0)) / (t1 - t0) } else { glam::Vec2::ZERO };
+    anims::rotate(v, base_facing + smuggle * (t / dur))
+}
+
+pub fn check_step(m: &Match, before: &[glam::Vec2], st: &mut MotionStats) {
+    for i in m.all_on_pitch() {
+        let p = &m.players[i];
+        // Grätsche/Hechtsprung haben eigene Physik; alles andere muss zur Darstellung passen
+        if matches!(p.state, PState::Slide { .. } | PState::Dive { .. }) {
+            continue;
+        }
+        st.samples += 1;
+        if let Some(b) = before.get(i) {
+            if b.distance(p.pos) > 0.4 {
+                st.teleports += 1;
+                if std::env::var("MOTION_LOG").is_ok() {
+                    println!("Sprung: Spieler {i} {:.1} m, Phase {:?}, Zustand {:?}", b.distance(p.pos), m.phase.code(), p.state);
+                }
+            }
+        }
+        let speed = p.vel.length();
+        let expect = if let Some(a) = p.act {
+            if matches!(a.kind, ActKind::Show) || a.driven {
+                Some(anim_vel(a.id, a.t, a.base_facing, 0.0))
+            } else {
+                None
+            }
+        } else {
+            p.loco.map(|l| anim_vel(l.id, l.t, l.base_facing, l.smuggle))
+        };
+        // liegt am Boden ohne Bewegung: darf nicht weiterrutschen
+        let expect = if expect.is_none() && matches!(p.state, PState::Fallen { .. }) { Some(glam::Vec2::ZERO) } else { expect };
+        match expect {
+            None => {
+                if speed > 0.5 {
+                    st.unanimated += 1;
+                }
+            }
+            Some(e) => {
+                let el = e.length();
+                // GF: Sprint wird aufs eigene Höchsttempo gestreckt, langsamer bis 1,6 m/s
+                let el_hi = if el > 6.0 { el + 3.0 } else { el + 0.6 };
+                if speed > el_hi + 1.4 || speed < el - 2.0 {
+                    st.speed_slip += 1;
+                }
+                if speed > 2.0 && el > 1.0 && e.normalize().dot(p.vel.normalize()) < 0.64 {
+                    st.dir_slip += 1;
+                }
+            }
+        }
+    }
+}
+

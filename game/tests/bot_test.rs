@@ -53,7 +53,7 @@ impl Bot {
         }
         if m.ball.owner == Some(a) {
             let to_goal = goal - me.pos;
-            if to_goal.length() < 22.0 {
+            if to_goal.length() < 28.0 {
                 if self.cool <= 0.0 && self.hold_t <= 0.0 && std::env::var("SHOTLOG").is_ok() {
                     println!("Schuss-Versuch aus {:.1} m, act {:?}", to_goal.length(), me.act.map(|a| wkick::sim::anims::get(a.id).name.clone()));
                 }
@@ -132,7 +132,9 @@ fn play(keyboard: bool, seed: u64) -> (TeamStats, TeamStats, [u8; 2], f32, u32) 
     let mut ai_wob = 0u32;
     let mut pass: Option<(usize, Option<usize>, Vec2, f32)> = None;
     let mut outc = [0u32; 5];
+    let mut mind: f32 = 999.0;
     for _ in 0..(60.0 * 60.0 * 6.0) as usize {
+        if let Some(o) = m.ball.owner { if m.players[o].team == 0 { let d = m.players[o].pos.distance(m.goal_pos(0)); if d < mind { mind = d; } } }
         let mv = bot.think(&m);
         let pad = bot.pad(mv);
         m.set_pad(0, pad);
@@ -205,6 +207,7 @@ fn play(keyboard: bool, seed: u64) -> (TeamStats, TeamStats, [u8; 2], f32, u32) 
     let _ = sp_long;
     println!("Ball bewegt sich bei stehendem Besitzer: {:.1} s", ai_wob as f32 * DT);
     println!("Bewegungen: Schuss ok/verfehlt {}/{}  Annahme {}/{}  Mitnahme {}/{}", m.dbg[0], m.dbg[1], m.dbg[2], m.dbg[3], m.dbg[4], m.dbg[5]);
+    println!("Nächster Abstand zum Tor mit Ball: {mind:.1} m");
     println!("Pässe: Ziel {} anderer Mitspieler {} Gegner {} Aus/Standard {}", outc[0], outc[1], outc[2], outc[4]);
     (m.teams[0].stats.clone(), m.teams[1].stats.clone(), [m.teams[0].score, m.teams[1].score], my_ball as f32 * DT, wobble + sp_long * 1000)
 }

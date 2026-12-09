@@ -182,9 +182,14 @@ pub struct Pick {
 /// Beste Bewegung für die Situation (kleinste Kosten). Bis `max_rot` darf die ganze Bewegung
 /// gedreht werden, um genau zu passen (in GF „rotation smuggle“).
 pub fn pick(w: &Want, max_rot: f32) -> Option<Pick> {
+    pick_n(w, max_rot, 1).into_iter().next()
+}
+
+/// Die `n` besten Bewegungen (aufsteigende Kosten)
+pub fn pick_n(w: &Want, max_rot: f32, n: usize) -> Vec<Pick> {
     let d = db();
+    let mut all: Vec<Pick> = Vec::new();
     let vc = vel_class(w.speed);
-    let mut best: Option<Pick> = None;
     for (id, a) in d.list.iter().enumerate() {
         let Some(ci) = w.cats.iter().position(|c| *c == a.cat) else { continue };
         if a.lastditch.is_some() && !w.allow_lastditch {
@@ -251,11 +256,11 @@ pub fn pick(w: &Want, max_rot: f32) -> Option<Pick> {
         }
         // kurze Bewegungen bevorzugen (reagiert schneller)
         cost += a.touch_t.unwrap_or(a.dur * 0.5) * 0.8;
-        if best.map(|b| cost < b.score).unwrap_or(true) {
-            best = Some(Pick { id: id as u16, rot, score: cost });
-        }
+        all.push(Pick { id: id as u16, rot, score: cost });
     }
-    best
+    all.sort_by(|a, b| a.score.partial_cmp(&b.score).unwrap());
+    all.truncate(n);
+    all
 }
 
 pub fn rotate(v: Vec2, a: f32) -> Vec2 {

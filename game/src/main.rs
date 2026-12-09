@@ -88,6 +88,14 @@ fn main() {
             }]
         },
     };
+    // Szene aus sim/scenes.rs: deren Aufstellung/Steuerung
+    let scene = std::env::var("WKICK_SCENE").unwrap_or_default();
+    let cfg = if wkick::sim::scenes::SCENES.iter().any(|(n, _)| *n == scene) {
+        // genau wie im Test (gleiches Wetter, gleicher Seed) – die Aufnahme zeigt denselben Ablauf
+        wkick::sim::scenes::config_n(wkick::sim::scenes::seed_for(&scene), wkick::sim::scenes::humans_for(&scene))
+    } else {
+        cfg
+    };
     // WKICK_PREVIEW=datei.json: nur die Editor-Vorschau einer Figur zeigen (kein Spiel)
     if let Ok(f) = std::env::var("WKICK_PREVIEW") {
         let json = std::fs::read_to_string(f).expect("Vorschau-Datei");

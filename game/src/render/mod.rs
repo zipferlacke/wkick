@@ -90,10 +90,16 @@ pub fn run(canvas: Option<String>) {
     // Software-Rendering (z. B. für Tests ohne Grafikkarte): keine Compute-Shader
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::var("WKICK_SOFTWARE").is_ok() {
-        plugins = plugins.set(bevy::pbr::PbrPlugin {
-            use_gpu_instance_buffer_builder: false,
-            ..default()
-        });
+        plugins = plugins
+            .set(bevy::pbr::PbrPlugin {
+                use_gpu_instance_buffer_builder: false,
+                ..default()
+            })
+            // Software-GL: Shader im Hauptthread übersetzen (sonst blockiert der GL-Kontext)
+            .set(bevy::render::RenderPlugin {
+                synchronous_pipeline_compilation: true,
+                ..default()
+            });
     }
     app.add_plugins(plugins);
     #[cfg(not(target_arch = "wasm32"))]
@@ -457,6 +463,23 @@ fn director(m: &Match, focus: &CamFocus, t: f32) -> (Vec3, Vec3, f32) {
         let d = focus.dist.max(8.0);
         return (f + Vec3::new(-d * 0.35, d * 0.42, d), f + Vec3::Y * 0.5, 2.2);
     }
+    // Wechsel an der Seitenlinie: zeigen, wer geht und wer kommt
+    if matches!(m.phase, Phase::SetPiece { .. }) {
+        // erst die, die gehen, dann die, die hereinkommen
+        let leaving: Vec<Vec3> = m.players.iter().filter(|p| p.leaving).map(|p| w(p.pos.x, p.pos.y, 0.0)).collect();
+        let subs: Vec<Vec3> = if leaving.is_empty() {
+            m.players.iter().filter(|p| p.entering).map(|p| w(p.pos.x, p.pos.y, 0.0)).collect()
+        } else {
+            leaving
+        };
+        if !subs.is_empty() {
+            let c = subs.iter().fold(Vec3::ZERO, |a, b| a + *b) / subs.len() as f32;
+            let side = if c.z >= 0.0 { 1.0 } else { -1.0 };
+            let spread = subs.iter().map(|p| p.distance(c)).fold(0.0f32, f32::max);
+            let d = (spread * 1.1 + 10.0).min(40.0);
+            return (c + Vec3::new(0.0, d * 0.45, -side * d), c + Vec3::Y * 0.8, 1.5);
+        }
+    }
     let b = m.ball.pos;
     let ball = w(b.x, b.y, 0.0);
     let vel = w(m.ball.vel.x, m.ball.vel.y, 0.0);
@@ -518,6 +541,10 @@ fn director(m: &Match, focus: &CamFocus, t: f32) -> (Vec3, Vec3, f32) {
 /// Die Trick-Taste wechselt zwischen beiden Ansichten.
 fn setpiece_cam(m: &Match) -> Option<(Vec3, Vec3, f32)> {
     use crate::sim::SetPieceKind as K;
+    // während eines Wechsels zeigt die Regie die Seitenlinie
+    if m.players.iter().any(|p| p.leaving || p.entering) {
+        return None;
+    }
     // Torwart mit Ball in der Hand, von einem Menschen gesteuert: hoch hinter ihm
     if m.ball.held && matches!(m.phase, Phase::Play) {
         if let Some(k) = m.ball.last_touch {

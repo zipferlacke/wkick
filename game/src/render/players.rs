@@ -335,12 +335,10 @@ fn animate_players(
         let Some(p) = m.players.get(pv.idx) else {
             continue;
         };
-        *vis = if p.on_pitch {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-        if !p.on_pitch {
+        // Ausgewechselte bleiben sichtbar, bis sie vom Platz gegangen sind
+        let shown = p.on_pitch || p.leaving;
+        *vis = if shown { Visibility::Inherited } else { Visibility::Hidden };
+        if !shown {
             continue;
         }
         let speed = p.vel.length();

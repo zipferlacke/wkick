@@ -303,35 +303,50 @@ impl Match {
             high: Some(high_ball),
             ..Default::default()
         };
-        let Some(pk) = anims::pick(&w, 0.8) else { return false };
-        let info = anims::get(pk.id);
-        let tt = info.touch_t.unwrap_or(0.3);
-        if pk.score > MAX_SCORE || tt > t_close + 0.15 {
-            return false;
-        }
-        self.start_act(i, pk.id, pk.rot, ActKind::Trap, true, 1.0);
-        // genau abstimmen: wann ist der Ball dem Kontaktpunkt der Bewegung am nächsten?
-        let a = self.players[i].act.unwrap();
-        let Some(bw) = self.act_ball_world(&a) else { return true };
-        let c = bw.truncate();
-        let (mut tb, mut db, mut at) = (t_close, f32::MAX, c);
-        for (k, q) in path.iter().enumerate() {
-            let d = q.truncate().distance(c);
-            if d < db {
-                db = d;
-                tb = (k + 1) as f32 * 0.02;
-                at = q.truncate();
+        // wie GF: mehrere passende Annahmen prüfen und die nehmen, deren Kontaktpunkt am besten
+        // auf der Ballbahn liegt (Spieler kann sich dabei nur wenig „hinstrecken“)
+        let cands = anims::pick_n(&w, 0.8, 10);
+        let mut best: Option<(super::player::Act, f32, f32, Vec2, Vec2)> = None;
+        let mut best_cost = f32::MAX;
+        for pk in cands {
+            let info = anims::get(pk.id);
+            let tt = info.touch_t.unwrap_or(0.3);
+            if pk.score > MAX_SCORE || tt > t_close + 0.25 {
+                continue;
+            }
+            self.start_act(i, pk.id, pk.rot, ActKind::Trap, true, 1.0);
+            let a = self.players[i].act.unwrap();
+            self.players[i].act = None;
+            let Some(bw) = self.act_ball_world(&a) else { continue };
+            let c = bw.truncate();
+            // wann ist der Ball dem Kontaktpunkt der Bewegung am nächsten?
+            let (mut tb, mut db, mut at) = (t_close, f32::MAX, c);
+            for (k, q) in path.iter().enumerate() {
+                let d = q.truncate().distance(c);
+                if d < db {
+                    db = d;
+                    tb = (k + 1) as f32 * 0.02;
+                    at = q.truncate();
+                }
+            }
+            let rate = tt / tb;
+            if db > max_miss || !(0.8..=1.35).contains(&rate) {
+                continue;
+            }
+            let cost = db * 2.0 + (rate - 1.0).abs() * 2.0 + pk.score * 0.3;
+            if cost < best_cost {
+                best_cost = cost;
+                best = Some((a, rate, db, at, c));
             }
         }
-        // erst starten, wenn der Ball passend zum Trefferbild ankommt (sonst nächstes Bild erneut prüfen)
-        let rate = tt / tb;
-        if db > max_miss || !(0.8..=1.35).contains(&rate) {
+        let Some((mut a, rate, _db, at, c)) = best else {
             self.players[i].act = None;
             return false;
-        }
-        let am = self.players[i].act.as_mut().unwrap();
-        am.rate = rate;
-        am.offset = (at - c).clamp_length_max(if target { 0.9 } else { 0.5 });
+        };
+        a.rate = rate;
+        a.offset = (at - c).clamp_length_max(if target { 0.9 } else { 0.5 });
+        self.players[i].act = Some(a);
+        self.players[i].loco = None;
         true
     }
 
@@ -349,7 +364,8 @@ impl Match {
         }
         // „Ball liegen lassen“ (Trick-Taste): ohne Ballkontakt am Ball vorbei
         let has = self.ball.owner == Some(i) && !matches!(p.intent, Intent::Leave);
-        if has && self.ball.pos.z > 0.4 {
+        // ohne Ball läuft jeder ohnehin in GF-Laufbewegungen (loco.rs)
+        if !has || self.ball.pos.z > 0.4 {
             return;
         }
         let turn = if sp > 0.5 { anims::wrap(angle_of(want) - angle_of(p.vel)).abs() } else { 0.0 };
@@ -390,7 +406,7 @@ impl Match {
     }
 
     /// Reine Darstellungs-Bewegungen (Zweikampf, Grätsche, Stolpern) weiterlaufen lassen.
-    fn show_step(&mut self, dt: f32) {
+    pub(crate) fn show_step(&mut self, dt: f32) {
         for p in &mut self.players {
             if let Some(mut a) = p.act {
                 if a.driven {
@@ -416,6 +432,16 @@ impl Match {
         if let Some(pk) = anims::pick(&w, 0.0) {
             self.start_act(i, pk.id, 0.0, ActKind::Show, false, 1.0);
         }
+    }
+
+    /// Darstellung mit einer bestimmten Bewegung (Name enthält `part`, links/rechts zufällig)
+    pub(crate) fn show_named(&mut self, i: usize, part: &str) {
+        let ids: Vec<u16> = anims::db().list.iter().enumerate().filter(|(_, a)| a.name.contains(part)).map(|(k, _)| k as u16).collect();
+        if ids.is_empty() {
+            return;
+        }
+        let id = ids[(self.rng.f32() * ids.len() as f32) as usize % ids.len()];
+        self.start_act(i, id, 0.0, ActKind::Show, false, 1.0);
     }
 
     /// Wer gerade eine gesteuerte Bewegung ausführt, nimmt keine anderen Kommandos an

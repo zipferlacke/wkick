@@ -1,11 +1,11 @@
 //! Entwickler: Spiel aufnehmen, gesteuert vom Bot (wie ein Mensch über Tastatur bzw. Controller).
 //! WKICK_REC=ordner:bilder   WKICK_BOT=keyboard|pad   WKICK_SCENE=play|throwin|goalkick|keeper|defend
+//! oder eine Szene aus sim/scenes.rs (goalkick_side, buildup, throwin_free, substitution, streaker,
+//! attack_goal, attack_save, duel_clean, duel_yellow, duel_red) – dann drückt die Regie die Tasten.
 //! Jedes Bild = 1/30 s Spielzeit (feste Zeit, unabhängig davon, wie langsam gerendert wird).
 use super::Game;
 use crate::sim::testbot::Bot;
-use crate::sim::{Phase, SetPieceKind};
 use bevy::prelude::*;
-use glam::Vec2;
 use std::io::Write;
 
 #[derive(Resource)]
@@ -16,6 +16,8 @@ pub struct Rec {
     bot: Bot,
     scene: String,
     started: bool,
+    /// Szenen aus sim/scenes.rs (Regie drückt die Tasten)
+    director: Option<crate::sim::scenes::Director>,
     log: std::fs::File,
 }
 
@@ -38,56 +40,11 @@ pub fn plugin(app: &mut App) {
         bot: Bot::new(keyboard, 0),
         scene: std::env::var("WKICK_SCENE").unwrap_or_else(|_| "play".into()),
         started: false,
+        director: None,
         log,
     })
     .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f32(1.0 / 30.0)))
     .add_systems(Update, (rec_input.before(super::bridge_system), rec_shot.after(super::camera_system)));
-}
-
-fn setup_scene(m: &mut crate::sim::Match, scene: &str) {
-    let dir = m.teams[0].dir;
-    match scene {
-        "throwin" => {
-            m.phase = Phase::Play;
-            m.set_piece(SetPieceKind::ThrowIn, 0, Vec2::new(-8.0 * dir, 34.0));
-        }
-        "goalkick" => {
-            m.phase = Phase::Play;
-            m.set_piece(SetPieceKind::GoalKick, 0, Vec2::new(-dir * 47.0, 6.0));
-        }
-        "freekick" => {
-            m.phase = Phase::Play;
-            m.set_piece(SetPieceKind::FreeKick, 0, Vec2::new(dir * 30.0, -4.0));
-        }
-        "freekick_far" => {
-            m.phase = Phase::Play;
-            m.set_piece(SetPieceKind::FreeKick, 0, Vec2::new(-dir * 5.0, 12.0));
-        }
-        "corner" => {
-            m.phase = Phase::Play;
-            m.set_piece(SetPieceKind::Corner, 0, Vec2::new(dir * 52.5, 34.0));
-        }
-        "keeper" => {
-            m.phase = Phase::Play;
-            let k = m.keeper(0).unwrap();
-            m.players[k].pos = Vec2::new(-dir * 48.0, 2.0);
-            m.ball.place(m.players[k].pos);
-            m.ball.held = true;
-            m.ball.last_touch = Some(k);
-            m.ball.last_touch_team = 0;
-            m.gk_hold_t = 0.0;
-        }
-        "defend" => {
-            // Gegner mit Ball in unserer Hälfte
-            m.phase = Phase::Play;
-            let o = m.teams[1].lineup[9].unwrap();
-            m.players[o].pos = Vec2::new(-dir * 15.0, 5.0);
-            m.ball.place(m.players[o].foot_point());
-            m.ball.last_touch = Some(o);
-            m.ball.last_touch_team = 1;
-        }
-        _ => {}
-    }
 }
 
 fn rec_input(mut rec: ResMut<Rec>, mut game: ResMut<Game>) {
@@ -98,8 +55,29 @@ fn rec_input(mut rec: ResMut<Rec>, mut game: ResMut<Game>) {
             crate::bridge::set_camera(&c);
         }
         let scene = rec.scene.clone();
-        setup_scene(m, &scene);
+        if crate::sim::scenes::SCENES.iter().any(|(n, _)| *n == scene) {
+            let mut d = crate::sim::scenes::Director::new(&scene);
+            d.start(m);
+            rec.director = Some(d);
+        } else {
+            crate::sim::scenes::setup(m, &scene);
+        }
         rec.started = true;
+    }
+    if rec.director.is_some() || m.director.is_some() {
+        // Regie läuft in der Simulation (jeder Schritt) – Aufnahme = genau der Test
+        if let Some(d) = rec.director.take() {
+            m.director = Some(Box::new(d));
+        }
+        if let Some(d) = m.director.as_mut() {
+            let new: Vec<String> = d.log.drain(..).collect();
+            for l in new {
+                writeln!(rec.log, ">>> {l}").ok();
+            }
+        }
+        let line = format!("{:4} t{:6.2} ball {:.1},{:.1},{:.1} besitz {:?} phase {} hold {:.1}", rec.n, m.tick as f32 / 60.0, m.ball.pos.x, m.ball.pos.y, m.ball.pos.z, m.ball.owner, m.phase.code(), m.hold);
+        writeln!(rec.log, "{line}").ok();
+        return;
     }
     let pad = rec.bot.pad(m);
     let mut arr = vec![pad.mv.x, pad.mv.y, pad.held as f32];

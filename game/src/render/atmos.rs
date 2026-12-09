@@ -4,7 +4,7 @@ use super::*;
 use crate::data::Kit;
 use crate::sim::events::GameEvent;
 use crate::sim::Phase;
-use crate::sim::env::{HALF_L, HALF_W, PITCH_W};
+use crate::sim::env::{HALF_L, PITCH_W};
 
 pub struct AtmosPlugin;
 
@@ -92,11 +92,8 @@ struct Smoke {
 }
 #[derive(Component)]
 struct Streaker {
-    /// 0 = Flitzer, 1/2 = Ordner
+    /// 0 = Flitzer, 1/2 = Ordner (Position/Bewegung kommt aus der Simulation, sim/extras.rs)
     role: u8,
-    t: f32,
-    target: Vec3,
-    caught: bool,
 }
 
 /// Kurve hinter dem Tor (Unterrang) auf Seite `side`: Mitte und Drehung (aus dem Stadion-Bau)
@@ -425,7 +422,6 @@ fn streaker(
     mut commands: Commands,
     mut game: ResMut<Game>,
     mut at: ResMut<Atmos>,
-    time: Res<Time>,
     model: Res<super::humans::HumanModel>,
     mut q: Query<(Entity, &mut Streaker, &mut Transform)>,
     mut runners: Query<&mut super::humans::FreeRunner>,
@@ -433,121 +429,69 @@ fn streaker(
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut focus: ResMut<CamFocus>,
 ) {
-    let dt = time.delta_secs();
-    // auslösen: geplante Minute erreicht, Ball ruht (Standard) – Spiel wird angehalten
+    // auslösen: geplante Minute erreicht, Ball ruht (Standard) – die Simulation übernimmt (extras.rs)
     if !at.streaker_done && !game.remote && model.ready() {
-        if let (Some(min), Some(m)) = (at.plan.streaker_minute, game.m.as_ref()) {
+        if let (Some(min), Some(m)) = (at.plan.streaker_minute, game.m.as_mut()) {
             if m.minute() >= min && m.hold <= 0.0 && matches!(m.phase, Phase::SetPiece { kind, .. } if kind != crate::sim::SetPieceKind::KickOff) {
                 at.streaker_done = true;
-                let sx = (at.rnd() - 0.5) * 40.0;
-                let from = w(sx, -(HALF_W + 3.0), 0.0);
-                let to = w(-sx * 0.6 + (at.rnd() - 0.5) * 20.0, HALF_W * 0.2, 0.0);
-                let skin = mats.add(StandardMaterial { base_color: Color::WHITE, ..default() });
-                let vest = mats.add(StandardMaterial { base_color: Color::srgb(1.0, 0.85, 0.05), ..default() });
-                let black = mats.add(StandardMaterial { base_color: Color::srgb(0.08, 0.08, 0.1), ..default() });
-                let blue = mats.add(StandardMaterial { base_color: Color::srgb(0.15, 0.3, 0.75), ..default() });
-                for role in 0..3u8 {
-                    let start = from + Vec3::new(if role == 0 { 0.0 } else { (role as f32 - 1.5) * 6.0 }, 0.0, if role == 0 { 0.0 } else { -1.0 });
-                    let look = super::humans::HumanLook {
-                        idx: usize::MAX,
-                        skin: Color::srgb(0.93, 0.76, 0.64),
-                        hair: Color::srgb(0.35, 0.22, 0.12),
-                        beard_color: Color::srgb(0.35, 0.22, 0.12),
-                        morph: [0.0, 0.0, 0.1, 0.0, if role == 0 { 0.4 } else { 0.2 }],
-                        scale: 1.0,
-                        hair_style: if role == 0 { "medium".into() } else { "buzz".into() },
-                        beard: if role == 0 { "full".into() } else { "none".into() },
-                        freckles: 0.0,
-                        long_sleeves: role != 0,
-                        boots: Color::srgb(0.1, 0.1, 0.1),
-                        shirt: if role == 0 { skin.clone() } else { vest.clone() },
-                        shorts: if role == 0 { blue.clone() } else { black.clone() },
-                        socks: if role == 0 { skin.clone() } else { black.clone() },
-                        shirtless: role == 0,
-                    };
-                    commands
-                        .spawn((Transform::from_translation(start), Visibility::default(), Streaker { role, t: if role == 0 { 0.0 } else { -1.8 }, target: to, caught: false }))
-                        .with_children(|r| super::humans::spawn_human_free(r, &model, look));
-                }
-                if let Some(m) = game.m.as_mut() {
-                    m.interrupt("streaker", 15.0);
-                }
+                m.start_streaker();
             }
         }
     }
-    // übersprungen / vorbei → Flitzer und Ordner weg
-    let holding = game.m.as_ref().map(|m| m.hold > 0.0).unwrap_or(false);
-    if !holding && !game.remote {
-        for (e, s, _) in &q {
-            if s.t > 0.5 {
-                commands.entity(e).despawn();
-            }
+    let Some(m) = game.view() else { return };
+    // Figuren anlegen, sobald die Simulation Personen auf dem Platz hat
+    if q.is_empty() && !m.extras.is_empty() && model.ready() {
+        let skin = mats.add(StandardMaterial { base_color: Color::WHITE, ..default() });
+        let vest = mats.add(StandardMaterial { base_color: Color::srgb(1.0, 0.85, 0.05), ..default() });
+        let black = mats.add(StandardMaterial { base_color: Color::srgb(0.08, 0.08, 0.1), ..default() });
+        let blue = mats.add(StandardMaterial { base_color: Color::srgb(0.15, 0.3, 0.75), ..default() });
+        for e in &m.extras {
+            let role = e.role;
+            let look = super::humans::HumanLook {
+                idx: usize::MAX,
+                skin: Color::srgb(0.93, 0.76, 0.64),
+                hair: Color::srgb(0.35, 0.22, 0.12),
+                beard_color: Color::srgb(0.35, 0.22, 0.12),
+                morph: [0.0, 0.0, 0.1, 0.0, if role == 0 { 0.4 } else { 0.2 }],
+                scale: 1.0,
+                hair_style: if role == 0 { "medium".into() } else { "buzz".into() },
+                beard: if role == 0 { "full".into() } else { "none".into() },
+                freckles: 0.0,
+                long_sleeves: role != 0,
+                boots: Color::srgb(0.1, 0.1, 0.1),
+                shirt: if role == 0 { skin.clone() } else { vest.clone() },
+                shorts: if role == 0 { blue.clone() } else { black.clone() },
+                socks: if role == 0 { skin.clone() } else { black.clone() },
+                shirtless: role == 0,
+            };
+            commands
+                .spawn((Transform::from_translation(w(e.pos.x, e.pos.y, 0.0)), Visibility::default(), Streaker { role }))
+                .with_children(|r| super::humans::spawn_human_free(r, &model, look));
         }
     }
-    // Bewegung: Flitzer läuft quer über den Platz, Ordner hinterher; gefangen → gemeinsam zur Seitenlinie
-    let runner_pos = q.iter().find(|(_, s, _)| s.role == 0).map(|(_, _, t)| t.translation);
-    let mut caught_now = false;
-    for (e, mut s, mut tf) in &mut q {
-        s.t += dt;
-        let speed;
-        if s.t < 0.0 {
-            speed = 0.0;
-        } else if s.role == 0 {
-            if s.caught {
-                let exit = Vec3::new(tf.translation.x, 0.0, HALF_W + 4.0);
-                let d = exit - tf.translation;
-                speed = if d.length() > 0.5 { 1.6 } else { 0.0 };
-                if d.length() > 0.1 {
-                    tf.translation += d.normalize() * speed * dt;
-                    tf.rotation = Quat::from_rotation_y(f32::atan2(-d.z, d.x));
-                }
-            } else {
-                // Zickzack zum Ziel, danach Haken schlagen
-                let wiggle = Vec3::new(0.0, 0.0, (s.t * 1.7).sin() * 0.6);
-                let mut d = s.target + wiggle - tf.translation;
-                if d.length() < 2.0 {
-                    s.target = Vec3::new(-s.target.x * 0.8, 0.0, -s.target.z.signum() * 12.0);
-                    d = s.target - tf.translation;
-                }
-                speed = 6.2;
-                tf.translation += d.normalize() * speed * dt;
-                tf.rotation = Quat::from_rotation_y(f32::atan2(-d.z, d.x));
-            }
-        } else if let Some(rp) = runner_pos {
-            let d = rp - tf.translation;
-            if d.length() > 1.1 {
-                speed = if s.caught { 1.6 } else { 6.6 };
-                tf.translation += d.normalize() * speed * dt;
-                tf.rotation = Quat::from_rotation_y(f32::atan2(-d.z, d.x));
-            } else {
-                speed = if s.caught { 1.6 } else { 0.0 };
-                if !s.caught {
-                    caught_now = true;
-                }
-            }
-        } else {
-            speed = 0.0;
-        }
-        for c in children.iter_descendants(e) {
+    // Position/Blick/Tempo aus der Simulation
+    for (ent, s, mut tf) in &mut q {
+        let Some(e) = m.extras.iter().find(|e| e.role == s.role) else {
+            commands.entity(ent).despawn();
+            continue;
+        };
+        tf.translation = w(e.pos.x, e.pos.y, 0.0);
+        tf.rotation = Quat::from_rotation_y(e.facing);
+        let vis = !e.gone && e.t >= 0.0;
+        commands.entity(ent).insert(if vis { Visibility::Inherited } else { Visibility::Hidden });
+        let sp = e.vel.length();
+        for c in children.iter_descendants(ent) {
             if let Ok(mut fr) = runners.get_mut(c) {
-                fr.speed = speed;
+                fr.speed = sp;
             }
-        }
-        if s.t > 26.0 {
-            commands.entity(e).despawn();
         }
     }
     // Kamera folgt dem Flitzer
-    if let Some(rp) = q.iter().find(|(_, s, _)| s.role == 0).map(|(_, _, t)| t.translation) {
-        focus.target = Some(rp);
+    if let Some(e) = m.extras.iter().find(|e| e.role == 0 && !e.gone) {
+        focus.target = Some(w(e.pos.x, e.pos.y, 0.0));
         focus.dist = 17.0;
-    } else if q.is_empty() && focus.target.is_some() && game.m.as_ref().map(|m| m.hold_kind != Some("pyro")).unwrap_or(true) {
+    } else if m.extras.is_empty() && focus.target.is_some() && m.hold_kind != Some("pyro") {
         focus.target = None;
-    }
-    if caught_now {
-        for (_, mut s, _) in &mut q {
-            s.caught = true;
-        }
     }
 }
 

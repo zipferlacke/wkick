@@ -3,13 +3,16 @@
 pub mod act;
 pub mod ai;
 pub mod anims;
+pub mod loco;
 pub mod ball;
 pub mod control;
 pub mod env;
+pub mod extras;
 pub mod events;
 pub mod kick;
 pub mod player;
 pub mod rules;
+pub mod scenes;
 pub mod snapshot;
 pub mod tactics;
 pub mod testbot;
@@ -217,6 +220,12 @@ pub struct Match {
     /// Spielunterbrechung (Flitzer, Pyro auf dem Platz): Restzeit in s, Art, Zustimmungen zum Überspringen (Bitmaske Plätze)
     pub hold: f32,
     pub hold_kind: Option<&'static str>,
+    /// Szenen-Regie (Tests/Aufnahmen): drückt in jedem Schritt die Tasten (scenes.rs)
+    pub director: Option<Box<scenes::Director>>,
+    /// Abstoß: angesagte Seite für den langen Ball (−1/+1, 0 = keine)
+    pub gk_side: f32,
+    /// Flitzer/Ordner auf dem Platz (extras.rs)
+    pub extras: Vec<extras::Extra>,
     /// Standard: vom Menschen gerufener Mitspieler und sein Ziel
     pub sp_call: Option<(usize, Vec2)>,
     pub skip_votes: u32,
@@ -325,6 +334,9 @@ impl Match {
             paused: false,
             hold: 0.0,
             hold_kind: None,
+            extras: Vec::new(),
+            gk_side: 0.0,
+            director: None,
             sp_call: None,
             skip_votes: 0,
             remote: false,
@@ -490,6 +502,7 @@ impl Match {
     }
 
     fn end_interruption(&mut self, skipped: bool) {
+        self.extras.clear();
         self.hold = 0.0;
         self.hold_kind = None;
         self.skip_votes = 0;
@@ -500,9 +513,20 @@ impl Match {
         if self.paused || self.remote {
             return;
         }
+        if let Some(mut d) = self.director.take() {
+            for (slot, pad) in d.tick(self, dt) {
+                self.set_pad(slot, pad);
+            }
+            self.director = Some(d);
+        }
         if self.hold > 0.0 {
             self.hold -= dt;
-            if self.hold <= 0.0 {
+            // Spiel ruht, aber niemand erstarrt: Flitzer/Ordner laufen, Spieler schauen zu
+            self.extras_step(dt);
+            if self.hold > 0.0 {
+                self.hold_players_step(dt);
+            }
+            if self.hold <= 0.0 && self.hold_kind.is_some() {
                 self.end_interruption(false);
             }
             return;
@@ -515,6 +539,7 @@ impl Match {
             self.teams[t].press_call = (self.teams[t].press_call - dt).max(0.0);
             self.gk_rush[t] = (self.gk_rush[t] - dt).max(0.0);
         }
+        self.subs_walk_step(dt);
         if let Some((i, r)) = self.throw_anim {
             self.throw_anim = if r - dt > 0.0 { Some((i, r - dt)) } else { None };
         }
@@ -527,14 +552,17 @@ impl Match {
             }
             Phase::SetPiece { .. } => {
                 self.clock += game_dt * 0.5;
+                // Darstellungen (Stolpern, Grätsche, Jubel) laufen weiter – sonst friert die Pose ein
+                // und der Körper rutscht mit dem letzten Tempo weiter über den Platz
+                self.show_step(dt);
                 self.setpiece_step(dt, game_dt);
             }
             Phase::Goal { team, t } => {
                 let nt = t + dt;
                 self.phase = Phase::Goal { team, t: nt };
                 self.ball_physics(dt);
-                self.celebrate_step(dt, team);
-                if nt > 4.0 {
+                self.celebrate_step(dt, team, nt);
+                if nt > 6.5 {
                     if !self.check_half_end() {
                         self.start_kickoff(1 - team);
                     }
@@ -632,26 +660,70 @@ impl Match {
         (pt.x - goal.x).abs() < BOX_L && pt.y.abs() < BOX_HALF_W && pt.x.signum() == goal.x.signum()
     }
 
-    fn celebrate_step(&mut self, dt: f32, team: u8) {
+    /// Torjubel: Schütze sprintet zur Eckfahne und jubelt (GF-Jubel), Mitspieler laufen zu ihm,
+    /// die Gegner bleiben enttäuscht stehen. Alles über echte Laufbewegungen – kein Rutschen.
+    fn celebrate_step(&mut self, dt: f32, team: u8, t: f32) {
+        let scorer = self.ball.last_touch.filter(|&s| self.players[s].team == team && self.players[s].on_pitch);
+        let corner_of = |p: Vec2| Vec2::new(p.x.signum() * (HALF_L - 3.0), p.y.signum().max(-1.0) * (HALF_W - 3.0));
+        let sc_pos = scorer.map(|s| self.players[s].pos);
+        let target = sc_pos.map(corner_of);
         for i in self.all_on_pitch() {
+            let busy = self.players[i].act.is_some();
+            let cele = self.players[i].cele;
             let p = &mut self.players[i];
+            p.sprint = false;
             if p.team == team {
-                if !matches!(p.state, PState::Celebrate { .. }) {
-                    p.state = PState::Celebrate { t: 4.0 };
+                let goal_to = if Some(i) == scorer { target.unwrap_or(p.pos) } else { sc_pos.unwrap_or(p.pos) };
+                let d = goal_to - p.pos;
+                let near = if Some(i) == scorer { 8.0 } else { 3.0 };
+                if cele == 0 && !busy && d.length() > near && t < 5.0 {
+                    p.want_vel = d.normalize() * if Some(i) == scorer { 7.5 } else { 6.0 };
+                    p.sprint = true;
+                } else {
+                    p.want_vel = Vec2::ZERO;
+                    if let Some(sp) = sc_pos {
+                        if Some(i) != scorer {
+                            p.look = Some(angle_of(sp - p.pos));
+                        }
+                    }
                 }
-                let corner = Vec2::new(
-                    p.pos.x.signum() * (HALF_L - 2.0),
-                    p.pos.y.signum() * (HALF_W - 2.0),
-                );
-                p.want_vel = (corner - p.pos).normalize_or_zero() * 4.0;
             } else {
-                p.want_vel *= 0.0;
+                // Gegner: stehen bleiben, enttäuscht
+                p.want_vel = Vec2::ZERO;
             }
-            let wv = p.want_vel;
-            p.vel = p.vel.lerp(wv, (3.0 * dt).min(1.0));
-            p.pos += p.vel * dt;
-            p.anim += p.vel.length() * dt * 1.6;
         }
+        // Jubel-Bewegungen starten
+        for i in self.all_on_pitch() {
+            let p = &self.players[i];
+            if p.cele > 0 || p.act.is_some() || !matches!(p.state, PState::Normal) {
+                continue;
+            }
+            if p.team == team {
+                let fast = p.vel.length() > 5.0;
+                let near_target = if Some(i) == scorer {
+                    target.map(|c| c.distance(p.pos) < 9.0).unwrap_or(true)
+                } else {
+                    sc_pos.map(|c| c.distance(p.pos) < 3.5).unwrap_or(true)
+                };
+                if near_target || t > 4.0 {
+                    let name = if Some(i) == scorer && fast { "celebration/happy_extreme" } else { "celebration/happy_normal" };
+                    self.show_named(i, name);
+                    self.players[i].cele = 1;
+                }
+            } else if t > 0.6 + (i % 5) as f32 * 0.3 && self.rng.chance(0.5) {
+                self.show_named(i, "celebration/sad_normal");
+                self.players[i].cele = 1;
+            } else if t > 2.5 {
+                self.players[i].cele = 1;
+            }
+        }
+        self.show_step(dt);
+        let on = self.all_on_pitch();
+        let Match { players, env, rng, .. } = self;
+        for i in on {
+            let _ = players[i].update(env, dt, 0.0, false, rng);
+        }
+        let _ = player::resolve_collisions(&mut self.players);
     }
 
     // ------------------------------------------------------- Phasen / Anstoß
@@ -674,6 +746,9 @@ impl Match {
             self.players[i].pos = p;
             self.players[i].vel = Vec2::ZERO;
             self.players[i].state = PState::Normal;
+            self.players[i].cele = 0;
+            self.players[i].act = None;
+            self.players[i].loco = None;
             self.players[i].facing = if dir > 0.0 { 0.0 } else { std::f32::consts::PI };
         }
         self.set_piece(SetPieceKind::KickOff, team, Vec2::ZERO);
@@ -858,20 +933,28 @@ impl Match {
             if !self.teams[t].bench.contains(&s.on) {
                 continue;
             }
-            let off_pos = self.players[s.off].pos;
             self.teams[t].lineup[slot] = Some(s.on);
             self.teams[t].bench.retain(|&b| b != s.on);
             self.teams[t].subs_used += 1;
             self.stoppage_counter += 0.3;
+            // Ausgewechselter geht vom Platz (nächster Punkt der Seitenlinie), der Neue wartet an
+            // der Mittellinie vor der Bank, bis der andere draußen ist
             self.players[s.off].on_pitch = false;
+            self.players[s.off].leaving = true;
+            self.players[s.off].act = None;
             if self.ball.owner == Some(s.off) {
                 self.ball.owner = None;
             }
+            let waiting = self.players.iter().filter(|p| p.entering).count() as f32;
             let p = &mut self.players[s.on];
             p.on_pitch = true;
+            p.entering = true;
             p.slot = slot;
-            p.pos = Vec2::new(off_pos.x.clamp(-20.0, 20.0), -HALF_W);
+            p.pos = Vec2::new(-1.2 + waiting * 1.4, -HALF_W - 1.8);
             p.vel = Vec2::ZERO;
+            p.facing = std::f32::consts::FRAC_PI_2;
+            p.loco = None;
+            p.act = None;
             p.state = PState::Normal;
             for c in &mut self.controllers {
                 if c.active == Some(s.off) {
@@ -887,6 +970,58 @@ impl Match {
                 off: a,
                 on: b,
             });
+        }
+    }
+
+    /// Eingewechselter wartet noch an der Seitenlinie (der Ausgewechselte ist noch auf dem Platz)
+    pub fn sub_waiting(&self, i: usize) -> bool {
+        let p = &self.players[i];
+        p.entering && self.players.iter().any(|o| o.leaving && o.team == p.team)
+    }
+
+    /// Auswechslung zu Fuß: der Ausgewechselte geht zur nächsten Seitenlinie (Gehtempo),
+    /// der Eingewechselte betritt den Platz erst, wenn er draußen ist.
+    fn subs_walk_step(&mut self, dt: f32) {
+        let mut any_leaving = [false, false];
+        for i in 0..self.players.len() {
+            if !self.players[i].leaving {
+                continue;
+            }
+            let p = &self.players[i];
+            any_leaving[p.team as usize] = true;
+            // nächster Punkt außerhalb des Felds (Seiten- oder Torlinie)
+            let to_side = HALF_W - p.pos.y.abs();
+            let to_end = HALF_L - p.pos.x.abs();
+            let exit = if to_side <= to_end {
+                Vec2::new(p.pos.x, p.pos.y.signum() * (HALF_W + 2.5))
+            } else {
+                Vec2::new(p.pos.x.signum() * (HALF_L + 2.5), p.pos.y)
+            };
+            let d = exit - p.pos;
+            let pm = &mut self.players[i];
+            pm.want_vel = if d.length() > 0.3 { d.normalize() * 1.7 } else { Vec2::ZERO };
+            pm.sprint = false;
+            if d.length() < 0.4 {
+                pm.leaving = false;
+                continue;
+            }
+            let Match { players, env, rng, .. } = self;
+            let _ = players[i].update(env, dt, 0.0, false, rng);
+        }
+        for i in 0..self.players.len() {
+            let p = &mut self.players[i];
+            if !p.entering {
+                continue;
+            }
+            if p.pos.y.abs() < HALF_W - 1.0 && p.pos.x.abs() < HALF_L {
+                p.entering = false;
+                continue;
+            }
+            if any_leaving[p.team as usize] {
+                // wartet an der Linie, schaut aufs Feld
+                p.want_vel = Vec2::ZERO;
+                p.look = Some(std::f32::consts::FRAC_PI_2 * if p.pos.y < 0.0 { 1.0 } else { -1.0 });
+            }
         }
     }
 
