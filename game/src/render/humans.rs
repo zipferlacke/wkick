@@ -18,6 +18,7 @@ impl Plugin for HumansPlugin {
             .add_systems(Startup, load_model)
             .init_resource::<HandHold>()
             .add_systems(Update, (prepare_model, animate_humans, preview_system))
+            .add_systems(PostUpdate, card_in_hand.after(bevy::transform::TransformSystem::TransformPropagate))
             .add_systems(
                 PostUpdate,
                 arm_pose
@@ -134,19 +135,26 @@ pub struct HumanLook {
     pub idx: usize,
     pub skin: Color,
     pub hair: Color,
-    pub beard_color: Color,
     pub morph: [f32; 5], // african, asian, muscle, slim, heavy
     pub scale: f32,
     pub hair_style: String,
-    pub beard: String,
-    pub freckles: f32,
-    pub long_sleeves: bool,
     pub boots: Color,
-    pub shirt: Handle<StandardMaterial>,
-    pub shorts: Handle<StandardMaterial>,
-    pub socks: Handle<StandardMaterial>,
-    /// ohne Trikot (Flitzer)
-    pub shirtless: bool,
+    /// Trikot, Hose und Stutzen in einer Textur (UV-Layout der GF-Figur)
+    pub kit: Handle<Image>,
+}
+
+/// Frisuren der GF-Figur; ältere Namen aus Datenpaketen werden zugeordnet
+pub fn gf_hair_style(s: &str) -> &'static str {
+    match s {
+        "short01" | "short" => "short01",
+        "short02" | "buzz" | "mohawk" => "short02",
+        "medium01" | "medium" => "medium01",
+        "medium02" | "afro" => "medium02",
+        "long01" | "long" => "long01",
+        "long02" => "long02",
+        "bald" => "bald",
+        _ => "short01",
+    }
 }
 
 /// Figur ohne Simulationsspieler (Flitzer, Ordner): Tempo für die Laufanimation
@@ -155,7 +163,8 @@ pub struct FreeRunner {
     pub speed: f32,
 }
 
-const MODEL_HEIGHT: f32 = 1.775;
+/// Gameplay-Football-Figur: Größe 1,92 m entspricht Maßstab 1 (defaultPlayerHeight)
+const MODEL_HEIGHT: f32 = 1.92;
 const SKIN_TONES: [(f32, f32, f32); 8] = [
     (0.96, 0.82, 0.72),
     (0.93, 0.76, 0.64),
@@ -175,8 +184,8 @@ fn hash(s: &str) -> u32 {
 pub fn resolve_look(
     d: &crate::data::PlayerDef,
     idx: usize,
-    weather: &crate::data::WeatherConfig,
-    kit: (&Handle<StandardMaterial>, &Handle<StandardMaterial>, &Handle<StandardMaterial>),
+    _weather: &crate::data::WeatherConfig,
+    kit: &Handle<Image>,
 ) -> HumanLook {
     let l = d.look.clone().unwrap_or_default();
     let h = hash(&d.name);
@@ -222,8 +231,6 @@ pub fn resolve_look(
         let pool: &[&str] = if african > 0.5 { &["buzz", "short", "afro", "bald", "buzz"] } else { &["short", "short", "medium", "buzz", "long", "mohawk", "bald", "short"] };
         pool[(r(6) * pool.len() as f32) as usize % pool.len()].into()
     });
-    let beard = l.beard.clone().unwrap_or_else(|| ["none", "none", "stubble", "stubble", "full", "goatee", "mustache", "none"][(r(7) * 8.0) as usize % 8].into());
-    let beard_color = l.beard_color.as_deref().map(|c| super::parse_color(c, Color::BLACK)).unwrap_or(hair);
     // Größe / Gewicht → Maßstab und Körperform
     let height = l.height.or(d.height.map(|h| h as f32)).unwrap_or(176.0 + r(8) * 14.0);
     let weight = l.weight.unwrap_or(height - 106.0 + (r(9) - 0.5) * 10.0);
@@ -232,13 +239,6 @@ pub fn resolve_look(
     let slim = ((21.5 - bmi) / 3.0).clamp(0.0, 0.8);
     let heavy = ((bmi - 24.5) / 4.0).clamp(0.0, 0.6);
     let morph = [african, asian, build.clamp(0.0, 1.0), slim, heavy];
-    let freckles = l.freckles.unwrap_or(if !dark && r(11) < 0.12 { 0.3 + r(12) * 0.5 } else { 0.0 });
-    let cold = matches!(weather.kind, crate::data::WeatherKind::Rain | crate::data::WeatherKind::Snow) || weather.temperature < 9.0;
-    let long_sleeves = match l.sleeves.as_deref() {
-        Some("long") => true,
-        Some("short") => false,
-        _ => (cold && r(13) < 0.7) || (!cold && r(13) < 0.08),
-    };
     let boots = match l.boots.as_deref() {
         Some(c) => super::parse_color(c, Color::BLACK),
         None => match (r(14) * 8.0) as u32 {
@@ -253,60 +253,14 @@ pub fn resolve_look(
         idx,
         skin,
         hair,
-        beard_color,
         morph,
         scale: height / 100.0 / MODEL_HEIGHT,
-        hair_style,
-        beard,
-        freckles,
-        long_sleeves,
+        hair_style: gf_hair_style(&hair_style).into(),
         boots,
-        shirt: kit.0.clone(),
-        shorts: kit.1.clone(),
-        socks: kit.2.clone(),
-        shirtless: false,
+        kit: kit.clone(),
     }
 }
 
-/// Sommersprossen-Textur (weiß mit braunen Punkten), je Stärke einmal erzeugt
-fn freckle_image(images: &mut Assets<Image>, strength: f32) -> Handle<Image> {
-    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-    let n = 256usize;
-    let mut px = vec![255u8; n * n * 4];
-    let mut seed = 12345u32;
-    let mut rnd = || {
-        seed ^= seed << 13;
-        seed ^= seed >> 17;
-        seed ^= seed << 5;
-        seed as f32 / u32::MAX as f32
-    };
-    let count = (strength * 1400.0) as usize;
-    for _ in 0..count {
-        let (cx, cy) = (rnd() * n as f32, rnd() * n as f32);
-        let rad = 0.4 + rnd() * 0.6;
-        let dark = 0.72 + rnd() * 0.16;
-        for dy in -2i32..=2 {
-            for dx in -2i32..=2 {
-                let (x, y) = ((cx as i32 + dx).rem_euclid(n as i32) as usize, (cy as i32 + dy).rem_euclid(n as i32) as usize);
-                let d = ((dx * dx + dy * dy) as f32).sqrt();
-                if d <= rad {
-                    let i = (y * n + x) * 4;
-                    let f = 1.0 - (1.0 - dark) * (1.0 - d / (rad + 0.5));
-                    px[i] = (px[i] as f32 * f) as u8;
-                    px[i + 1] = (px[i + 1] as f32 * (f * 0.92)) as u8;
-                    px[i + 2] = (px[i + 2] as f32 * (f * 0.85)) as u8;
-                }
-            }
-        }
-    }
-    images.add(Image::new(
-        Extent3d { width: n as u32, height: n as u32, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        px,
-        TextureFormat::Rgba8UnormSrgb,
-        bevy::asset::RenderAssetUsages::RENDER_WORLD,
-    ))
-}
 
 /// Steuerzustand der Animation je Figur
 #[derive(Component, Default)]
@@ -368,51 +322,11 @@ fn on_scene_ready(
     bone_names: Query<&Name>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
-    mut freckles: Local<Vec<(u32, Handle<Image>)>>,
+    cur_mats: Query<&MeshMaterial3d<StandardMaterial>>,
 ) {
     let root = trigger.target();
     let Ok((look, mut anim)) = looks.get_mut(root) else { return };
-    let skin = mats.add(StandardMaterial {
-        base_color: look.skin,
-        base_color_texture: if look.freckles > 0.05 {
-            let k = (look.freckles * 4.0).round() as u32;
-            Some(match freckles.iter().find(|f| f.0 == k) {
-                Some(f) => f.1.clone(),
-                None => {
-                    let h = freckle_image(&mut images, k as f32 / 4.0);
-                    freckles.push((k, h.clone()));
-                    h
-                }
-            })
-        } else {
-            None
-        },
-        perceptual_roughness: 0.55,
-        reflectance: 0.35,
-        ..default()
-    });
-    let hair = mats.add(StandardMaterial {
-        base_color: look.hair,
-        perceptual_roughness: 0.85,
-        double_sided: true,
-        cull_mode: None,
-        ..default()
-    });
-    let beard_c = if look.beard == "stubble" { look.skin.mix(&look.beard_color, 0.55) } else { look.beard_color };
-    let beard = mats.add(StandardMaterial { base_color: beard_c, perceptual_roughness: 0.9, double_sided: true, cull_mode: None, ..default() });
-    let boots = mats.add(StandardMaterial { base_color: look.boots, perceptual_roughness: 0.45, reflectance: 0.3, ..default() });
-    let hair_on = |n: &str| -> bool {
-        let st = look.hair_style.as_str();
-        n == format!("hair_{st}") || (st == "mohawk" && n == "hair_buzz")
-    };
-    let beard_on = |n: &str| -> bool {
-        match look.beard.as_str() {
-            "full" | "stubble" => n == "beard",
-            "mustache" => n == "mustache",
-            "goatee" => n == "goatee" || n == "mustache",
-            _ => false,
-        }
-    };
+    let _ = &mut images;
     let mut arms: [Option<Entity>; 6] = [None; 6];
     for e in children.iter_descendants(root) {
         if let Ok(n) = bone_names.get(e) {
@@ -424,23 +338,37 @@ fn on_scene_ready(
         }
         if let Ok(n) = names.get(e) {
             let n = n.0.as_str();
-            let (mat, visible) = match n {
-                "skin" => (Some(skin.clone()), true),
-                "eyes" => (None, true),
-                "shirt_short" => (Some(look.shirt.clone()), !look.long_sleeves && !look.shirtless),
-                "shirt_long" => (Some(look.shirt.clone()), look.long_sleeves && !look.shirtless),
-                "shorts" => (Some(look.shorts.clone()), true),
-                "socks" => (Some(look.socks.clone()), true),
-                "boots" => (Some(boots.clone()), true),
-                _ if n.starts_with("hair_") => (Some(hair.clone()), hair_on(n)),
-                "beard" | "mustache" | "goatee" => (Some(beard.clone()), beard_on(n)),
-                _ => (None, true),
-            };
+            // GF-Figur: Materialien aus dem Modell je Figur abwandeln (Textur/Normal-Map bleiben)
+            let cur = cur_mats.get(e).ok().and_then(|m| mats.get(&m.0).cloned());
+            let mut vis = true;
+            let new_mat = cur.map(|mut m| {
+                match n {
+                    "kit" => {
+                        m.base_color_texture = Some(look.kit.clone());
+                        m.base_color = Color::WHITE;
+                    }
+                    "skin" | "skin_arm" | "skin_knee" => {
+                        m.base_color = look.skin;
+                    }
+                    "boots" => {
+                        let c = look.boots.to_linear();
+                        m.base_color = Color::linear_rgb(c.red * 2.6 + 0.02, c.green * 2.6 + 0.02, c.blue * 2.6 + 0.02);
+                    }
+                    _ if n.starts_with("hair_") => {
+                        m.base_color = look.hair;
+                        vis = n == format!("hair_{}", look.hair_style);
+                    }
+                    _ => {}
+                }
+                m
+            });
             let mut ec = commands.entity(e);
-            if let Some(m) = mat {
-                ec.insert(MeshMaterial3d(m));
+            if let Some(m) = new_mat {
+                if n != "sole" {
+                    ec.insert(MeshMaterial3d(mats.add(m)));
+                }
             }
-            ec.insert(if visible { Visibility::Inherited } else { Visibility::Hidden });
+            ec.insert(if vis { Visibility::Inherited } else { Visibility::Hidden });
         }
         if let Ok(mut mw) = morphs.get_mut(e) {
             let w = mw.weights_mut();
@@ -618,7 +546,7 @@ fn animate_humans(
             continue;
         }
         let Some(m) = view else { continue };
-        let Some(p) = m.players.get(look.idx) else { continue };
+        let Some(p) = m.person(look.idx) else { continue };
         let speed = p.vel.length();
 
         // Bewegung aus der Datenbank: Zeit kommt aus der Simulation (Ballkontakt im Trefferbild).
@@ -822,6 +750,7 @@ fn preview_system(
     game: Res<Game>,
     existing: Query<Entity, With<PreviewFigure>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
     mut seen: Local<u32>,
 ) {
     let (gen, spec) = crate::bridge::with(|b| (b.preview_gen, b.preview.clone()));
@@ -840,12 +769,20 @@ fn preview_system(
         crate::bridge::log("Vorschau: ungültige Daten");
         return;
     };
-    let mut col = |c: &str, f: Color| mats.add(StandardMaterial { base_color: super::parse_color(c, f), perceptual_roughness: 0.7, double_sided: true, cull_mode: None, ..default() });
-    let shirt = col(&spec.kit.shirt, Color::srgb(0.8, 0.1, 0.1));
-    let shorts = col(&spec.kit.shorts, Color::WHITE);
-    let socks = col(&spec.kit.socks, Color::srgb(0.8, 0.1, 0.1));
+    let _ = &mut mats;
+    let shirt = super::parse_color(&spec.kit.shirt, Color::srgb(0.8, 0.1, 0.1));
+    let sleeves = spec.kit.sleeves.as_deref().map(|c| super::parse_color(c, shirt)).unwrap_or(shirt);
+    let other = super::parse_color(spec.kit.pattern_color.as_deref().unwrap_or("#ffffff"), Color::WHITE);
+    let kit = images.add(super::gf_kit_image(
+        shirt,
+        sleeves,
+        super::parse_color(&spec.kit.shorts, Color::WHITE),
+        super::parse_color(&spec.kit.socks, Color::srgb(0.8, 0.1, 0.1)),
+        spec.kit.pattern.as_deref().unwrap_or("plain"),
+        other,
+    ));
     let weather = spec.weather.unwrap_or_default();
-    let look = resolve_look(&spec.player, usize::MAX, &weather, (&shirt, &shorts, &socks));
+    let look = resolve_look(&spec.player, usize::MAX, &weather, &kit);
     commands
         .spawn((PreviewFigure, Transform::from_translation(Vec3::new(0.0, 0.0, 0.0)), Visibility::default()))
         .with_children(|root| {
@@ -868,4 +805,52 @@ pub fn preview_camera(t: f32) -> Option<(Vec3, Vec3)> {
     let a = yaw + (t * 0.15).sin() * 0.25;
     let (dist, look_y, cam_y) = if zoom { (0.9, 1.62, 1.66) } else { (3.1, 0.95, 1.25) };
     Some((Vec3::new(a.sin() * dist, cam_y, a.cos() * dist), Vec3::new(0.0, look_y, 0.0)))
+}
+
+/// Gelbe/Rote Karte in der Hand des Schiedsrichters (wie Officials::Put in GF)
+#[derive(Component)]
+struct CardVis;
+
+fn card_in_hand(
+    mut commands: Commands,
+    game: Res<Game>,
+    humans: Query<(&HumanLook, &HumanAnim)>,
+    globals: Query<&GlobalTransform>,
+    mut card: Query<(&mut Transform, &mut Visibility, &MeshMaterial3d<StandardMaterial>), With<CardVis>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+) {
+    let Ok((mut tf, mut vis, mat)) = card.single_mut() else {
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(0.075, 0.105, 0.006))),
+            MeshMaterial3d(mats.add(StandardMaterial { base_color: Color::srgb(1.0, 0.85, 0.0), unlit: true, ..default() })),
+            Transform::default(),
+            Visibility::Hidden,
+            CardVis,
+        ));
+        return;
+    };
+    *vis = Visibility::Hidden;
+    let Some(m) = game.view() else { return };
+    let Some(cs) = m.card_show.as_ref() else { return };
+    let Some(r) = m.officials.first() else { return };
+    let Some(a) = r.act else { return };
+    let dur = crate::sim::anims::get(a.id).dur;
+    if a.t < 0.3 || a.t > dur - 0.15 {
+        return;
+    }
+    for (look, ha) in &humans {
+        if look.idx != crate::sim::officials::OFFICIAL_BASE {
+            continue;
+        }
+        let Some(arms) = ha.arms else { continue };
+        let Ok(h) = globals.get(arms[5]) else { continue };
+        let (_, rot, pos) = h.to_scale_rotation_translation();
+        tf.translation = pos + rot * Vec3::new(0.0, -0.05, 0.0);
+        tf.rotation = rot;
+        *vis = Visibility::Visible;
+        if let Some(mm) = mats.get_mut(&mat.0) {
+            mm.base_color = if cs.color == "yellow" { Color::srgb(1.0, 0.85, 0.0) } else { Color::srgb(0.9, 0.05, 0.05) };
+        }
+    }
 }

@@ -308,7 +308,52 @@ impl Director {
                 m.controllers[0].active = Some(a);
                 self.cast = vec![a, b];
             }
-            "duel_clean" | "duel_yellow" | "duel_red" => {
+            "duel_red" => {
+                // Echte Spielsituation: Wir (Team 0) stehen hoch in der gegnerischen Hälfte, der Gegner
+                // erobert den Ball, spielt den Steilpass hinter unsere Abwehr, sein Stürmer ist durch,
+                // unser Innenverteidiger holt ihn von hinten mit der Grätsche – letzter Mann: Rot.
+                m.phase = Phase::Play;
+                let o = m.teams[1].lineup[9].unwrap();
+                let mid = m.teams[1].lineup[6].unwrap();
+                let d = m.teams[0].lineup[2].unwrap();
+                place_rest_far(m, &[]);
+                for t in 0..2u8 {
+                    for i in m.on_pitch(t) {
+                        let sl = m.slot_of(i);
+                        let p = &mut m.players[i];
+                        if t == 0 {
+                            // aufgerückt: Abwehrlinie ~10 m in der eigenen Hälfte
+                            p.pos = Vec2::new(dir * ((sl.u - 0.5) * 58.0 + 12.0), -sl.v * dir * 27.0);
+                            p.facing = if dir > 0.0 { 0.0 } else { std::f32::consts::PI };
+                        } else {
+                            // Gegner tief in der eigenen Hälfte, kompakt
+                            p.pos = Vec2::new(dir * (HALF_L - 8.0 - sl.u * 36.0), sl.v * dir * 24.0);
+                            p.facing = if dir > 0.0 { std::f32::consts::PI } else { 0.0 };
+                        }
+                    }
+                }
+                if let Some(k) = m.keeper(0) {
+                    m.players[k].pos = Vec2::new(-dir * (HALF_L - 7.0), 0.0);
+                }
+                if let Some(k) = m.keeper(1) {
+                    m.players[k].pos = Vec2::new(dir * (HALF_L - 1.5), 0.0);
+                }
+                // Stürmer auf Höhe unserer letzten Linie (nicht im Abseits), daneben unser Innenverteidiger
+                m.players[o].pos = Vec2::new(-dir * 8.0, 4.0);
+                m.players[d].pos = Vec2::new(-dir * 9.0, 1.5);
+                m.players[d].facing = if dir > 0.0 { 0.0 } else { std::f32::consts::PI };
+                // Mittelfeldspieler des Gegners hat den Ball
+                m.players[mid].pos = Vec2::new(dir * 6.0, -5.0);
+                m.players[mid].facing = if dir > 0.0 { std::f32::consts::PI } else { 0.0 };
+                m.ball.place(m.players[mid].foot_point());
+                m.ball.owner = Some(mid);
+                m.ball.last_touch = Some(mid);
+                m.ball.last_touch_team = 1;
+                m.controllers[0].active = Some(d);
+                m.controllers[1].active = Some(mid);
+                self.cast = vec![o, d, mid];
+            }
+            "duel_clean" | "duel_yellow" => {
                 m.phase = Phase::Play;
                 let o = m.teams[1].lineup[9].unwrap();
                 let d = m.teams[0].lineup[2].unwrap();
@@ -430,14 +475,78 @@ impl Director {
                     _ => out.push((0, self.pad(0, Vec2::ZERO, 0))),
                 }
             }
-            "duel_clean" | "duel_yellow" | "duel_red" => {
+            "duel_red" => {
+                let (o, d, mid) = (self.cast[0], self.cast[1], self.cast[2]);
+                let og = m.own_goal(0);
+                let dp = m.players[d].pos;
+                let op = m.players[o].pos;
+                // Verteidiger (Platz 0): hinterher, im Vollsprint
+                let chase = (m.ball.xy() * 0.5 + op * 0.5 - dp).normalize_or_zero();
+                match self.stage {
+                    0 => {
+                        // Mittelfeldspieler (Platz 1) nimmt den Kopf hoch …
+                        let mp = m.players[mid].pos;
+                        out.push((1, self.pad(1, (og - mp).normalize_or_zero() * 0.4, 0)));
+                        out.push((0, self.pad(0, (og - dp).normalize_or_zero() * 0.3, 0)));
+                        if self.stage_t > 0.7 {
+                            self.next("Steilpass hinter die Abwehr");
+                        }
+                    }
+                    1 => {
+                        // … und spielt den Steilpass in den Lauf des Stürmers
+                        let mp = m.players[mid].pos;
+                        let to = (op + (og - op).normalize_or_zero() * 10.0 - mp).normalize_or_zero();
+                        // langer Ball über die Abwehr hinweg (Heber in den Lauf)
+                        if self.stage_t < 0.02 {
+                            self.press(1, B_LOB);
+                        }
+                        out.push((1, self.pad(1, to, if self.stage_t < 0.15 { 1 << B_LOB } else { 0 })));
+                        out.push((0, self.pad(0, (og - dp).normalize_or_zero(), 1 << B_SPRINT)));
+                        if self.stage_t > 0.45 {
+                            self.next("Stürmer ist durch");
+                        }
+                    }
+                    2 => {
+                        // Stürmer (Platz 1, jetzt gesteuert) läuft aufs Tor, Verteidiger hinterher
+                        if m.controllers[1].active != Some(o) {
+                            m.controllers[1].active = Some(o);
+                        }
+                        let to_goal = (og - op).normalize_or_zero();
+                        if m.ball.owner == Some(o) {
+                            // mit Ball: kontrollierter Tempodribbling, Verteidiger sprintet hinterher
+                            out.push((1, self.pad(1, to_goal, 0)));
+                            out.push((0, self.pad(0, chase, 1 << B_SPRINT)));
+                        } else {
+                            // erst den Ball im Lauf mitnehmen; Verteidiger dreht sich um und läuft hinterher
+                            let tb = m.ball.xy() + m.ball.vel.truncate() * 0.35 - op;
+                            out.push((1, self.pad(1, tb.normalize_or_zero(), 1 << B_SPRINT)));
+                            out.push((0, self.pad(0, chase * 0.8, 0)));
+                        }
+                        let close = m.ball.owner == Some(o) && (m.ball.xy() - dp).length() < 2.3;
+                        if close {
+                            self.press(0, B_SHOOT);
+                            out.pop();
+                            out.push((0, self.pad(0, (m.ball.xy() - dp).normalize_or_zero(), 1 << B_SHOOT)));
+                            self.next("Grätsche von hinten");
+                        }
+                        if self.stage_t > 7.0 {
+                            self.next("kein Zweikampf");
+                        }
+                    }
+                    _ => {
+                        out.push((0, self.pad(0, Vec2::ZERO, 0)));
+                        out.push((1, self.pad(1, Vec2::ZERO, 0)));
+                    }
+                }
+            }
+            "duel_clean" | "duel_yellow" => {
                 let (o, d) = (self.cast[0], self.cast[1]);
                 let og = m.own_goal(0);
                 // Gegner (Platz 1): dribbelt Richtung Tor (bei Rot: etwas schräg)
                 let op = m.players[o].pos;
                 let to_goal = (og - op).normalize_or_zero();
                 let o_mv = if self.scene == "duel_clean" { to_goal * 0.6 } else { to_goal };
-                let o_held = if self.scene == "duel_clean" { 0 } else { 1 << B_SPRINT };
+                let o_held = 0;
                 out.push((1, self.pad(1, o_mv, o_held)));
                 // Verteidiger (Platz 0)
                 let dp = m.players[d].pos;

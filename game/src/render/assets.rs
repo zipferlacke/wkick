@@ -236,3 +236,47 @@ pub fn kit_texture(base: Color, pattern: &str, other: Color) -> Image {
     }
     rgba_image(w, h, d, true)
 }
+
+/// Trikot-Textur im UV-Layout der Gameplay-Football-Figur (kit_template): oben Trikot (vorne links,
+/// hinten rechts, Ärmel außen), darunter Hose, unten Stutzen. Muster: Streifen, Ringel, zweigeteilt.
+pub fn gf_kit_image(shirt: Color, sleeves: Color, shorts: Color, socks: Color, pattern: &str, other: Color) -> Image {
+    let n = 256u32;
+    let to8 = |c: Color| {
+        let c = c.to_srgba();
+        [(c.red * 255.0) as u8, (c.green * 255.0) as u8, (c.blue * 255.0) as u8, 255]
+    };
+    let (cs, csl, csh, cso, co) = (to8(shirt), to8(sleeves), to8(shorts), to8(socks), to8(other));
+    // Kragen/Nähte etwas dunkler
+    let dark = |c: [u8; 4]| [(c[0] as f32 * 0.7) as u8, (c[1] as f32 * 0.7) as u8, (c[2] as f32 * 0.7) as u8, 255];
+    let mut d = Vec::with_capacity((n * n * 4) as usize);
+    for y in 0..n {
+        for x in 0..n {
+            let (u, v) = ((x as f32 + 0.5) / n as f32, (y as f32 + 0.5) / n as f32);
+            let c = if v < 0.41 {
+                // Rumpf: Spalten 0,11–0,39 (vorn) und 0,61–0,89 (hinten); darüber hinaus Ärmel
+                let h = if u < 0.5 { u } else { u - 0.5 };
+                let sleeve = v < 0.17 && !(0.105..=0.395).contains(&h);
+                if sleeve {
+                    csl
+                } else {
+                    let lu = (h - 0.11) / 0.28;
+                    let alt = match pattern {
+                        "stripes" => ((lu * 7.0).floor() as i32) % 2 == 1,
+                        "hoops" => ((v / 0.41 * 7.0).floor() as i32) % 2 == 1,
+                        "half" => (lu < 0.5) == (u < 0.5),
+                        _ => false,
+                    };
+                    let base = if alt { co } else { cs };
+                    // Kragen oben in der Mitte
+                    if v < 0.03 && (lu - 0.5).abs() < 0.18 { dark(base) } else { base }
+                }
+            } else if v < 0.57 {
+                csh
+            } else {
+                cso
+            };
+            d.extend_from_slice(&c);
+        }
+    }
+    rgba_image(n, n, d, false)
+}

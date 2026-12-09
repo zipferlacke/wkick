@@ -149,7 +149,9 @@ impl Match {
         let fade = if tt < f32::MAX { (a.t / tt).min(1.0) } else { 1.0 };
         let target = a.base + anims::rotate(info.root(tc), a.base_facing) + a.offset * fade;
         let p = &mut self.players[i];
-        let v = ((target - p.pos) / dt).clamp_length_max(11.0);
+        // Ballführung (Drehung/Antritt mit Ball): kein Ruck über Dribbeltempo hinaus
+        let vmax = if matches!(a.kind, ActKind::Carry) { 6.0 } else { 11.0 };
+        let v = ((target - p.pos) / dt).clamp_length_max(vmax);
         p.want_vel = v;
         p.vel = v;
         p.facing = wrap_angle(a.base_facing + info.yaw_at(tc));

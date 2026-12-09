@@ -361,6 +361,7 @@ impl Match {
                     || (self.players[offender].fouls >= 3 && self.rng.chance(0.4)));
             if red {
                 self.send_off(offender);
+                self.show_card(offender, "red");
                 self.event(GameEvent::Card {
                     team: ot,
                     player: name,
@@ -376,7 +377,9 @@ impl Match {
                         color: "yellow_red",
                     });
                     self.send_off(offender);
+                    self.show_card(offender, "yellow");
                 } else {
+                    self.show_card(offender, "yellow");
                     self.event(GameEvent::Card {
                         team: ot,
                         player: name,
@@ -449,6 +452,8 @@ impl Match {
         let t = self.players[i].team as usize;
         self.players[i].red = true;
         self.players[i].on_pitch = false;
+        // geht vom Platz (sichtbar), statt zu verschwinden
+        self.players[i].leaving = true;
         self.teams[t].stats.red += 1;
         if let Some(s) = self.teams[t].lineup.iter().position(|&g| g == Some(i)) {
             self.teams[t].lineup[s] = None;

@@ -222,6 +222,8 @@ pub struct Player {
     pub run_cd: f32,
     /// wie lange er den Ballführenden schon stellt (verzögern statt reingehen)
     pub jockey_t: f32,
+    /// erlaubtes Tempo beim Beschleunigen (niemand ist aus dem Stand im Vollsprint)
+    pub speed_cap: f32,
     /// Bewegung im Stand (nie wie angewurzelt): Ankerpunkt, Ziel-Versatz, Zeit bis zum Wechsel
     pub fid_anchor: Option<Vec2>,
     pub fid_off: Vec2,
@@ -293,6 +295,7 @@ impl Player {
             run_t: 0.0,
             run_cd: 0.0,
             jockey_t: 0.0,
+            speed_cap: 0.0,
             fid_anchor: None,
             fid_off: Vec2::ZERO,
             fid_t: 0.0,
@@ -447,6 +450,16 @@ impl Player {
             let mut want = self.want_vel.clamp_length_max(top);
             if !matches!(self.state, PState::Normal) {
                 want *= 0.35;
+            }
+            // Beschleunigen braucht Zeit: aus dem Stand ~2 s bis zum Vollsprint (schnelle Spieler
+            // etwas weniger), mit Ball länger; Abbremsen geht sofort
+            let accel = (2.6 + self.sk.pace * 1.8) * if has_ball { 0.75 } else { 1.0 };
+            let cur = self.vel.length();
+            self.speed_cap = self.speed_cap.max(cur.min(self.speed_cap + 0.5)).max(2.0);
+            self.speed_cap = (self.speed_cap + accel * dt).min(want.length().max(2.0));
+            let wl0 = want.length();
+            if wl0 > self.speed_cap {
+                want = want / wl0 * self.speed_cap;
             }
             // langsamer als ein Schritt geht nicht (Stand-Animation bewegt sich nicht):
             // kleine Wege also mit echten kleinen Schritten

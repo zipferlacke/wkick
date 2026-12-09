@@ -14,7 +14,7 @@ impl Plugin for ArenaPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CrowdMood>()
             .add_systems(Startup, build_arena)
-            .add_systems(Update, (crowd_mood, fans_animate, fan_colors));
+            .add_systems(Update, (crowd_mood, fans_animate, build_crowd));
     }
 }
 
@@ -173,25 +173,11 @@ fn steps(b: &mut MeshB, o0: f32, base: f32, rows: usize, rise: f32, corners: boo
 
 // ------------------------------------------------------------------ Fans
 
-/// Atlas: 32 Fan-Typen × 2 Haltungen (sitzend/stehend, jubelnd mit Armen oben)
-pub const FAN_TYPES: u32 = 32;
-const FW: u32 = 16;
-const FH: u32 = 32;
-/// Typen 0..20 Heimfans, 20..28 Gäste, 28..32 neutral
-const AWAY0: u32 = 20;
-const NEUTRAL0: u32 = 28;
-
-#[derive(Resource)]
-struct FanAtlas {
-    image: Handle<Image>,
-    gen: u32,
-}
-
 #[derive(Component)]
 struct FanGroup {
     phase: f32,
-    base_y: f32,
-    mat: Handle<StandardMaterial>,
+    /// Arme oben (nur sichtbar, wenn die Gruppe jubelt)
+    arms: bool,
 }
 
 /// Stimmung im Stadion 0..1 (für Fans und Ton)
@@ -203,96 +189,6 @@ pub struct CrowdMood {
     goal_t: f32,
 }
 
-fn fan_atlas(home: [[u8; 3]; 2], away: [[u8; 3]; 2]) -> Vec<u8> {
-    let (w, h) = (FW * FAN_TYPES, FH * 2);
-    let mut d = vec![0u8; (w * h * 4) as usize];
-    let skins = [[241, 194, 167], [224, 172, 135], [198, 134, 98], [141, 85, 54], [92, 56, 40], [233, 190, 160]];
-    let hairs = [[40, 28, 20], [90, 60, 30], [20, 20, 20], [180, 140, 80], [120, 120, 120], [60, 40, 25]];
-    for t in 0..FAN_TYPES {
-        let r = |k: u32| hash(t * 7 + k, 991);
-        let (shirt, alt) = if t < AWAY0 {
-            // Heim: Trikotfarbe, ab und zu Zweitfarbe/weiß
-            match (r(1) * 10.0) as u32 {
-                0..=5 => (home[0], home[1]),
-                6..=7 => (home[1], home[0]),
-                8 => ([235, 235, 235], home[0]),
-                _ => ([30, 30, 34], home[0]),
-            }
-        } else if t < NEUTRAL0 {
-            match (r(1) * 10.0) as u32 {
-                0..=6 => (away[0], away[1]),
-                _ => (away[1], away[0]),
-            }
-        } else {
-            let n = [[70, 80, 95], [140, 140, 140], [200, 190, 170], [40, 60, 40]];
-            (n[(r(1) * 4.0) as usize % 4], [200, 200, 200])
-        };
-        let skin = skins[(r(2) * 6.0) as usize % 6];
-        let hair = hairs[(r(3) * 6.0) as usize % 6];
-        let scarf = r(4) < 0.35;
-        let cap = r(5) < 0.15;
-        for pose in 0..2u32 {
-            let ox = t * FW;
-            let oy = pose * FH;
-            let mut px = |x: i32, y: i32, c: [u8; 3]| {
-                if x < 0 || y < 0 || x >= FW as i32 || y >= FH as i32 {
-                    return;
-                }
-                let i = (((oy + y as u32) * w + ox + x as u32) * 4) as usize;
-                let shade = 0.88 + hash(x as u32 + ox, y as u32 + oy) * 0.12;
-                d[i] = (c[0] as f32 * shade) as u8;
-                d[i + 1] = (c[1] as f32 * shade) as u8;
-                d[i + 2] = (c[2] as f32 * shade) as u8;
-                d[i + 3] = 255;
-            };
-            let jump = if pose == 1 { -2 } else { 0 };
-            // Oberkörper (Trikot)
-            for y in 13..32 {
-                let half = if y < 16 { 4 + (y - 13) } else { 7 };
-                for x in (8 - half)..(8 + half) {
-                    let edge = x == 8 - half || x == 8 + half - 1;
-                    px(x, y + jump, if edge { [shirt[0] / 2 + 10, shirt[1] / 2 + 10, shirt[2] / 2 + 10] } else { shirt });
-                }
-            }
-            // Schal
-            if scarf {
-                for x in 4..12 {
-                    px(x, 13 + jump, alt);
-                    px(x, 14 + jump, alt);
-                }
-            }
-            // Kopf
-            for y in 4..13 {
-                for x in 4..12 {
-                    let dx = x as f32 - 7.5;
-                    let dy = y as f32 - 8.5;
-                    if dx * dx / 13.0 + dy * dy / 19.0 <= 1.0 {
-                        let hair_px = y < 7 || (y < 9 && (x == 4 || x == 11));
-                        px(x, y + jump, if hair_px { if cap { alt } else { hair } } else { skin });
-                    }
-                }
-            }
-            // Arme
-            if pose == 0 {
-                for y in 16..27 {
-                    px(1, y, shirt);
-                    px(14, y, shirt);
-                }
-                px(1, 27, skin);
-                px(14, 27, skin);
-            } else {
-                for y in 0..14 {
-                    let x_l = 2 + (y / 5);
-                    px(x_l, y + jump + 2, if y < 3 { skin } else { shirt });
-                    px(15 - x_l, y + jump + 2, if y < 3 { skin } else { shirt });
-                    px(x_l + 1, y + jump + 2, if y < 3 { skin } else { shirt });
-                    px(14 - x_l, y + jump + 2, if y < 3 { skin } else { shirt });
-                }
-            }
-        }
-    }
-    d
-}
 
 fn build_arena(
     mut commands: Commands,
@@ -367,6 +263,29 @@ fn build_arena(
                 Transform::from_xyz(x, up_base() - 2.0 + h * 0.5, z).with_rotation(Quat::from_rotation_y(yaw)),
             ));
         }
+    }
+
+    // --- Durchgänge in die Katakomben in den vier Ecken des Unterrangs (Ordner führen Flitzer
+    //     hier ab, Spieler mit Platzverweis gehen hier vom Feld)
+    let black = mats.add(StandardMaterial { base_color: Color::srgb(0.01, 0.01, 0.012), perceptual_roughness: 1.0, double_sided: true, cull_mode: None, ..default() });
+    let frame = mats.add(StandardMaterial { base_color: Color::srgb(0.62, 0.62, 0.64), perceptual_roughness: 0.8, ..default() });
+    let sign = mats.add(StandardMaterial { base_color: Color::srgb(0.05, 0.6, 0.2), emissive: LinearRgba::rgb(0.1, 1.6, 0.4), ..default() });
+    for t in crate::sim::extras::tunnels() {
+        let out = Vec3::new(t.x.signum(), 0.0, -t.y.signum()).normalize();
+        // Öffnung vor die Tribünenecke gesetzt (die Ecke springt nach außen zurück)
+        let c = w(t.x, t.y, 0.0) - out * crate::sim::extras::TUNNEL_FRONT;
+        let yaw = Quat::from_rotation_arc(Vec3::Z, out);
+        let (tw, th) = (3.2, 2.25);
+        // dunkle Öffnung (Tiefe: Kasten nach hinten in die Tribüne)
+        commands.spawn((Mesh3d(meshes.add(Cuboid::new(tw, th, 6.0))), MeshMaterial3d(black.clone()), Transform::from_translation(c + out * 3.0 + Vec3::Y * th * 0.5).with_rotation(yaw)));
+        // Rahmen: Pfosten und Sturz
+        for sx in [-1.0f32, 1.0] {
+            let side = yaw * Vec3::X * sx * (tw * 0.5 + 0.15);
+            commands.spawn((Mesh3d(meshes.add(Cuboid::new(0.3, th + 0.3, 0.4))), MeshMaterial3d(frame.clone()), Transform::from_translation(c + side + Vec3::Y * (th + 0.3) * 0.5 - out * 0.05).with_rotation(yaw)));
+        }
+        commands.spawn((Mesh3d(meshes.add(Cuboid::new(tw + 0.6, 0.3, 0.4))), MeshMaterial3d(frame.clone()), Transform::from_translation(c + Vec3::Y * (th + 0.15) - out * 0.05).with_rotation(yaw)));
+        // grünes Notausgang-Schild
+        commands.spawn((Mesh3d(meshes.add(Cuboid::new(0.9, 0.3, 0.06))), MeshMaterial3d(sign.clone()), Transform::from_translation(c + Vec3::Y * (th + 0.5) - out * 0.28).with_rotation(yaw)));
     }
 
     // --- Dächer über den Oberrängen (leicht durchscheinend) mit Trägern
@@ -486,87 +405,6 @@ fn build_arena(
         ));
     }
 
-    // --- Publikum: ein Quad je Fan, in 3 Gruppen (springen versetzt)
-    let atlas = images.add(rgba_image(FW * FAN_TYPES, FH * 2, fan_atlas([[200, 30, 40], [240, 240, 240]], [[30, 60, 160], [240, 240, 240]]), false));
-    commands.insert_resource(FanAtlas { image: atlas.clone(), gen: u32::MAX });
-    let mut groups: Vec<MeshB> = (0..3).map(|_| MeshB::new()).collect();
-    let seats_tier = |rows: usize, o0: f32, base: f32, rise: f32, corners: bool, tier: u32, groups: &mut Vec<MeshB>| {
-        for r in 0..rows {
-            let o = o0 + r as f32 * ROW_D + ROW_D * 0.55;
-            let h = base + r as f32 * rise;
-            for (k, (p, n)) in ring(o, corners, SEAT_W).into_iter().enumerate() {
-                let hk = hash(k as u32 + tier * 100_000, r as u32);
-                if hk < 0.1 {
-                    continue; // leere Plätze
-                }
-                // Gästeblock: Kurve +X, mittleres Drittel des Unterrangs
-                let away = tier == 0 && p.x > LOW_X - 0.5 && p.z.abs() < LOW_Z * 0.45;
-                let t = if away {
-                    AWAY0 + (hash(k as u32, r as u32 + 7) * (NEUTRAL0 - AWAY0) as f32) as u32
-                } else if hash(k as u32, r as u32 + 9) < 0.08 {
-                    NEUTRAL0 + (hash(k as u32, r as u32 + 3) * 4.0) as u32
-                } else {
-                    (hash(k as u32, r as u32 + 5) * AWAY0 as f32) as u32
-                }
-                .min(FAN_TYPES - 1);
-                let side = Vec3::new(-n.z, 0.0, n.x);
-                let wq = 0.46;
-                let hq = 0.9;
-                let jitter = (hash(k as u32, r as u32 + 11) - 0.5) * 0.08;
-                let base_p = p + Vec3::Y * (h + 0.05 + jitter);
-                let u0 = t as f32 / FAN_TYPES as f32;
-                let u1 = (t + 1) as f32 / FAN_TYPES as f32;
-                let g = (hash(k as u32, r as u32 + 13) * 3.0) as usize % 3;
-                groups[g].quad(
-                    [base_p - side * wq * 0.5, base_p + side * wq * 0.5, base_p + side * wq * 0.5 + Vec3::Y * hq, base_p - side * wq * 0.5 + Vec3::Y * hq],
-                    n,
-                    [[u0, 0.5], [u1, 0.5], [u1, 0.0], [u0, 0.0]],
-                );
-            }
-        }
-    };
-    seats_tier(LOW_ROWS, 0.0, LOW_BASE, LOW_RISE, true, 0, &mut groups);
-    seats_tier(UP_ROWS, up_off0(), up_base(), UP_RISE, false, 1, &mut groups);
-    for (g, mb) in groups.into_iter().enumerate() {
-        let mat = mats.add(StandardMaterial {
-            base_color_texture: Some(atlas.clone()),
-            alpha_mode: AlphaMode::Mask(0.5),
-            perceptual_roughness: 0.9,
-            double_sided: true,
-            cull_mode: None,
-            ..default()
-        });
-        commands.spawn((
-            Mesh3d(meshes.add(mb.build())),
-            MeshMaterial3d(mat.clone()),
-            Transform::default(),
-            FanGroup { phase: g as f32 * 0.37, base_y: 0.0, mat },
-        ));
-    }
-}
-
-/// Trikotfarben der Fans an die Mannschaften des Spiels anpassen
-fn fan_colors(game: Res<Game>, mut atlas: ResMut<FanAtlas>, mut images: ResMut<Assets<Image>>) {
-    let Some(m) = game.view() else { return };
-    if atlas.gen == game.generation {
-        return;
-    }
-    atlas.gen = game.generation;
-    let col = |c: &str, f: [u8; 3]| -> [u8; 3] {
-        let c = c.trim_start_matches('#');
-        if c.len() != 6 {
-            return f;
-        }
-        let v = |i: usize| u8::from_str_radix(&c[i..i + 2], 16).unwrap_or(0);
-        [v(0), v(2), v(4)]
-    };
-    let hk = &m.cfg.home.kit;
-    let ak = &m.cfg.away.kit;
-    let home = [col(&hk.shirt, [200, 30, 40]), col(&hk.shorts, [240, 240, 240])];
-    let away = [col(&ak.shirt, [30, 60, 160]), col(&ak.shorts, [240, 240, 240])];
-    if let Some(img) = images.get_mut(&atlas.image) {
-        img.data = Some(fan_atlas(home, away));
-    }
 }
 
 /// Stimmung aus der Spielsituation: Torgefahr, Tor, Standards vor dem Tor, ruhige Phasen
@@ -618,20 +456,211 @@ fn crowd_mood(game: Res<Game>, time: Res<Time>, mut mood: ResMut<CrowdMood>) {
 }
 
 /// Fans: Arme hoch und Hüpfen je nach Stimmung, Gruppen versetzt
-fn fans_animate(time: Res<Time>, mood: Res<CrowdMood>, mut q: Query<(&FanGroup, &mut Transform)>, mut mats: ResMut<Assets<StandardMaterial>>) {
+fn fans_animate(time: Res<Time>, mood: Res<CrowdMood>, mut q: Query<(&FanGroup, &mut Transform, &mut Visibility)>) {
     let t = time.elapsed_secs();
-    for (g, mut tf) in &mut q {
+    for (g, mut tf, mut vis) in &mut q {
         let thresh = 0.45 + g.phase * 0.3;
         let excited = mood.level > thresh;
         let freq = 1.6 + mood.level * 1.4;
         let s = ((t * freq + g.phase * 3.0) * std::f32::consts::TAU).sin();
-        let up = excited && s > 0.0;
-        tf.translation.y = g.base_y + if excited { s.max(0.0) * 0.12 * mood.level } else { 0.0 };
-        if let Some(mat) = mats.get_mut(&g.mat) {
-            let want = if up { 0.5 } else { 0.0 };
-            if (mat.uv_transform.translation.y - want).abs() > 0.01 {
-                mat.uv_transform = bevy::math::Affine2::from_translation(Vec2::new(0.0, want));
+        tf.translation.y = if excited { s.max(0.0) * 0.12 * mood.level } else { 0.0 };
+        if g.arms {
+            let want = if excited && s > -0.3 { Visibility::Inherited } else { Visibility::Hidden };
+            if *vis != want {
+                *vis = want;
             }
         }
+    }
+}
+
+// ------------------------------------------------------------------ Fans (3D, Low-Poly)
+
+/// Box ohne Boden/Rückseite (vom Spielfeld aus unsichtbar) mit Farbe je Fläche – Vertex-Farben,
+/// damit alle Fans einer Gruppe ein einziges Mesh sind.
+struct CrowdB {
+    pos: Vec<[f32; 3]>,
+    nrm: Vec<[f32; 3]>,
+    col: Vec<[f32; 4]>,
+    idx: Vec<u32>,
+}
+impl CrowdB {
+    fn new() -> Self {
+        CrowdB { pos: vec![], nrm: vec![], col: vec![], idx: vec![] }
+    }
+    fn face(&mut self, p: [Vec3; 4], n: Vec3, c: [f32; 4]) {
+        let b = self.pos.len() as u32;
+        for v in p {
+            self.pos.push(v.to_array());
+            self.nrm.push(n.to_array());
+            self.col.push(c);
+        }
+        // Umlaufsinn passend zur Normale (sonst wird die Fläche weggeschnitten)
+        if (p[1] - p[0]).cross(p[2] - p[0]).dot(n) >= 0.0 {
+            self.idx.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+        } else {
+            self.idx.extend_from_slice(&[b, b + 2, b + 1, b, b + 3, b + 2]);
+        }
+    }
+    /// Box: Mitte unten `o`, Achsen f (zum Feld), s (seitlich), u (oben); Halbmaße hf, hs, Höhe h.
+    /// `top`: Farbe der Oberseite (Haare, Mütze), `col`: Rest. `back`: Rückseite mitzeichnen.
+    fn boxy(&mut self, o: Vec3, f: Vec3, s: Vec3, u: Vec3, hf: f32, hs: f32, h: f32, col: [f32; 4], top: [f32; 4], back: bool) {
+        let c = |a: f32, b: f32, z: f32| o + f * a * hf + s * b * hs + u * z * h;
+        // vorne
+        self.face([c(1., -1., 0.), c(1., 1., 0.), c(1., 1., 1.), c(1., -1., 1.)], f, col);
+        // Seiten (etwas dunkler)
+        let sh = [col[0] * 0.8, col[1] * 0.8, col[2] * 0.8, 1.0];
+        self.face([c(-1., 1., 0.), c(-1., 1., 1.), c(1., 1., 1.), c(1., 1., 0.)], s, sh);
+        self.face([c(-1., -1., 0.), c(1., -1., 0.), c(1., -1., 1.), c(-1., -1., 1.)], -s, sh);
+        // oben
+        self.face([c(1., -1., 1.), c(1., 1., 1.), c(-1., 1., 1.), c(-1., -1., 1.)], u, top);
+        if back {
+            self.face([c(-1., -1., 0.), c(-1., -1., 1.), c(-1., 1., 1.), c(-1., 1., 0.)], -f, sh);
+        }
+    }
+    fn build(self) -> Mesh {
+        let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
+        m.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.pos);
+        m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, self.nrm);
+        m.insert_attribute(Mesh::ATTRIBUTE_COLOR, self.col);
+        m.insert_indices(Indices::U32(self.idx));
+        m
+    }
+}
+
+fn hex_col(c: &str, f: [f32; 3]) -> [f32; 4] {
+    let c = c.trim_start_matches('#');
+    if c.len() != 6 {
+        return [f[0], f[1], f[2], 1.0];
+    }
+    let v = |i: usize| u8::from_str_radix(&c[i..i + 2], 16).unwrap_or(0) as f32 / 255.0;
+    // sRGB → linear (Vertex-Farben sind linear)
+    let l = |x: f32| x.powf(2.2);
+    [l(v(0)), l(v(2)), l(v(4)), 1.0]
+}
+
+fn lin(r: f32, g: f32, b: f32) -> [f32; 4] {
+    [r.powf(2.2), g.powf(2.2), b.powf(2.2), 1.0]
+}
+
+/// Publikum neu bauen, wenn ein Spiel beginnt (Trikotfarben der Fans): je Platz ein kleiner
+/// 3D-Fan (Beine, Oberkörper im Trikot oder Jacke, Kopf mit Haaren/Mütze), Arme oben als eigene
+/// Meshes, die beim Jubeln eingeblendet werden. Kurven stehen, Längsseiten sitzen überwiegend.
+fn build_crowd(
+    mut commands: Commands,
+    game: Res<Game>,
+    mut gen: Local<Option<u32>>,
+    old: Query<Entity, With<FanGroup>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+) {
+    let Some(m) = game.view() else { return };
+    if *gen == Some(game.generation) {
+        return;
+    }
+    *gen = Some(game.generation);
+    for e in &old {
+        commands.entity(e).despawn();
+    }
+    let hk = &m.cfg.home.kit;
+    let ak = &m.cfg.away.kit;
+    let home = [hex_col(&hk.shirt, [0.8, 0.1, 0.15]), hex_col(&hk.shorts, [0.95, 0.95, 0.95])];
+    let away = [hex_col(&ak.shirt, [0.1, 0.25, 0.65]), hex_col(&ak.shorts, [0.95, 0.95, 0.95])];
+    let skins = [lin(0.96, 0.8, 0.68), lin(0.9, 0.72, 0.58), lin(0.78, 0.58, 0.42), lin(0.55, 0.38, 0.26), lin(0.38, 0.25, 0.17)];
+    let hairs = [lin(0.12, 0.09, 0.07), lin(0.3, 0.2, 0.12), lin(0.55, 0.42, 0.25), lin(0.75, 0.62, 0.38), lin(0.5, 0.5, 0.5), lin(0.2, 0.15, 0.1)];
+    let jackets = [lin(0.15, 0.15, 0.18), lin(0.3, 0.32, 0.36), lin(0.18, 0.22, 0.35), lin(0.42, 0.3, 0.2), lin(0.55, 0.55, 0.52), lin(0.12, 0.25, 0.18)];
+    let pants = [lin(0.12, 0.13, 0.18), lin(0.2, 0.22, 0.3), lin(0.25, 0.22, 0.2), lin(0.08, 0.08, 0.09)];
+    let mut body: Vec<CrowdB> = (0..3).map(|_| CrowdB::new()).collect();
+    let mut arms: Vec<CrowdB> = (0..3).map(|_| CrowdB::new()).collect();
+    let mut tier = |rows: usize, o0: f32, base: f32, rise: f32, corners: bool, tid: u32| {
+        for r in 0..rows {
+            let o = o0 + r as f32 * ROW_D + ROW_D * 0.55;
+            let h = base + r as f32 * rise;
+            for (k, (p, n)) in ring(o, corners, SEAT_W).into_iter().enumerate() {
+                let hh = |salt: u32| hash(k as u32 * 7 + tid * 1_000_003 + salt * 131, r as u32 * 13 + salt);
+                if hh(1) < 0.1 {
+                    continue; // leere Plätze
+                }
+                // über den Tunneln in den Ecken: keine Plätze
+                if tid == 0 && r < 6 && (p.x.abs() - LOW_X).abs() < 4.5 && (p.z.abs() - LOW_Z).abs() < 4.5 {
+                    continue;
+                }
+                let behind_goal = p.x.abs() > LOW_X - 0.5 && p.z.abs() < LOW_Z;
+                // Gästeblock: Kurve +X, mittleres Drittel des Unterrangs
+                let away_blk = tid == 0 && p.x > LOW_X - 0.5 && p.z.abs() < LOW_Z * 0.45;
+                let neutral = hh(2) < 0.07;
+                let team = if away_blk { &away } else { &home };
+                let roll = hh(3);
+                let shirt = if neutral {
+                    jackets[(hh(4) * 6.0) as usize % 6]
+                } else if roll < 0.62 {
+                    team[0]
+                } else if roll < 0.72 {
+                    team[1]
+                } else {
+                    jackets[(hh(4) * 6.0) as usize % 6]
+                };
+                let skin = skins[(hh(5).powf(1.6) * 5.0) as usize % 5];
+                let hair = hairs[(hh(6) * 6.0) as usize % 6];
+                let cap = hh(7) < 0.12;
+                let top = if cap { if hh(8) < 0.5 { team[0] } else { team[1] } } else { hair };
+                let pant = pants[(hh(9) * 4.0) as usize % 4];
+                let standing = behind_goal || hh(10) < 0.12;
+                let sc = 0.9 + hh(11) * 0.18;
+                let f = n;
+                let s = Vec3::new(-n.z, 0.0, n.x);
+                let u = Vec3::Y;
+                let jit = (hh(12) - 0.5) * 0.08;
+                let base_p = p + Vec3::Y * h + s * jit;
+                let g = (hh(13) * 3.0) as usize % 3;
+                let b = &mut body[g];
+                let (leg_h, torso0) = if standing { (0.82 * sc, 0.82 * sc) } else { (0.45, 0.42) };
+                if standing {
+                    b.boxy(base_p, f, s, u, 0.1, 0.15, leg_h, pant, pant, false);
+                } else {
+                    // Oberschenkel nach vorne
+                    b.boxy(base_p + f * 0.18 + u * 0.32, f, s, u, 0.2, 0.15, 0.13, pant, pant, false);
+                    b.boxy(base_p + f * 0.36, f, s, u, 0.06, 0.14, 0.32, pant, pant, false);
+                }
+                let tor_h = 0.56 * sc;
+                let to = base_p + u * torso0;
+                b.boxy(to, f, s, u, 0.12, 0.2 * sc, tor_h, shirt, shirt, false);
+                // Schal bei manchen Heimfans
+                if !neutral && hh(14) < 0.15 {
+                    b.boxy(to + u * (tor_h - 0.1) + f * 0.02, f, s, u, 0.12, 0.16, 0.1, team[1], team[1], false);
+                }
+                let head_o = to + u * (tor_h + 0.02);
+                let hs = 0.1 * sc;
+                b.boxy(head_o, f, s, u, 0.1, hs, 0.24 * sc, skin, top, false);
+                // Haare/Mütze hinten und oben etwas größer
+                b.boxy(head_o + u * 0.15 * sc - f * 0.02, f, s, u, 0.09, hs + 0.01, 0.11 * sc, top, top, false);
+                // Arme oben (jubeln)
+                let a = &mut arms[g];
+                let sh = to + u * (tor_h - 0.06);
+                for side in [-1.0f32, 1.0] {
+                    let ao = sh + s * side * (0.2 * sc + 0.04);
+                    a.boxy(ao, f, s, u, 0.045, 0.045, 0.55 * sc, shirt, skin, false);
+                }
+            }
+        }
+    };
+    tier(LOW_ROWS, 0.0, LOW_BASE, LOW_RISE, true, 0);
+    tier(UP_ROWS, up_off0(), up_base(), UP_RISE, false, 1);
+    let mat = mats.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.92, ..default() });
+    for (g, (bm, am)) in body.into_iter().zip(arms).enumerate() {
+        commands.spawn((
+            Mesh3d(meshes.add(bm.build())),
+            MeshMaterial3d(mat.clone()),
+            Transform::default(),
+            bevy::pbr::NotShadowCaster,
+            FanGroup { phase: g as f32 * 0.37, arms: false },
+        ));
+        commands.spawn((
+            Mesh3d(meshes.add(am.build())),
+            MeshMaterial3d(mat.clone()),
+            Transform::default(),
+            Visibility::Hidden,
+            bevy::pbr::NotShadowCaster,
+            FanGroup { phase: g as f32 * 0.37, arms: true },
+        ));
     }
 }

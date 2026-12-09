@@ -9,6 +9,7 @@ pub mod control;
 pub mod env;
 pub mod extras;
 pub mod gf;
+pub mod officials;
 pub mod events;
 pub mod kick;
 pub mod player;
@@ -193,6 +194,10 @@ pub struct Match {
     pub ball_path: Vec<Vec3>,
     /// Gameplay-Football-KI: Ballbesitz, Formation, Deckung
     pub gf: gf::GfState,
+    /// Schiedsrichter und Linienrichter (Darstellungs-Index ab officials::OFFICIAL_BASE)
+    pub officials: Vec<Player>,
+    pub card_show: Option<officials::CardShow>,
+    pub officials_rng: Rng,
     /// Abseits: Spieler, die beim letzten Pass im Abseits standen
     pub offside_marks: Vec<usize>,
     pub offside_team: Option<u8>,
@@ -319,6 +324,9 @@ impl Match {
             pending_subs: vec![],
             ball_path: vec![],
             gf: gf::GfState::default(),
+            officials: vec![],
+            card_show: None,
+            officials_rng: Rng::new(4711),
             offside_marks: vec![],
             offside_team: None,
             pass_target: None,
@@ -506,7 +514,9 @@ impl Match {
     }
 
     fn end_interruption(&mut self, skipped: bool) {
-        self.extras.clear();
+        if skipped || self.hold <= 0.0 || self.hold_kind != Some("streaker") {
+            self.extras_skip();
+        }
         for p in self.players.iter_mut() {
             p.hold_plan = 0;
             p.hold_t = 0.0;
@@ -527,10 +537,12 @@ impl Match {
             }
             self.director = Some(d);
         }
+        self.officials_step(dt);
+        // Ordner (immer am Rand) und Flitzer
+        self.extras_step(dt);
         if self.hold > 0.0 {
             self.hold -= dt;
             // Spiel ruht, aber niemand erstarrt: Flitzer/Ordner laufen, Spieler schauen zu
-            self.extras_step(dt);
             if self.hold > 0.0 {
                 self.hold_players_step(dt);
             }
@@ -997,19 +1009,43 @@ impl Match {
             }
             let p = &self.players[i];
             any_leaving[p.team as usize] = true;
-            // nächster Punkt außerhalb des Felds (Seiten- oder Torlinie)
-            let to_side = HALF_W - p.pos.y.abs();
-            let to_end = HALF_L - p.pos.x.abs();
-            let exit = if to_side <= to_end {
-                Vec2::new(p.pos.x, p.pos.y.signum() * (HALF_W + 2.5))
+            let red = p.red;
+            // Platzverweis: wartet auf die Karte, dann mit gesenktem Kopf zur nächsten Ecke in die Katakomben
+            let waiting = red && self.card_show.as_ref().map(|c| c.offender == i).unwrap_or(false);
+            let exit = if red {
+                let t = extras::tunnels();
+                let tun = *t.iter().min_by(|a, b| a.distance(p.pos).partial_cmp(&b.distance(p.pos)).unwrap()).unwrap();
+                let corner = Vec2::new(tun.x.signum() * (HALF_L + 1.5), tun.y.signum() * (HALF_W + 1.5));
+                let inside = tun + Vec2::new(tun.x.signum(), tun.y.signum()).normalize() * 3.5;
+                if p.pos.x.abs() < HALF_L + 1.0 && p.pos.y.abs() < HALF_W + 1.0 {
+                    corner
+                } else if p.pos.distance(tun) > 0.8 && (p.pos - tun).dot(inside - tun) < 0.0 {
+                    tun
+                } else {
+                    inside
+                }
             } else {
-                Vec2::new(p.pos.x.signum() * (HALF_L + 2.5), p.pos.y)
+                // nächster Punkt außerhalb des Felds (Seiten- oder Torlinie)
+                let to_side = HALF_W - p.pos.y.abs();
+                let to_end = HALF_L - p.pos.x.abs();
+                if to_side <= to_end {
+                    Vec2::new(p.pos.x, p.pos.y.signum() * (HALF_W + 2.5))
+                } else {
+                    Vec2::new(p.pos.x.signum() * (HALF_L + 2.5), p.pos.y)
+                }
             };
             let d = exit - p.pos;
+            let ref_pos = self.officials.first().map(|o| o.pos);
             let pm = &mut self.players[i];
-            pm.want_vel = if d.length() > 0.3 { d.normalize() * 1.7 } else { Vec2::ZERO };
+            pm.want_vel = if waiting || d.length() <= 0.3 { Vec2::ZERO } else { d.normalize() * if red { 1.4 } else { 1.7 } };
             pm.sprint = false;
-            if d.length() < 0.4 {
+            if waiting {
+                if let Some(rp) = ref_pos {
+                    pm.look = Some(angle_of(rp - pm.pos));
+                }
+            }
+            let arrived = if red { d.length() < 0.5 && pm.pos.distance(exit) < 0.5 && (pm.pos.x.abs() > HALF_L + 5.0) } else { d.length() < 0.4 };
+            if arrived {
                 pm.leaving = false;
                 continue;
             }

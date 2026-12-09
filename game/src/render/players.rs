@@ -74,6 +74,8 @@ fn spawn_match(
 
     // Materialien je Team (Feldspieler + Torwart)
     struct KitMats {
+        /// Trikot/Hose/Stutzen als Textur für die GF-Figur
+        tex: Handle<Image>,
         shirt: Handle<StandardMaterial>,
         sleeve: Handle<StandardMaterial>,
         shorts: Handle<StandardMaterial>,
@@ -102,7 +104,11 @@ fn spawn_match(
             .as_deref()
             .map(|s| parse_color(s, base))
             .unwrap_or(base);
+        let shorts_c = parse_color(&kit.shorts, Color::WHITE);
+        let socks_c = parse_color(&kit.socks, Color::WHITE);
+        let gf = images.add(super::gf_kit_image(base, sleeve_c, shorts_c, socks_c, &pattern, other));
         KitMats {
+            tex: gf,
             shirt,
             sleeve: mats.add(StandardMaterial {
                 base_color: sleeve_c,
@@ -183,7 +189,7 @@ fn spawn_match(
                 if model.ready() {
                     let squad = if p.team == 0 { &m.cfg.home } else { &m.cfg.away };
                     if let Some(def) = squad.players.get(p.def_idx) {
-                        let look = super::humans::resolve_look(def, idx, &m.cfg.weather, (&k.shirt, &k.shorts, &k.socks));
+                        let look = super::humans::resolve_look(def, idx, &m.cfg.weather, &k.tex);
                         super::humans::spawn_human(root, &model, look);
                     }
                 } else {
@@ -277,6 +283,34 @@ fn spawn_match(
             });
     }
 
+    // Schiedsrichter und Linienrichter (GF-Figur, schwarzes Trikot)
+    if model.ready() {
+        let black = Color::srgb(0.06, 0.06, 0.07);
+        let ref_kit = images.add(super::gf_kit_image(black, black, black, black, "plain", black));
+        if let Some(def) = m.cfg.home.players.first() {
+            for k in 0..3usize {
+                let mut d = def.clone();
+                d.name = if k == 0 { "Schiedsrichter Wagner".into() } else { format!("Assistent {k} Becker") };
+                d.look = None;
+                d.height = Some(182);
+                let idx = crate::sim::officials::OFFICIAL_BASE + k;
+                let mut look = super::humans::resolve_look(&d, idx, &m.cfg.weather, &ref_kit);
+                look.boots = Color::srgb(0.03, 0.03, 0.03);
+                commands
+                    .spawn((Transform::default(), Visibility::Hidden, PlayerVis { idx, scale: 1.0 }, MatchEntity))
+                    .with_children(|root| {
+                        root.spawn((
+                            Mesh3d(shared.shadow.clone()),
+                            MeshMaterial3d(shared.shadow_mat.clone()),
+                            Transform::from_xyz(0.0, 0.01, 0.0).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+                            ShadowOf,
+                        ));
+                        super::humans::spawn_human(root, &model, look);
+                    });
+            }
+        }
+    }
+
     let snow = m.env.cfg.kind == WeatherKind::Snow;
     crate::bridge::log(if snow {
         "Ball vorbereiten: orange (Schnee)"
@@ -332,11 +366,11 @@ fn animate_players(
     };
     let t = time.elapsed_secs();
     for (pv, mut tf, mut vis, children) in &mut roots {
-        let Some(p) = m.players.get(pv.idx) else {
+        let Some(p) = m.person(pv.idx) else {
             continue;
         };
-        // Ausgewechselte bleiben sichtbar, bis sie vom Platz gegangen sind
-        let shown = p.on_pitch || p.leaving;
+        // Ausgewechselte bleiben sichtbar, bis sie vom Platz gegangen sind; Offizielle immer
+        let shown = (p.on_pitch || p.leaving || pv.idx >= crate::sim::officials::OFFICIAL_BASE) && !crate::sim::extras::in_tunnel(p.pos);
         *vis = if shown { Visibility::Inherited } else { Visibility::Hidden };
         if !shown {
             continue;

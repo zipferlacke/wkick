@@ -122,6 +122,7 @@ fn dribbling_keyboard_straight_and_turns() {
     let mut p = Play::new(true);
     let mut lost = 0;
     let mut far: f32 = 0.0;
+    let mut vmax: f32 = 0.0;
     // geradeaus, dann hoch, dann diagonal, dann zurück (180°)
     for (dir, secs) in [(R, 2.0), (U, 1.5), ((R + U).normalize(), 1.5), (-R, 2.0), (-U, 1.0)] {
         for _ in 0..(secs / DT) as usize {
@@ -130,13 +131,17 @@ fn dribbling_keyboard_straight_and_turns() {
                 lost += 1;
             }
             far = far.max(p.ball_dist());
+            let v = p.m.players[p.me].vel.length();
+            vmax = vmax.max(v);
         }
     }
     let speed = p.m.players[p.me].vel.length();
-    println!("Dribbeln Tastatur: ohne Ball {lost} Bilder, max Abstand {far:.2} m, Tempo {speed:.1} m/s");
+    println!("Dribbeln Tastatur: ohne Ball {lost} Bilder, max Abstand {far:.2} m, Tempo {speed:.1} m/s, max {vmax:.1}");
     assert!(far < 2.0, "Ball bleibt nah ({far:.2} m)");
     assert!(lost < 30, "Ball geht kaum verloren ({lost} Bilder)");
-    assert!(speed > 4.0, "läuft zügig mit Ball ({speed:.1})");
+    // Tempo-Dribbling realistisch: zügig, aber nicht im Sprinttempo (GF: Dribbeln ~3,5–5 m/s)
+    assert!(speed > 3.0, "läuft zügig mit Ball ({speed:.1})");
+    assert!(vmax < 6.5, "Dribbling nicht zu schnell ({vmax:.1})");
 }
 
 #[test]

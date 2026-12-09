@@ -163,12 +163,17 @@ fn substitution() {
 
 #[test]
 fn streaker() {
-    let r = run_scene("streaker", 45.0);
+    let r = run_scene("streaker", 75.0);
     motion_ok(&r, "Flitzer");
     let m = &r.m;
     let caught = events(m).any(|e| matches!(e, GameEvent::Message { text } if text.contains("Flitzer")));
     assert!(caught, "Ordner fangen den Flitzer");
-    assert!(m.extras.is_empty(), "alle wieder vom Platz");
+    assert!(m.extras.iter().all(|e| e.role != 0), "Flitzer im Tunnel verschwunden");
+    let stewards = m.extras.iter().filter(|e| e.role > 0).count();
+    assert!(stewards >= 10, "Ordner bleiben am Rand");
+    for e in m.extras.iter() {
+        assert!(e.pos.y.abs() > 38.0 || e.pos.x.abs() > 57.0, "Ordner hinter der Bande: {:?}", e.pos);
+    }
     assert!(m.hold <= 0.0, "Spiel geht weiter");
     // Spieler erstarren nicht: sie drehen sich zum Geschehen
     println!("  Halten vorbei, Phase {}", m.phase.code());
@@ -224,10 +229,21 @@ fn duel_yellow() {
 
 #[test]
 fn duel_red() {
-    let r = run_scene("duel_red", 6.0);
+    let r = run_scene("duel_red", 16.0);
     let (fouls, cards) = fouls_cards(&r.m);
     println!("  Fouls {fouls}, Karten {cards:?}");
     assert!(fouls >= 1 && cards.contains(&"red"), "Notbremse: Rot");
+    // echte Spielsituation: alle 22 waren dabei, der Stürmer war durch
+    let on: usize = (0..2u8).map(|t| r.m.on_pitch(t).len()).sum();
+    assert_eq!(on, 21, "einer weniger nach dem Platzverweis");
+    // der Schiedsrichter hat die Karte gezeigt, der Spieler geht (sichtbar) Richtung Ecke
+    assert!(r.m.card_show.is_none(), "Karte gezeigt");
+    let d = r.m.players.iter().find(|p| p.red).expect("Platzverweis");
+    assert!(d.leaving, "geht noch vom Platz");
+    let tun = wkick::sim::extras::tunnels();
+    let near = tun.iter().map(|t| t.distance(d.pos)).fold(f32::MAX, f32::min);
+    println!("  Rot: {:?}, Abstand zur Ecke {near:.1} m", d.pos);
+    assert!(near < 40.0);
 }
 
 #[test]

@@ -261,6 +261,10 @@ impl Match {
         self.ball_path[k].truncate()
     }
 
+    pub fn gf_ball_avg_pub(&self, secs: f32) -> Vec2 {
+        self.gf_ball_avg(secs)
+    }
+
     fn gf_ball_avg(&self, secs: f32) -> Vec2 {
         let g = &self.gf;
         let n = ((secs * 60.0) as usize).clamp(1, g.hist_n.min(HIST).max(1));
@@ -1112,6 +1116,10 @@ impl Match {
         let space = self.gf_free_space(team, p.pos + p.vel * 0.1, 5.0, 0.1);
         let fr = (1.0 - (Vec2::new(HALF_L * -side, 0.0) - p.pos).length() / (HALF_L * 2.0)).clamp(0.0, 1.0).powf(1.5);
         (fwd, space, fr)
+    }
+
+    pub fn gf_tactical_pub(&self, i: usize) -> (f32, f32, f32) {
+        self.gf_tactical(i)
     }
 
     /// _GetPassingOdds(target)

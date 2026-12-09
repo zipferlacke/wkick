@@ -34,7 +34,9 @@ Fehlt `web/pkg`, laufen die Menüs trotzdem, nur ohne 3D.
 
 
 ### Stadion und Publikum
-Geschlossene Unterrang-Schüssel (auch die Ecken), Oberränge auf allen vier Seiten mit Dach, LED-Band zwischen den Rängen. In den offenen Ecken des Oberrangs stehen die Flutlichtmasten, dahinter sieht man die Umgebung (Bäume, Stadt, Hügel). Das Publikum besteht aus einzelnen Fans in den Trikotfarben, mit Gästeblock in der rechten Kurve (`game/src/render/arena.rs`).
+Geschlossene Unterrang-Schüssel (auch die Ecken), Oberränge auf allen vier Seiten mit Dach, LED-Band zwischen den Rängen. In den offenen Ecken des Oberrangs stehen die Flutlichtmasten, dahinter sieht man die Umgebung (Bäume, Stadt, Hügel). Das Publikum besteht aus einzelnen 3D-Fans (Low-Poly: Beine, Oberkörper im Trikot, in Vereinsfarbe oder Jacke, Kopf mit Haaren oder Mütze, manche mit Schal) – Kurven stehen, Längsseiten sitzen überwiegend, Gästeblock in der rechten Kurve. Alle Fans einer Gruppe sind ein einziges Mesh mit Vertex-Farben (schnell, auch im Browser); beim Jubeln springen sie und reißen die Arme hoch (`game/src/render/arena.rs`). GF selbst hat nur eine flache Publikums-Textur (256×64) auf den Sitzreihen – die eigenen 3D-Fans sehen besser aus und sind geblieben.
+
+In den vier Ecken des Unterrangs liegen Durchgänge in die Katakomben (dunkle Öffnung mit Rahmen und Notausgang-Schild).
 Die Stimmung richtet sich nach dem Spiel: Torgefahr und Standards vor dem Tor machen das Publikum laut (Fans springen auf, Arme hoch), lange ruhige Phasen im Mittelfeld leiser, ein Tor bringt das Stadion zum Beben; bei anhaltend guter Stimmung gibt es Gesänge. Die Choreo wird von der ersten Reihe aus hochgezogen und am Ende wieder nach unten eingerollt.
 
 ### Bewegungen (Gameplay Football)
@@ -51,9 +53,15 @@ Die Spieler bewegen sich mit echten Fußball-Bewegungen aus **Gameplay Football*
 - *Torwart:* steht auf der Winkelhalbierenden zwischen Ball und Pfosten, kommt bei Durchbrüchen bis zur Strafraumgrenze heraus (wenn kein Verteidiger rechtzeitig hinkommt), stellt sich auf Bälle ein, die aufs Tor gehen.
 Eigenes ist geblieben, wo es mehr kann: Verzögern/Stellen des Ballführenden, Grätschen und Fouls, Standards, Wechsel, Flitzer, Mensch-Steuerung.
 
+**Dribbeltempo wie in GF:** Mit Ball dribbelt man im GF-Dribbeltempo (≈3,5 m/s), nur mit viel freiem Raum vor sich wird es schneller (bis Lauftempo, Sprint nur bei ganz freier Bahn und genug Kraft). Spieler beschleunigen wie Menschen (je nach Schnelligkeit, mit Ball langsamer), Drehungen mit Ball haben keinen Ruck mehr über das Dribbeltempo hinaus.
+
+**Schiedsrichter und Linienrichter wie in GF** (`game/src/sim/officials.rs`): Der Schiedsrichter läuft per Kraftfeld mit (zum geglätteten Ballort, weg von der Ballbahn und den Spielern, halbes Tempo), die Linienrichter laufen an der Seitenlinie auf Höhe der Abseitslinie. Bei einer Karte läuft der Schiedsrichter zum Spieler und zeigt sie mit der GF-Bewegung (Karte in der Hand: Modelle aus GF). Bei Rot wartet der Spieler auf die Karte und geht dann mit gesenktem Kopf zur nächsten Stadionecke in die Katakomben.
+
+**Ordner und Flitzer** (`game/src/sim/extras.rs`): 14 Ordner stehen das ganze Spiel über zwischen Bande und Tribüne (Blick zu den Fans, schauen ab und zu aufs Feld). Ein Flitzer kommt aus dem Unterrang: steigt die Stufen herunter, klettert über die Brüstung, springt herunter und setzt über die Werbebande. Die beiden nächsten Ordner gehen an die Bande, steigen hinterher, stellen ihn, nehmen ihn zwischen sich und führen ihn über die Eckfahne in den Tunnel der nächsten Ecke; danach gehen sie zurück auf ihren Posten. Das Spiel geht weiter, sobald der Flitzer hinter der Bande ist.
+
 **Rasen wie in GF** (`scripts/assets/build_pitch.py` → `web/assets/pitch/`): Grasfoto aus GF mit dem GF-Grundgrün gemischt, großflächige Helligkeitswolken und Abdunklung zum Rand, das Mähmuster (längs und quer) steckt in einer Normal-Map – die Streifen entstehen wie im echten Stadion erst durch das Licht.
 
-**Szenen zum Prüfen** (`game/src/sim/scenes.rs`, Tests in `game/tests/scene_test.rs`, Bewegungsprüfung in `motion_test.rs`): Abstoß mit Verschieben auf eine Seite und langem Ball (`goalkick_side`), Spielaufbau (`buildup`), Einwurf mit Freilaufen (`throwin_free`), Doppelwechsel (`substitution`), Flitzer mit Ordnern (`streaker`), Angriff mit Tor bzw. Parade (`attack_goal`, `attack_save`), Zweikämpfe sauber / Gelb / Rot (`duel_clean`, `duel_yellow`, `duel_red`). Jede Szene läuft deterministisch ab; die Tests prüfen, dass niemand ohne passende Bewegung läuft, nichts springt oder rutscht und der Ablauf stimmt. Ansehen: `WKICK_SOFTWARE=1 WKICK_REC=/tmp/rec/x:300 WKICK_SCENE=streaker cargo run --release` (Bilder als PNG).
+**Szenen zum Prüfen** (`game/src/sim/scenes.rs`, Tests in `game/tests/scene_test.rs`, Bewegungsprüfung in `motion_test.rs`): Abstoß mit Verschieben auf eine Seite und langem Ball (`goalkick_side`), Spielaufbau (`buildup`), Einwurf mit Freilaufen (`throwin_free`), Doppelwechsel (`substitution`), Flitzer mit Ordnern (`streaker`), Angriff mit Tor bzw. Parade (`attack_goal`, `attack_save`), Zweikämpfe sauber / Gelb / Rot (`duel_clean`, `duel_yellow`, `duel_red`). Jede Szene läuft deterministisch ab; die Tests prüfen, dass niemand ohne passende Bewegung läuft, nichts springt oder rutscht und der Ablauf stimmt. Ansehen: `WKICK_SOFTWARE=1 WKICK_REC=/tmp/rec/x:300 WKICK_SCENE=streaker cargo run --release` (Bilder als PNG); `WKICK_FIXCAM=x,y,höhe,zielx,ziely` feste Kamera, `WKICK_FOCUS=x,y,abstand` Kamera auf eine Stelle, `WKICK_CLOSE=4` Nahaufnahme des Ballführenden.
 
 ## Online (PHP-Lobby)
 
@@ -206,9 +214,9 @@ Die fertigen Pakete (.rpm/.deb/AppImage) liegen unter `src-tauri/target/release/
 
 ## Spielerfiguren
 
-- Realistische Figur (MakeHuman-Körper, Mixamo-Skelett) mit echten Bewegungen aus Motion Capture (CMU): Stehen, Gehen, Joggen, Sprinten, Schuss (rechts/links), Sprung.
-- Trikot (kurz/lang), Hose, Stutzen, Schuhe, 7 Frisuren, 4 Bartarten, Sommersprossen, Körperform – je Spieler und Saison einstellbar (Spieler-Editor, Format in `docs/datenformat.md`).
-- Modell neu bauen: `scripts/assets/fetch_sources.sh` und `python3 scripts/assets/build_players.py` → `web/assets/players/player.glb`.
+- Spielerfigur aus **Gameplay Football** (gemeinfrei): Körper (`fullbody.ase`) mit dem GF-Skelett (13 Gelenke) und den Gewichten aus der Datei, 6 Frisuren, Trikot/Hose/Stutzen als eine Textur im GF-UV-Layout (`gf_kit_image`: Grundfarben, Streifen/Ringel/Hälften, Ärmel), Normal-Maps für Arme und Knie, 4 Hauttöne. Schiedsrichter und Ordner nutzen dieselbe Figur, Karten aus GF.
+- Größe und Körperbau je Spieler (Spieler-Editor, Format in `docs/datenformat.md`); ältere Frisurnamen werden zugeordnet, Bärte/Sommersprossen der alten Figur gibt es nicht mehr.
+- Modell neu bauen: `python3 scripts/assets/build_gf_player.py` (liest die GF-Daten aus `.assets-src/gf`) → `web/assets/players/player.glb`.
 - Entwickler (nativ): `WKICK_CPU=1` Computer gegen Computer, `WKICK_CLOSEUP=<Spieler>` Kamera nah am Spieler, `WKICK_PREVIEW=datei.json` Editor-Vorschau, `WKICK_SHOT=bild.png:10` Bildschirmfoto nach 10 s.
 
 ## Tastenhilfe am Spieler & Auflösung

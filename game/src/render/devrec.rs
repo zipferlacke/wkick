@@ -44,11 +44,25 @@ pub fn plugin(app: &mut App) {
         log,
     })
     .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f32(1.0 / 30.0)))
-    .add_systems(Update, (rec_input.before(super::bridge_system), rec_shot.after(super::camera_system)));
+    .add_systems(Update, (rec_input.before(super::bridge_system), fix_cam.after(super::camera_system), rec_shot.after(fix_cam)));
 }
 
-fn rec_input(mut rec: ResMut<Rec>, mut game: ResMut<Game>) {
+fn rec_input(mut rec: ResMut<Rec>, mut game: ResMut<Game>, mut focus: ResMut<super::CamFocus>) {
     let Some(m) = game.m.as_mut() else { return };
+    // WKICK_CLOSE=4: Nahaufnahme des Ballführenden (Abstand in m) – zum Prüfen der Figuren
+    if let Some(d) = std::env::var("WKICK_CLOSE").ok().and_then(|v| v.parse::<f32>().ok()) {
+        let p = m.ball.owner.map(|o| m.players[o].pos).unwrap_or(m.ball.xy());
+        focus.target = Some(super::w(p.x, p.y, 0.0));
+        focus.dist = d;
+    }
+    // WKICK_FOCUS=x,y,abstand: feste Stelle zeigen (Tribüne, Tunnel) – zum Prüfen von Publikum/Stadion
+    if let Ok(f) = std::env::var("WKICK_FOCUS") {
+        let v: Vec<f32> = f.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        if v.len() == 3 {
+            focus.target = Some(super::w(v[0], v[1], 0.0));
+            focus.dist = v[2];
+        }
+    }
     if !rec.started {
         // WKICK_CAM=tele|behind|…: Kameramodus für die Aufnahme
         if let Ok(c) = std::env::var("WKICK_CAM") {
@@ -108,6 +122,18 @@ fn rec_input(mut rec: ResMut<Rec>, mut game: ResMut<Game>) {
         writeln!(rec.log, ">>> {l}").ok();
     }
     writeln!(rec.log, "{line}").ok();
+}
+
+/// WKICK_FIXCAM=sx,sy,h,zx,zy: feste Kamera (Simulationskoordinaten: Standort mit Höhe, Zielpunkt)
+fn fix_cam(mut cams: Query<&mut Transform, With<Camera3d>>) {
+    let Ok(f) = std::env::var("WKICK_FIXCAM") else { return };
+    let v: Vec<f32> = f.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if v.len() != 5 {
+        return;
+    }
+    for mut t in &mut cams {
+        *t = Transform::from_translation(super::w(v[0], v[1], v[2])).looking_at(super::w(v[3], v[4], 2.0), Vec3::Y);
+    }
 }
 
 fn rec_shot(mut commands: Commands, mut rec: ResMut<Rec>, mut exit: EventWriter<AppExit>) {

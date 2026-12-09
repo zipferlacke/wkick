@@ -448,7 +448,20 @@ impl Match {
         let team = self.players[i].team;
         let tac = self.teams[team as usize].tactics.clone();
         let diff = self.difficulty_for(team);
-        let (want, v) = self.gf_dribble(i);
+        let (want, mut v) = self.gf_dribble(i);
+        // mit Ball: meist im Trab (enger Ballkontakt), zügiger nur mit Raum vor sich,
+        // Sprint mit Ball nur in viel freiem Raum (Konter)
+        {
+            let (fwd_space, _, _) = self.gf_tactical_pub(i);
+            let cap = if fwd_space > 0.85 && self.players[i].sprint_energy > 0.4 {
+                SPRINT_V
+            } else if fwd_space > 0.6 {
+                WALK_V
+            } else {
+                DRIBBLE_V
+            };
+            v = v.min(cap);
+        }
         let want = want.normalize_or(Vec2::new(self.teams[team as usize].dir, 0.0));
         {
             let sprint = v > WALK_SPRINT_SWITCH && self.players[i].sprint_energy > 0.15;

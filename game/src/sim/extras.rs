@@ -1,11 +1,13 @@
-//! Personen auf dem Platz, die keine Spieler sind: Flitzer und Ordner.
+//! Personen auf dem Platz, die keine Spieler sind: Ordner und Flitzer.
 //!
-//! Ablauf Flitzer: springt an der Seitenlinie aufs Feld und läuft im Zickzack quer über den
-//! Platz, schlägt Haken, wenn ein Ordner nah kommt. Zwei Ordner kommen kurz danach hinterher
-//! (etwas schneller), stellen ihn, halten ihn an den Armen und führen ihn im Gehtempo zur
-//! nächsten Seitenlinie ab. Das Spiel ruht so lange; die Spieler bleiben stehen, schauen zu
-//! und weichen aus, wenn er auf sie zuläuft. Erst wenn alle drei vom Platz sind, geht es weiter.
-use super::env::{HALF_L, HALF_W};
+//! Ordner stehen das ganze Spiel über zwischen Bande und Tribüne (Blick zu den Fans).
+//! Ein Flitzer kommt aus dem Unterrang: steigt die Stufen herunter, klettert über die
+//! Brüstung, springt herunter, setzt über die Werbebande und läuft im Zickzack übers Feld.
+//! Die beiden nächsten Ordner laufen an die Bande, steigen hinterher, stellen ihn und
+//! führen ihn im Gehtempo zur nächsten Stadionecke ab – dort ist der Durchgang in die
+//! Katakomben. Danach gehen die Ordner zurück auf ihren Posten. Das Spiel ruht, bis der
+//! Flitzer hinter der Bande ist.
+use super::env::{HALF_L, HALF_W, PITCH_L};
 use super::util::*;
 use super::Match;
 use glam::Vec2;
@@ -15,162 +17,430 @@ pub struct Extra {
     /// 0 = Flitzer, 1.. = Ordner
     pub role: u8,
     pub pos: Vec2,
-    /// Höhe (Flitzer: steht in der ersten Reihe, springt über die Bande)
+    /// Höhe über dem Boden (Tribünenstufe, Brüstung, Sprung über die Bande)
     pub z: f32,
     pub vel: Vec2,
     pub facing: f32,
-    /// Zeit seit dem Auftauchen (Ordner starten mit Verzögerung: negative Zeit)
+    /// Zeit im aktuellen Abschnitt
     pub t: f32,
     pub target: Vec2,
     pub caught: bool,
-    /// vom Platz (verschwindet hinter der Bande)
+    /// im Tunnel verschwunden (nur Flitzer)
     pub gone: bool,
+    /// Posten des Ordners und Blickrichtung dort (zu den Fans)
+    pub post: Vec2,
+    pub post_face: f32,
+    /// Abschnitt (siehe `Mode`)
+    pub mode: u8,
+    /// Wegpunkte (Abführen/Zurückgehen)
+    pub wp: Vec<Vec2>,
 }
+
+/// Abschnitte. Flitzer: Stufen herunter, Brüstung hoch, herunterspringen, zur Bande, Feld,
+/// abgeführt. Ordner: Posten, an die Bande, Jagd, Abführen, zurück.
+mod mode {
+    pub const S_STEPS: u8 = 0;
+    pub const S_CLIMB: u8 = 1;
+    pub const S_DROP: u8 = 2;
+    pub const S_BOARD: u8 = 3;
+    pub const S_RUN: u8 = 4;
+    pub const S_LED: u8 = 5;
+    pub const O_POST: u8 = 10;
+    pub const O_ALERT: u8 = 11;
+    pub const O_CHASE: u8 = 12;
+    pub const O_ESCORT: u8 = 13;
+    pub const O_BACK: u8 = 14;
+}
+use mode::*;
 
 const RUN: f32 = 6.3;
 const STEWARD_RUN: f32 = 6.7;
-const WALK: f32 = 2.0;
-/// Bande und erste Reihe (Abstand zur Seitenlinie) – wie im Stadionmodell
+const WALK: f32 = 1.6;
+/// Werbebande: Abstand zur Seitenlinie / Torlinie (wie im Stadionmodell)
 const BOARD: f32 = 4.5;
-const STAND_Z: f32 = 0.45;
+const BOARD_END: f32 = 5.0;
+/// Unterrang: Vorderkante (Brüstung) und Stufen – wie render/arena.rs
+const STAND_X: f32 = HALF_L + 7.0;
+const STAND_Y: f32 = HALF_W + 6.5;
+const ROW_D: f32 = 0.85;
+const ROW_RISE: f32 = 0.5;
+const ROW_BASE: f32 = 1.3;
+const PARAPET: f32 = ROW_BASE + 1.0;
+/// Ordnerposten: Streifen zwischen Bande und Tribüne
+const POST_Y: f32 = HALF_W + 5.6;
+const POST_X: f32 = HALF_L + 6.1;
+
+/// Durchgänge in die Katakomben: in den vier Ecken des Unterrangs (Mitte der Ecke)
+pub fn tunnels() -> [Vec2; 4] {
+    [Vec2::new(-STAND_X, -STAND_Y), Vec2::new(STAND_X, -STAND_Y), Vec2::new(-STAND_X, STAND_Y), Vec2::new(STAND_X, STAND_Y)]
+}
+
+/// Die Tunnelöffnung steht so weit vor der Tribünenecke (Diagonale), damit sie nicht von den
+/// Wänden der Längs-/Stirnseite verdeckt wird
+pub const TUNNEL_FRONT: f32 = 1.75;
+
+/// Schon im Tunnel (hinter der Öffnung, nicht mehr zu sehen)?
+pub fn in_tunnel(p: Vec2) -> bool {
+    tunnels().iter().any(|t| {
+        let out = Vec2::new(t.x.signum(), t.y.signum()).normalize();
+        p.distance(*t) < 7.0 && (p - *t).dot(out) > -TUNNEL_FRONT + 0.3
+    })
+}
+
+/// Sprunghöhe beim Übersteigen der Werbebande
+fn board_hop(p: Vec2) -> f32 {
+    let mut d = f32::MAX;
+    if p.x.abs() < PITCH_L * 0.5 + 3.0 {
+        d = d.min((p.y.abs() - (HALF_W + BOARD)).abs());
+    }
+    if p.y.abs() < 35.0 {
+        d = d.min((p.x.abs() - (HALF_L + BOARD_END)).abs());
+    }
+    if d < 0.6 { 0.72 * (1.0 - (d / 0.6).powi(2)) } else { 0.0 }
+}
+
+fn behind_boards(p: Vec2) -> bool {
+    p.y.abs() > HALF_W + BOARD + 0.3 || p.x.abs() > HALF_L + BOARD_END + 0.3
+}
 
 impl Match {
-    /// Flitzer starten (Spiel ruht, bis er abgeführt ist)
+    /// Ordner auf ihre Posten (einmal je Spiel; sie bleiben das ganze Spiel über dort)
+    pub fn ensure_stewards(&mut self) {
+        if self.extras.iter().any(|e| e.role > 0) {
+            return;
+        }
+        let mut posts: Vec<(Vec2, f32)> = vec![];
+        for side in [-1.0f32, 1.0] {
+            for k in 0..5 {
+                let x = -42.0 + k as f32 * 21.0 + side * 3.0;
+                posts.push((Vec2::new(x, side * POST_Y), angle_of(Vec2::new(0.0, side))));
+            }
+            for y in [-14.0f32, 14.0] {
+                posts.push((Vec2::new(side * POST_X, y), angle_of(Vec2::new(side, 0.0))));
+            }
+        }
+        for (k, (p, f)) in posts.into_iter().enumerate() {
+            self.extras.push(Extra {
+                role: k as u8 + 1,
+                pos: p,
+                z: 0.0,
+                vel: Vec2::ZERO,
+                facing: f,
+                t: k as f32 * 1.7,
+                target: p,
+                caught: false,
+                gone: false,
+                post: p,
+                post_face: f,
+                mode: O_POST,
+                wp: vec![],
+            });
+        }
+    }
+
+    /// Flitzer starten (Spiel ruht, bis er hinter der Bande ist)
     pub fn start_streaker(&mut self) {
-        if self.hold > 0.0 || !self.extras.is_empty() {
+        self.ensure_stewards();
+        if self.hold > 0.0 || self.extras.iter().any(|e| e.role == 0) {
             return;
         }
         let side = if self.rng.chance(0.5) { 1.0 } else { -1.0 };
         let sx = (self.rng.f32() - 0.5) * 50.0;
-        // kommt aus der ersten Reihe der Tribüne, springt über die Bande
-        let from = Vec2::new(sx, side * (HALF_W + 7.0));
+        // ein paar Reihen hinter der Brüstung im Unterrang
+        let row = 4.0;
+        let from = Vec2::new(sx, side * (STAND_Y + row * ROW_D + ROW_D * 0.5));
         let to = Vec2::new(-sx * 0.6 + (self.rng.f32() - 0.5) * 20.0, -side * HALF_W * 0.25);
-        self.extras.push(Extra { role: 0, pos: from, z: STAND_Z, vel: Vec2::ZERO, facing: angle_of(to - from), t: 0.0, target: to, caught: false, gone: false });
-        // Ordner stehen hinter der Bande Richtung Feld (mit dem Rücken zum Spiel) und laufen los
-        for k in 1..=2u8 {
-            let p = Vec2::new(sx + (k as f32 - 1.5) * 18.0, side * (HALF_W + 3.0));
-            self.extras.push(Extra { role: k, pos: p, z: 0.0, vel: Vec2::ZERO, facing: angle_of(Vec2::new(0.0, side)), t: -1.2 - k as f32 * 0.4, target: to, caught: false, gone: false });
+        self.extras.push(Extra {
+            role: 0,
+            pos: from,
+            z: ROW_BASE + row * ROW_RISE,
+            vel: Vec2::ZERO,
+            facing: angle_of(Vec2::new(0.0, -side)),
+            t: 0.0,
+            target: to,
+            caught: false,
+            gone: false,
+            post: from,
+            post_face: 0.0,
+            mode: S_STEPS,
+            wp: vec![],
+        });
+        // die beiden nächsten Ordner auf dieser Seite werden aufmerksam
+        let mut near: Vec<usize> = (0..self.extras.len()).filter(|&i| self.extras[i].role > 0 && self.extras[i].post.y * side > HALF_W).collect();
+        near.sort_by(|&a, &b| (self.extras[a].pos.x - sx).abs().partial_cmp(&(self.extras[b].pos.x - sx).abs()).unwrap());
+        for (n, &i) in near.iter().take(2).enumerate() {
+            let e = &mut self.extras[i];
+            e.mode = O_ALERT;
+            e.t = -0.6 - n as f32 * 0.5; // Reaktionszeit
+            // ein paar Schritte Richtung Flitzer, an die Bande – zu weit weg, um ihn gleich zu fassen
+            e.target = Vec2::new(e.post.x + (sx - e.post.x) * 0.12, side * (HALF_W + BOARD + 0.9));
         }
-        // Höchstdauer als Sicherheit – normal endet die Pause, wenn alle vom Platz sind
-        self.interrupt("streaker", 60.0);
+        // Höchstdauer als Sicherheit – normal endet die Pause, wenn er hinter der Bande ist
+        self.interrupt("streaker", 120.0);
     }
 
-    /// Ein Schritt während der Unterbrechung: Personen bewegen, Spieler reagieren.
+    /// Ordner und Flitzer bewegen (läuft immer – auch während des Spiels stehen die Ordner da)
     pub(crate) fn extras_step(&mut self, dt: f32) {
-        if self.extras.is_empty() {
-            return;
-        }
-        let streaker = self.extras.iter().position(|e| e.role == 0);
-        let runner = streaker.map(|i| self.extras[i].pos);
-        let caught = streaker.map(|i| self.extras[i].caught).unwrap_or(false);
-        // nächster Ordner zum Flitzer
+        self.ensure_stewards();
+        let si = self.extras.iter().position(|e| e.role == 0);
+        let runner = si.map(|i| (self.extras[i].pos, self.extras[i].mode, self.extras[i].vel));
+        let caught = si.map(|i| self.extras[i].caught).unwrap_or(false);
+        let chasers: Vec<Vec2> = self.extras.iter().filter(|e| e.mode == O_CHASE).map(|e| e.pos).collect();
         let mut caught_now = false;
-        let stewards: Vec<Vec2> = self.extras.iter().filter(|e| e.role > 0 && e.t > 0.0).map(|e| e.pos).collect();
-        // Ausgang: nächste Seitenlinie vom Fangort
-        let exit_y = runner.map(|r| if r.y >= 0.0 { HALF_W + 3.5 } else { -HALF_W - 3.5 }).unwrap_or(HALF_W + 3.5);
+        // Ausgang: nächster Tunnel vom Flitzer aus
+        let exit = runner.map(|(p, _, _)| {
+            let t = tunnels();
+            *t.iter().min_by(|a, b| a.distance(p).partial_cmp(&b.distance(p)).unwrap()).unwrap()
+        });
         for e in self.extras.iter_mut() {
             e.t += dt;
             let mut want = Vec2::ZERO;
-            if e.t < 0.0 || e.gone {
-                e.vel = Vec2::ZERO;
-                continue;
-            }
-            if e.role == 0 {
-                if e.caught {
-                    let exit = Vec2::new(e.pos.x, exit_y);
-                    let d = exit - e.pos;
-                    want = if d.length() > 0.3 { d.normalize() * WALK } else { Vec2::ZERO };
-                } else {
-                    // Zickzack zum Ziel; kommt ein Ordner nah: Haken schlagen (weg von ihm)
-                    let wig = Vec2::new(0.0, (e.t * 1.6).sin() * 0.5);
-                    let mut d = e.target + wig - e.pos;
-                    if e.pos.y.abs() > HALF_W - 2.0 && e.t < 6.0 {
-                        // erst gerade über Bande und Linie aufs Feld
-                        d = Vec2::new(d.x * 0.15, -e.pos.y.signum() * 6.0);
+            let mut look: Option<f32> = None;
+            let mut z_set: Option<f32> = None;
+            let mut max_acc = 9.0;
+            match e.mode {
+                S_STEPS => {
+                    // Stufen herunter Richtung Brüstung
+                    let side = e.pos.y.signum();
+                    let front = side * (STAND_Y + 0.35);
+                    want = Vec2::new(0.0, front - e.pos.y).clamp_length_max(1.6);
+                    let row = ((e.pos.y.abs() - STAND_Y) / ROW_D).floor().clamp(0.0, 21.0);
+                    let zt = ROW_BASE + row * ROW_RISE;
+                    z_set = Some(e.z + (zt - e.z) * (dt * 10.0).min(1.0));
+                    if (e.pos.y - front).abs() < 0.1 {
+                        e.mode = S_CLIMB;
+                        e.t = 0.0;
                     }
-                    if d.length() < 2.0 {
-                        e.target = Vec2::new((-e.target.x * 0.8).clamp(-HALF_L + 8.0, HALF_L - 8.0), -e.target.y.signum() * 14.0);
-                        d = e.target - e.pos;
+                }
+                S_CLIMB => {
+                    // auf die Brüstung steigen
+                    let u = (e.t / 1.1).min(1.0);
+                    let side = e.pos.y.signum();
+                    e.pos.y = side * (STAND_Y + 0.35 - 0.35 * u);
+                    e.vel = Vec2::ZERO;
+                    e.z = ROW_BASE + (PARAPET - ROW_BASE) * (u * u * (3.0 - 2.0 * u)) + (u * std::f32::consts::PI).sin() * 0.25;
+                    if u >= 1.0 {
+                        e.mode = S_DROP;
+                        e.t = 0.0;
                     }
-                    let mut dir = d.normalize_or_zero();
-                    if let Some(s) = stewards.iter().min_by(|a, b| a.distance(e.pos).partial_cmp(&b.distance(e.pos)).unwrap()) {
-                        let away = e.pos - *s;
-                        if away.length() < 4.0 {
-                            dir = (dir + away.normalize_or_zero() * 1.3).normalize_or_zero();
+                    continue;
+                }
+                S_DROP => {
+                    // herunterspringen
+                    let u = (e.t / 0.55).min(1.0);
+                    let side = e.pos.y.signum();
+                    e.pos.y = side * (STAND_Y - 0.9 * u);
+                    e.vel = Vec2::new(0.0, -side * 1.6);
+                    e.z = PARAPET * (1.0 - u * u) + u * (1.0 - u) * 0.6;
+                    if u >= 1.0 {
+                        e.mode = S_BOARD;
+                        e.t = 0.0;
+                        e.z = 0.0;
+                    }
+                    continue;
+                }
+                S_BOARD | S_RUN => {
+                    if e.mode == S_BOARD {
+                        // gerade zur Bande und drüber
+                        want = Vec2::new((e.target.x - e.pos.x).signum() * 1.2, -e.pos.y.signum() * 6.0).normalize() * 5.5;
+                        z_set = Some(board_hop(e.pos));
+                        if e.pos.y.abs() < HALF_W + 1.5 {
+                            e.mode = S_RUN;
+                            e.t = 0.0;
+                        }
+                    } else {
+                        // Zickzack zum Ziel; kommt ein Ordner nah: Haken schlagen (weg von ihm)
+                        let wig = Vec2::new(0.0, (e.t * 1.6).sin() * 0.5);
+                        let mut d = e.target + wig - e.pos;
+                        if d.length() < 2.0 {
+                            e.target = Vec2::new((-e.target.x * 0.8).clamp(-HALF_L + 8.0, HALF_L - 8.0), -e.target.y.signum() * 14.0);
+                            d = e.target - e.pos;
+                        }
+                        let mut dir = d.normalize_or_zero();
+                        if let Some(s) = chasers.iter().min_by(|a, b| a.distance(e.pos).partial_cmp(&b.distance(e.pos)).unwrap()) {
+                            let away = e.pos - *s;
+                            if away.length() < 4.0 {
+                                dir = (dir + away.normalize_or_zero() * 1.3).normalize_or_zero();
+                            }
+                        }
+                        if e.pos.y.abs() > HALF_W - 2.0 && dir.y * e.pos.y > 0.0 {
+                            dir.y = -dir.y;
+                        }
+                        if e.pos.x.abs() > HALF_L - 2.0 && dir.x * e.pos.x > 0.0 {
+                            dir.x = -dir.x;
+                        }
+                        // wird mit der Zeit müde
+                        want = dir * RUN * (1.12 - (e.t / 12.0).min(0.32));
+                        z_set = Some(0.0);
+                    }
+                }
+                S_LED => {
+                    // zwischen den Ordnern zur Ecke, in den Tunnel
+                    if let Some(&w) = e.wp.first() {
+                        let d = w - e.pos;
+                        want = d.normalize_or_zero() * WALK;
+                        if d.length() < 0.5 {
+                            e.wp.remove(0);
+                        }
+                    } else {
+                        e.gone = true;
+                    }
+                    z_set = Some(0.0);
+                    max_acc = 4.0;
+                }
+                O_POST => {
+                    // steht, Blick zu den Fans, gelegentlich ein Schritt/Blick zur Seite oder aufs Spiel
+                    let d = e.post - e.pos;
+                    want = if d.length() > 0.25 { d.normalize() * (d.length() * 1.5).min(WALK) } else { Vec2::ZERO };
+                    let sway = (e.t * 0.11 + e.role as f32).sin() * 0.55;
+                    let glance = ((e.t * 0.05 + e.role as f32 * 0.37).sin() > 0.93) as i32 as f32 * std::f32::consts::PI;
+                    look = Some(e.post_face + sway + glance);
+                    z_set = Some(0.0);
+                }
+                O_ALERT => {
+                    if e.t < 0.0 {
+                        if let Some((rp, _, _)) = runner {
+                            look = Some(angle_of(rp - e.pos));
+                        }
+                    } else {
+                        let d = e.target - e.pos;
+                        want = if d.length() > 0.3 { d.normalize() * (d.length() * 2.0).min(STEWARD_RUN * 0.8) } else { Vec2::ZERO };
+                        if let Some((rp, m, _)) = runner {
+                            if d.length() < 1.0 {
+                                look = Some(angle_of(rp - e.pos));
+                            }
+                            if m >= S_BOARD {
+                                e.mode = O_CHASE;
+                                e.t = 0.0;
+                            }
                         }
                     }
-                    // nicht über die Linien hinaus
-                    if e.pos.y.abs() > HALF_W - 2.0 && dir.y * e.pos.y > 0.0 {
-                        dir.y = -dir.y;
-                    }
-                    want = dir * RUN;
+                    z_set = Some(board_hop(e.pos));
                 }
-            } else if let Some(rp) = runner {
-                if caught {
-                    // links/rechts neben dem Flitzer, gemeinsam zur Seitenlinie
-                    let side = if e.role == 1 { 1.0 } else { -1.0 };
-                    let exit_dir = Vec2::new(0.0, exit_y.signum());
-                    let spot = rp + Vec2::new(side * 0.55, 0.0) - exit_dir * 0.1;
-                    let d = spot - e.pos;
-                    want = if d.length() > 0.08 { d.normalize() * (d.length() * 4.0).min(STEWARD_RUN) } else { Vec2::ZERO };
-                    if d.length() < 0.6 {
-                        want += exit_dir * WALK;
-                    }
-                } else {
-                    // vorausschauend abfangen
-                    let lead = rp + (rp - e.pos).normalize_or_zero() * 0.0;
-                    let d = lead - e.pos;
-                    if d.length() < 1.0 {
-                        caught_now = true;
-                    }
-                    want = d.normalize_or_zero() * STEWARD_RUN;
-                }
-            }
-            // Flitzer über die Bande: auf der Tribünenkante stehen, hochspringen, im Feld landen
-            if e.role == 0 && !e.caught {
-                let off = e.pos.y.abs() - HALF_W;
-                if off > BOARD - 1.0 {
-                    want = want.clamp_length_max(3.6);
-                    if off > BOARD + 0.9 {
-                        e.z = STAND_Z;
+                O_CHASE => {
+                    if let Some((rp, _, rv)) = runner {
+                        if caught {
+                            e.mode = O_ESCORT;
+                        } else {
+                            let lead = rp + rv * (e.pos.distance(rp) / STEWARD_RUN).min(0.6);
+                            let d = lead - e.pos;
+                            if rp.distance(e.pos) < 1.0 && rp.y.abs() < HALF_W + 1.0 {
+                                caught_now = true;
+                            }
+                            // erst über die Bande, dann auf Touren
+                            want = d.normalize_or_zero() * STEWARD_RUN * (0.7 + 0.3 * (e.t / 5.0).min(1.0));
+                        }
                     } else {
-                        let u = (off - (BOARD - 1.0)) / 1.9; // 0 = Landung, 1 = Absprung
-                        e.z = (u * STAND_Z) + (u * (1.0 - u) * 4.0) * 0.9;
+                        e.mode = O_BACK;
                     }
-                } else {
-                    e.z = 0.0;
+                    z_set = Some(board_hop(e.pos));
                 }
-            } else if e.role == 0 {
-                e.z = 0.0;
+                O_ESCORT => {
+                    match runner {
+                        Some((rp, _, rv)) => {
+                            // links/rechts neben dem Flitzer, halten ihn an den Armen
+                            let fwd = rv.normalize_or(Vec2::X);
+                            let side = Vec2::new(-fwd.y, fwd.x) * if e.role % 2 == 0 { 0.55 } else { -0.55 };
+                            let spot = rp + side - fwd * 0.1;
+                            let d = spot - e.pos;
+                            want = rv + d * 4.0;
+                            want = want.clamp_length_max(STEWARD_RUN);
+                            look = Some(angle_of(fwd));
+                            max_acc = 14.0;
+                        }
+                        None => {
+                            e.mode = O_BACK;
+                        }
+                    }
+                    z_set = Some(0.0);
+                }
+                O_BACK => {
+                    if e.wp.is_empty() && (e.pos.y.abs() > STAND_Y - 0.3 || e.pos.x.abs() > STAND_X - 0.3) {
+                        // aus dem Tunnel: erst vor die Tribüne, dann am Rand entlang zum Posten
+                        let t = tunnels();
+                        let tun = *t.iter().min_by(|a, b| a.distance(e.pos).partial_cmp(&b.distance(e.pos)).unwrap()).unwrap();
+                        e.wp = vec![tun - Vec2::new(tun.x.signum(), tun.y.signum()) * 0.9, e.post];
+                    }
+                    if e.wp.is_empty() {
+                        // erst in den Streifen hinter der Bande, dann am Rand entlang zum Posten
+                        let strip = if e.post.y.abs() > HALF_W { Vec2::new(e.pos.x, e.post.y) } else { Vec2::new(e.post.x, e.pos.y) };
+                        e.wp = if behind_boards(e.pos) { vec![e.post] } else { vec![strip, e.post] };
+                    }
+                    if let Some(&w) = e.wp.first() {
+                        let d = w - e.pos;
+                        want = d.normalize_or_zero() * (d.length() * 1.5).min(WALK * 1.1);
+                        if d.length() < 0.3 {
+                            e.wp.remove(0);
+                        }
+                    }
+                    if e.wp.is_empty() {
+                        e.mode = O_POST;
+                    }
+                    z_set = Some(board_hop(e.pos));
+                }
+                _ => {}
             }
             // Beschleunigen/Bremsen wie ein Mensch
-            let acc = 9.0 * dt;
-            e.vel += (want - e.vel).clamp_length_max(acc);
+            e.vel += (want - e.vel).clamp_length_max(max_acc * dt);
             e.pos += e.vel * dt;
+            if let Some(z) = z_set {
+                e.z = z;
+            }
+            if let Some(l) = look {
+                if e.vel.length() < 0.6 {
+                    e.facing = wrap_angle(e.facing + wrap_angle(l - e.facing).clamp(-3.0 * dt, 3.0 * dt));
+                    continue;
+                }
+            }
             if e.vel.length() > 0.4 {
                 let t = angle_of(e.vel);
                 e.facing = wrap_angle(e.facing + wrap_angle(t - e.facing).clamp(-8.0 * dt, 8.0 * dt));
-            } else if let Some(rp) = runner {
-                if e.role > 0 {
-                    e.facing = angle_of(rp - e.pos);
-                }
-            }
-            // hinter der Bande: weg
-            if e.pos.y.abs() > HALF_W + 3.2 && caught {
-                e.gone = true;
             }
         }
         if caught_now {
+            let ex = exit.unwrap_or(tunnels()[0]);
+            let rp = runner.map(|r| r.0).unwrap_or(Vec2::ZERO);
+            // über die Eckfahne, an der Bande vorbei, in den Tunnel
+            let corner = Vec2::new(ex.x.signum() * (HALF_L + 1.5), ex.y.signum() * (HALF_W + 1.5));
+            let inside = ex + Vec2::new(ex.x.signum(), ex.y.signum()).normalize() * 3.5;
             for e in self.extras.iter_mut() {
-                e.caught = true;
+                if e.role == 0 {
+                    e.caught = true;
+                    e.mode = S_LED;
+                    e.wp = if rp.distance(corner) > 3.0 { vec![corner, ex, inside] } else { vec![ex, inside] };
+                } else if e.mode == O_CHASE || e.mode == O_ALERT {
+                    e.mode = O_ESCORT;
+                }
             }
             self.event(super::events::GameEvent::Message { text: "Die Ordner haben den Flitzer gestellt.".into() });
         }
-        if self.extras.iter().all(|e| e.gone) {
-            self.extras.clear();
-            if self.hold_kind == Some("streaker") {
-                self.end_interruption(false);
+        // Flitzer im Tunnel: weg; Ordner gehen zurück auf ihren Posten
+        if self.extras.iter().any(|e| e.role == 0 && e.gone) {
+            self.extras.retain(|e| e.role != 0);
+            for e in self.extras.iter_mut() {
+                if e.mode == O_ESCORT {
+                    e.mode = O_BACK;
+                    e.wp.clear();
+                }
             }
+        }
+        // Spiel geht weiter, sobald der Flitzer hinter der Bande ist
+        let off = self.extras.iter().find(|e| e.role == 0).map(|e| e.caught && behind_boards(e.pos)).unwrap_or(true);
+        if off && self.hold_kind == Some("streaker") {
+            self.end_interruption(false);
+        }
+    }
+
+    /// Unterbrechung übersprungen: Flitzer weg, Ordner sofort zurück auf ihre Posten
+    pub(crate) fn extras_skip(&mut self) {
+        self.extras.retain(|e| e.role != 0);
+        for e in self.extras.iter_mut() {
+            e.pos = e.post;
+            e.vel = Vec2::ZERO;
+            e.z = 0.0;
+            e.facing = e.post_face;
+            e.mode = O_POST;
+            e.wp.clear();
         }
     }
 
@@ -180,7 +450,7 @@ impl Match {
     pub(crate) fn hold_players_step(&mut self, dt: f32) {
         self.show_step(dt);
         let focus = self.extras.iter().find(|e| e.role == 0 && !e.gone).map(|e| e.pos);
-        let movers: Vec<(Vec2, Vec2)> = self.extras.iter().filter(|e| !e.gone).map(|e| (e.pos, e.vel)).collect();
+        let movers: Vec<(Vec2, Vec2)> = self.extras.iter().filter(|e| !e.gone && !behind_boards(e.pos)).map(|e| (e.pos, e.vel)).collect();
         let on = self.all_on_pitch();
         // Pläne verteilen (einmal je Unterbrechung)
         if on.iter().any(|&i| self.players[i].hold_plan == 0) {

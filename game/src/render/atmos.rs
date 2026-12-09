@@ -427,7 +427,9 @@ fn streaker(
     mut runners: Query<&mut super::humans::FreeRunner>,
     children: Query<&Children>,
     mut mats: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
     mut focus: ResMut<CamFocus>,
+    mut following: Local<bool>,
 ) {
     // auslösen: geplante Minute erreicht, Ball ruht (Standard) – die Simulation übernimmt (extras.rs)
     if !at.streaker_done && !game.remote && model.ready() {
@@ -440,29 +442,34 @@ fn streaker(
     }
     let Some(m) = game.view() else { return };
     // Figuren anlegen, sobald die Simulation Personen auf dem Platz hat
-    if q.is_empty() && !m.extras.is_empty() && model.ready() {
-        let skin = mats.add(StandardMaterial { base_color: Color::WHITE, ..default() });
-        let vest = mats.add(StandardMaterial { base_color: Color::srgb(1.0, 0.85, 0.05), ..default() });
-        let black = mats.add(StandardMaterial { base_color: Color::srgb(0.08, 0.08, 0.1), ..default() });
-        let blue = mats.add(StandardMaterial { base_color: Color::srgb(0.15, 0.3, 0.75), ..default() });
+    let have: Vec<u8> = q.iter().map(|(_, s, _)| s.role).collect();
+    if m.extras.iter().any(|e| !have.contains(&e.role)) && model.ready() {
+        let skin_c = Color::srgb(0.93, 0.76, 0.64);
+        // Flitzer: nackter Oberkörper, blaue Hose; Ordner: gelbe Weste, schwarze Hose
+        let streaker_kit = images.add(super::gf_kit_image(skin_c, skin_c, Color::srgb(0.15, 0.3, 0.75), skin_c, "plain", skin_c));
+        let steward_kit = images.add(super::gf_kit_image(
+            Color::srgb(1.0, 0.85, 0.05),
+            Color::srgb(0.08, 0.08, 0.1),
+            Color::srgb(0.08, 0.08, 0.1),
+            Color::srgb(0.08, 0.08, 0.1),
+            "plain",
+            Color::WHITE,
+        ));
+        let _ = &mut mats;
         for e in &m.extras {
             let role = e.role;
+            if have.contains(&role) {
+                continue;
+            }
             let look = super::humans::HumanLook {
                 idx: usize::MAX,
-                skin: Color::srgb(0.93, 0.76, 0.64),
-                hair: Color::srgb(0.35, 0.22, 0.12),
-                beard_color: Color::srgb(0.35, 0.22, 0.12),
-                morph: [0.0, 0.0, 0.1, 0.0, if role == 0 { 0.4 } else { 0.2 }],
-                scale: 1.0,
-                hair_style: if role == 0 { "medium".into() } else { "buzz".into() },
-                beard: if role == 0 { "full".into() } else { "none".into() },
-                freckles: 0.0,
-                long_sleeves: role != 0,
+                skin: skin_c,
+                hair: [Color::srgb(0.35, 0.22, 0.12), Color::srgb(0.1, 0.08, 0.07), Color::srgb(0.6, 0.45, 0.25), Color::srgb(0.4, 0.4, 0.4)][role as usize % 4],
+                morph: [0.0; 5],
+                scale: if role == 0 { 0.94 } else { 0.97 },
+                hair_style: if role == 0 { "long01".into() } else { ["short02", "short01", "bald", "medium01"][role as usize % 4].into() },
                 boots: Color::srgb(0.1, 0.1, 0.1),
-                shirt: if role == 0 { skin.clone() } else { vest.clone() },
-                shorts: if role == 0 { blue.clone() } else { black.clone() },
-                socks: if role == 0 { skin.clone() } else { black.clone() },
-                shirtless: role == 0,
+                kit: if role == 0 { streaker_kit.clone() } else { steward_kit.clone() },
             };
             commands
                 .spawn((Transform::from_translation(w(e.pos.x, e.pos.y, 0.0)), Visibility::default(), Streaker { role }))
@@ -477,7 +484,7 @@ fn streaker(
         };
         tf.translation = w(e.pos.x, e.pos.y, e.z);
         tf.rotation = Quat::from_rotation_y(e.facing);
-        let vis = !e.gone && e.t >= 0.0;
+        let vis = !e.gone && !crate::sim::extras::in_tunnel(e.pos);
         commands.entity(ent).insert(if vis { Visibility::Inherited } else { Visibility::Hidden });
         let sp = e.vel.length();
         for c in children.iter_descendants(ent) {
@@ -487,11 +494,14 @@ fn streaker(
         }
     }
     // Kamera folgt dem Flitzer
-    if let Some(e) = m.extras.iter().find(|e| e.role == 0 && !e.gone) {
-        focus.target = Some(w(e.pos.x, e.pos.y, 0.0));
+    if let Some(e) = m.extras.iter().find(|e| e.role == 0 && !e.gone && m.hold_kind == Some("streaker")) {
+        focus.target = Some(w(e.pos.x, e.pos.y, e.z));
         focus.dist = 17.0;
-    } else if m.extras.is_empty() && focus.target.is_some() && m.hold_kind != Some("pyro") {
+        *following = true;
+    } else if *following {
+        // nur die eigene Kamerafahrt beenden (andere Regie nicht stören)
         focus.target = None;
+        *following = false;
     }
 }
 
