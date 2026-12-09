@@ -8,6 +8,7 @@ pub mod ball;
 pub mod control;
 pub mod env;
 pub mod extras;
+pub mod gf;
 pub mod events;
 pub mod kick;
 pub mod player;
@@ -190,6 +191,8 @@ pub struct Match {
     pub pending_subs: Vec<PendingSub>,
     /// vorausberechnete Ballbahn (für KI), alle 0.1 s
     pub ball_path: Vec<Vec3>,
+    /// Gameplay-Football-KI: Ballbesitz, Formation, Deckung
+    pub gf: gf::GfState,
     /// Abseits: Spieler, die beim letzten Pass im Abseits standen
     pub offside_marks: Vec<usize>,
     pub offside_team: Option<u8>,
@@ -315,6 +318,7 @@ impl Match {
             tick: 0,
             pending_subs: vec![],
             ball_path: vec![],
+            gf: gf::GfState::default(),
             offside_marks: vec![],
             offside_team: None,
             pass_target: None,

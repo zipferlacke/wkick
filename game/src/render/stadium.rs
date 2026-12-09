@@ -2,6 +2,7 @@
 //! Publikum, Werbebanden, Flutlicht. Passt sich Wetter und Tageszeit an.
 use super::*;
 use crate::sim::env::*;
+use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::pbr::{CascadeShadowConfigBuilder, DistanceFog, FogFalloff};
 
 pub struct StadiumPlugin;
@@ -17,8 +18,6 @@ impl Plugin for StadiumPlugin {
 struct Sun;
 #[derive(Component)]
 struct Floodlight;
-#[derive(Component)]
-struct GrassStripe(#[allow(dead_code)] bool);
 #[derive(Component)]
 struct PuddleVis;
 
@@ -39,6 +38,7 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    server: Res<AssetServer>,
 ) {
     // Kamera
     commands.spawn((
@@ -81,70 +81,35 @@ fn setup(
         ..default()
     });
 
-    // Rasen: Grundfläche + Mähstreifen
-    let grass_noise = {
-        let n = 128u32;
-        let mut d = Vec::with_capacity((n * n * 4) as usize);
-        for y in 0..n {
-            for x in 0..n {
-                let v = 200 + (hash(x, y) * 55.0) as u8;
-                d.extend_from_slice(&[v, v, v, 255]);
-            }
-        }
-        images.add(rgba_image(n, n, d, true))
-    };
-    let mut grass_mesh = Plane3d::default()
-        .mesh()
-        .size(PITCH_L + 16.0, PITCH_W + 14.0)
-        .build();
-    if let Some(bevy::render::mesh::VertexAttributeValues::Float32x2(uvs)) =
-        grass_mesh.attribute_mut(Mesh::ATTRIBUTE_UV_0)
-    {
-        for uv in uvs.iter_mut() {
-            uv[0] *= 60.0;
-            uv[1] *= 40.0;
-        }
-    }
+    // Rasen wie in Gameplay Football (proceduralpitch.cpp): Grasfoto mit Grundgrün gemischt,
+    // großflächige Helligkeitswolken (Perlin) und Abdunklung zum Rand als Vertex-Farbe,
+    // Mähmuster über eine Normal-Map – die Streifen entstehen erst durch das Licht.
+    let grass_tex: Handle<Image> = server.load_with_settings("pitch/grass.png", |s: &mut ImageLoaderSettings| {
+        s.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+            address_mode_u: ImageAddressMode::Repeat,
+            address_mode_v: ImageAddressMode::Repeat,
+            ..ImageSamplerDescriptor::linear()
+        });
+    });
+    let mow_tex: Handle<Image> = server.load_with_settings("pitch/mow_normal.png", |s: &mut ImageLoaderSettings| {
+        s.is_srgb = false;
+        s.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor::linear());
+    });
     let light = mats.add(StandardMaterial {
-        base_color: Color::srgb(0.22, 0.5, 0.18),
-        base_color_texture: Some(grass_noise.clone()),
-        perceptual_roughness: 0.95,
+        base_color: Color::WHITE,
+        base_color_texture: Some(grass_tex),
+        normal_map_texture: Some(mow_tex),
+        normal_map_channel: bevy::pbr::UvChannel::Uv1,
+        perceptual_roughness: 0.92,
+        reflectance: 0.35,
         ..default()
     });
-    let dark = mats.add(StandardMaterial {
-        base_color: Color::srgb(0.18, 0.42, 0.15),
-        base_color_texture: Some(grass_noise.clone()),
-        perceptual_roughness: 0.95,
-        ..default()
-    });
+    let dark = light.clone();
     commands.spawn((
-        Mesh3d(meshes.add(grass_mesh)),
-        MeshMaterial3d(dark.clone()),
-        Transform::from_xyz(0.0, -0.01, 0.0),
-        GrassStripe(false),
+        Mesh3d(meshes.add(pitch_mesh())),
+        MeshMaterial3d(light.clone()),
+        Transform::from_xyz(0.0, -0.005, 0.0),
     ));
-    let n_stripes = 18;
-    let sw = PITCH_L / n_stripes as f32;
-    for k in 0..n_stripes {
-        if k % 2 == 0 {
-            let x = -HALF_L + sw * (k as f32 + 0.5);
-            let mut m = Plane3d::default().mesh().size(sw, PITCH_W).build();
-            if let Some(bevy::render::mesh::VertexAttributeValues::Float32x2(uvs)) =
-                m.attribute_mut(Mesh::ATTRIBUTE_UV_0)
-            {
-                for uv in uvs.iter_mut() {
-                    uv[0] *= 3.3;
-                    uv[1] *= 40.0;
-                }
-            }
-            commands.spawn((
-                Mesh3d(meshes.add(m)),
-                MeshMaterial3d(light.clone()),
-                Transform::from_xyz(x, 0.0, 0.0),
-                GrassStripe(true),
-            ));
-        }
-    }
 
     // Linien
     let line = mats.add(StandardMaterial {
@@ -525,23 +490,18 @@ fn apply_weather(
         f.falloff = FogFalloff::Linear { start, end };
         f.color = clear.0;
     }
-    // Rasen: nass = dunkler und glänzender, Schnee = weißlich
-    let tint = |c: (f32, f32, f32)| {
-        let (mut r, mut g, mut b) = c;
-        r *= 1.0 - wet * 0.25;
-        g *= 1.0 - wet * 0.2;
-        b *= 1.0 - wet * 0.1;
-        let s = snow * 0.85;
-        Color::srgb(lerp(r, 0.92, s), lerp(g, 0.93, s), lerp(b, 0.96, s))
-    };
+    // Rasen: nass = dunkler und glänzender, Schnee = weißlich (Faktor auf die Grastextur)
+    let s = snow * 0.85;
+    let tint = Color::linear_rgb(
+        lerp(1.0 - wet * 0.3, 4.2, s),
+        lerp(1.0 - wet * 0.22, 2.6, s),
+        lerp(1.0 - wet * 0.1, 5.5, s),
+    );
     if let Some(mm) = mats.get_mut(&pm.light) {
-        mm.base_color = tint((0.22, 0.5, 0.18));
-        mm.perceptual_roughness = lerp(0.95, 0.42, wet);
+        mm.base_color = tint;
+        mm.perceptual_roughness = lerp(0.92, 0.4, wet);
     }
-    if let Some(mm) = mats.get_mut(&pm.dark) {
-        mm.base_color = tint((0.18, 0.42, 0.15));
-        mm.perceptual_roughness = lerp(0.95, 0.42, wet);
-    }
+    let _ = &pm.dark;
     if let Some(mm) = mats.get_mut(&pm.line) {
         mm.base_color = Color::srgb(
             lerp(0.95, 0.75, snow),
@@ -587,4 +547,76 @@ fn puddles(
             PuddleVis,
         ));
     }
+}
+
+/// Rasenfläche als feines Gitter: UV0 = Grastextur-Kacheln (≈ 21 m wie im Original),
+/// UV1 = ganzes Feld (Mähmuster), Vertex-Farbe = Helligkeitswolken + Abdunklung zum Rand
+fn pitch_mesh() -> Mesh {
+    use bevy::render::mesh::{Indices, PrimitiveTopology};
+    let (gl, gw) = (PITCH_L + 16.0, PITCH_W + 14.0);
+    let (nx, ny) = (122usize, 84usize);
+    let tile = 120.0 / (18.0 * 0.32);
+    let mut pos = Vec::with_capacity(nx * ny);
+    let mut nrm = Vec::with_capacity(nx * ny);
+    let mut uv0 = Vec::with_capacity(nx * ny);
+    let mut uv1 = Vec::with_capacity(nx * ny);
+    let mut col = Vec::with_capacity(nx * ny);
+    for j in 0..ny {
+        for i in 0..nx {
+            let u = i as f32 / (nx - 1) as f32;
+            let v = j as f32 / (ny - 1) as f32;
+            let x = (u - 0.5) * gl;
+            let y = (v - 0.5) * gw;
+            let p = w(x, y, 0.0);
+            pos.push([p.x, p.y, p.z]);
+            nrm.push([0.0, 1.0, 0.0]);
+            uv0.push([x / tile, y / tile]);
+            uv1.push([u, v]);
+            // Perlin-artige Wolken (zwei Oktaven) wie perlinTex: ±7 % Helligkeit
+            let n = value_noise(x * 0.045, y * 0.045) * 0.4 + value_noise(x * 0.11 + 31.0, y * 0.11 + 7.0) * 0.6;
+            let n = ((n - 0.5) * 1.7 + 0.5).clamp(0.2, 0.8) - 0.5;
+            let bright = 1.0 + n * 0.25;
+            // Abdunklung zum Rand (fake ambient occlusion)
+            let d = (Vec2::new(x / HALF_L, y / HALF_W).length() * 0.7).clamp(0.0, 1.0);
+            let dark = 1.0 - d.powf(1.5) * 0.18;
+            let c = bright * dark;
+            col.push([c, c, c, 1.0]);
+        }
+    }
+    let mut idx: Vec<u32> = Vec::with_capacity((nx - 1) * (ny - 1) * 6);
+    for j in 0..ny - 1 {
+        for i in 0..nx - 1 {
+            let a = (j * nx + i) as u32;
+            let b = a + 1;
+            let c = a + nx as u32;
+            let d = c + 1;
+            idx.extend_from_slice(&[a, b, c, b, d, c]);
+        }
+    }
+    let mut m = Mesh::new(PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default());
+    m.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+    m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, nrm);
+    m.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv0);
+    m.insert_attribute(Mesh::ATTRIBUTE_UV_1, uv1);
+    m.insert_attribute(Mesh::ATTRIBUTE_COLOR, col);
+    m.insert_indices(Indices::U32(idx));
+    // Tangenten für die Normal-Map entlang UV1 (u = Längsachse, v = Breite)
+    let n = m.count_vertices();
+    let t = w(1.0, 0.0, 0.0);
+    m.insert_attribute(Mesh::ATTRIBUTE_TANGENT, vec![[t.x, t.y, t.z, 1.0]; n]);
+    m
+}
+
+/// glattes Wertrauschen 0..1 (deterministisch)
+fn value_noise(x: f32, y: f32) -> f32 {
+    let (xi, yi) = (x.floor(), y.floor());
+    let (fx, fy) = (x - xi, y - yi);
+    let s = |t: f32| t * t * (3.0 - 2.0 * t);
+    let h = |a: f32, b: f32| hash((a as i32 + 10000) as u32, (b as i32 + 10000) as u32);
+    let a = h(xi, yi);
+    let b = h(xi + 1.0, yi);
+    let c = h(xi, yi + 1.0);
+    let d = h(xi + 1.0, yi + 1.0);
+    let (u, v) = (s(fx), s(fy));
+    a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v
 }

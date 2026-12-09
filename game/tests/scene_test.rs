@@ -15,6 +15,8 @@ pub struct Run {
     pub phases: Vec<u8>,
     /// Mannschaft am Ball je Schritt
     pub owners: Vec<Option<u8>>,
+    /// angesagte Abstoß-Seite je Schritt
+    pub gk_sides: Vec<f32>,
 }
 
 pub fn run_scene(name: &str, secs: f32) -> Run {
@@ -24,6 +26,7 @@ pub fn run_scene(name: &str, secs: f32) -> Run {
     let mut track = vec![];
     let mut phases = vec![];
     let mut owners = vec![];
+    let mut gk_sides = vec![];
     d.start(&mut m);
     // nur Spieler auf dem Platz (Eingewechselte kommen von der Bank – kein „Sprung“)
     let snap = |m: &Match| -> Vec<Vec2> { m.players.iter().map(|p| if p.on_pitch { p.pos } else { Vec2::NAN }).collect() };
@@ -42,6 +45,7 @@ pub fn run_scene(name: &str, secs: f32) -> Run {
         track.push(m.players.iter().map(|p| p.pos).collect());
         phases.push(m.phase.code());
         owners.push(m.ball.owner.map(|o| m.players[o].team));
+        gk_sides.push(m.gk_side);
     }
     for l in &d.log {
         println!("  [{name}] {l}");
@@ -54,7 +58,7 @@ pub fn run_scene(name: &str, secs: f32) -> Run {
         st.rate(st.dir_slip) * 100.0,
         st.teleports
     );
-    Run { m, d, st, track, phases, owners }
+    Run { m, d, st, track, phases, owners, gk_sides }
 }
 
 fn motion_ok(r: &Run, name: &str) {
@@ -75,7 +79,8 @@ fn goalkick_side() {
     let m = &r.m;
     // die eigene Mannschaft stand beim Abstoß auf der angesagten Seite
     let kick_t = r.phases.iter().position(|&p| p == Phase::Play.code()).expect("Abstoß ausgeführt");
-    let side = r.m.gk_side;
+    // Seite, wie sie beim Abstoß galt (spätere Standards setzen sie zurück)
+    let side = r.gk_sides[kick_t.saturating_sub(1)];
     println!("  Abstoß nach {:.1} s, Seite {side}", kick_t as f32 * DT);
     let mean_y: f32 = m.on_pitch(0).iter().filter(|&&i| !m.players[i].is_gk).map(|&i| r.track[kick_t][i].y).sum::<f32>() / 10.0;
     println!("  mittlere Breite der Mannschaft beim Abstoß: {mean_y:.1} m");

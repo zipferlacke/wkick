@@ -547,6 +547,10 @@ impl Match {
             if !self.players[k].can_act() {
                 continue;
             }
+            // Rückpass zum eigenen Torwart: mit dem Fuß annehmen, nicht hechten
+            if self.pass_target == Some(k) && self.ball.last_touch_team == team {
+                continue;
+            }
             let own = self.own_goal(team);
             // Schuss aufs Tor: vorhergesagte Bahn kreuzt die Torlinie im Rahmen
             let toward = self.ball.vel.x * own.x.signum() > 6.0;

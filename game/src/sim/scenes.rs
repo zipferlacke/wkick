@@ -176,10 +176,10 @@ pub fn seed_for(scene: &str) -> u64 {
         return v;
     }
     match scene {
-        "attack_goal" => 2,
+        "attack_goal" => 16,
         "attack_save" => 3,
-        "duel_clean" => 5,
-        "duel_yellow" => 4,
+        "duel_clean" => 2,
+        "duel_yellow" => 2,
         "duel_red" => 2,
         _ => 42,
     }
@@ -275,14 +275,14 @@ impl Director {
                 place_rest_far(m, &keep);
                 m.players[a].pos = Vec2::new(gx - dir * 27.0, -4.0);
                 m.players[a].facing = if dir > 0.0 { 0.0 } else { std::f32::consts::PI };
-                m.players[b].pos = if self.scene == "attack_goal" { Vec2::new(gx - dir * 15.0, 9.0) } else { Vec2::new(gx - dir * 19.0, 10.0) };
+                m.players[b].pos = Vec2::new(gx - dir * 19.0, 10.0);
                 // Abwehr: zwei Innenverteidiger vor dem Strafraum, Rest weiter weg
                 let defs: Vec<usize> = (1..5).filter_map(|k| m.teams[1].lineup[k]).collect();
                 // Abwehr aufgerückt/zu weit außen: Angriff in Überzahl durch die Mitte
                 let spots = if self.scene == "attack_save" {
                     [Vec2::new(gx - dir * 16.0, -13.0), Vec2::new(gx - dir * 22.0, 14.0), Vec2::new(gx - dir * 12.0, 17.0), Vec2::new(gx - dir * 10.0, -18.0)]
                 } else {
-                    [Vec2::new(gx - dir * 29.0, -9.0), Vec2::new(gx - dir * 31.0, 7.0), Vec2::new(gx - dir * 9.0, -16.0), Vec2::new(gx - dir * 7.0, 18.0)]
+                    [Vec2::new(gx - dir * 37.0, -9.0), Vec2::new(gx - dir * 39.0, 7.0), Vec2::new(gx - dir * 14.0, -27.0), Vec2::new(gx - dir * 12.0, 28.0)]
                 };
                 for (k, &d) in defs.iter().enumerate() {
                     m.players[d].pos = spots[k];
@@ -321,7 +321,7 @@ impl Director {
                     // von hinten im Mittelfeld (andere Verteidiger sichern ab)
                     "duel_yellow" => (Vec2::new(dir * 4.0, -6.0), Vec2::new(dir * 7.0, -5.5)),
                     // durchgebrochen, letzter Mann von hinten
-                    _ => (Vec2::new(-dir * 20.0, 3.0), Vec2::new(-dir * 16.5, 3.5)),
+                    _ => (Vec2::new(-dir * 6.0, 3.0), Vec2::new(-dir * 2.5, 3.5)),
                 };
                 m.players[o].pos = opos;
                 m.players[o].facing = if dir > 0.0 { std::f32::consts::PI } else { 0.0 };
@@ -415,7 +415,7 @@ impl Director {
                         let to_goal = (Vec2::new(gx, 0.0) - me).normalize_or_zero();
                         let lateral = Vec2::new(-to_goal.y, to_goal.x);
                         let far = if me.y * lateral.y > 0.0 { -1.0 } else { 1.0 };
-                        let aim = if self.scene == "attack_goal" { lateral * far * 0.7 } else { Vec2::ZERO };
+                        let aim = if self.scene == "attack_goal" { lateral * far * 0.95 } else { Vec2::ZERO };
                         let _ = GOAL_HALF_W;
                         let hold = if self.scene == "attack_goal" { 0.25 } else { 0.22 };
                         if self.stage_t < 0.02 {

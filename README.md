@@ -42,6 +42,17 @@ Die Spieler bewegen sich mit echten Fußball-Bewegungen aus **Gameplay Football*
 
 **Laufen wie in GF** (`game/src/sim/loco.rs`): Jeder Spieler läuft immer in einer dieser Bewegungen. Die nächste wird so gewählt, dass sie genau zum jetzigen Tempo und zur Laufrichtung relativ zum Körper passt und dorthin führt, wo er hin will; die Physik darf nur wenig davon abweichen. Steht er, sieht man eine Stand-Bewegung, läuft er, eine Laufbewegung im passenden Tempo – kein Rutschen in einer Pose. Ballaktionen, Annahmen, Zweikämpfe, Stolpern und Jubel steuern den Körper ebenso über ihren Laufweg (`act.rs`), auch während Standards und Unterbrechungen. Jede Figur hat einen eigenen kleinen Animationsgraphen mit zwei Plätzen, in die der gerade nötige Clip gelegt wird (schnell, auch im Browser).
 
+**Spiel-KI wie in GF** (`game/src/sim/gf.rs`, portiert aus `teamAIcontroller.cpp`, `elizacontroller.cpp`, `playercontroller.cpp`, `AIfunctions.cpp`, den Feld- und Torwart-Strategien sowie dem Ballbesitz-Teil von `team.cpp`/`match.cpp`; Code von Bastiaan Konings Schuiling, gemeinfrei, weitergeführt von Google Research Football unter Apache-2.0):
+- *Ballbesitz:* Zeit jedes Spielers zum Ball, daraus geglätteter Ballbesitz je Mannschaft; wer zum Ball geht, wechselt nur, wenn ein anderer deutlich schneller hinkommt (kein Hin und Her).
+- *Formation:* Grundpositionen verschieben sich mit Ball, Ballbesitz und Spielfeldseite (Tiefe, Breite, Mittelfeld-Fokus, „Mikrofokus“ zum Geschehen); Spieler tauschen Positionen, wenn das kürzere Wege ergibt (ungarische Methode); die Abwehr hält eine gemeinsame Abseitsfalle.
+- *Ohne Ball, eigener Besitz:* Kraftfeld aus Grundposition, Abstand zu Mitspielern und Gegnern, freiem Passweg und Nähe zum Ballführenden; einzelne Läufe in die Tiefe; nie ins Abseits. Wer weit vom Geschehen ist, läuft „faul“, nach vielen Sprints geht ihm kurz die Luft aus.
+- *Gegen den Ball:* Die drei gefährlichsten Gegner werden in Manndeckung genommen (zwischen Gegner und Schusspunkt bleiben); die zwei Nächsten jagen den Ballführenden (Abfangpunkt auf seiner Linie zum Tor), der Erste stellt und verzögert.
+- *Am Ball:* Pass zum taktisch besser stehenden Mitspieler (Raum nach vorn, Raum, Tornähe) mit der sichersten Passbahn (kurz, in den Lauf oder hoch), Befreiungsschlag unter Druck vor dem eigenen Tor, Schuss je nach freier Schussbahn, sonst Dribbling per Kraftfeld (Gegnern und Linien ausweichen, zum Tor ziehen).
+- *Torwart:* steht auf der Winkelhalbierenden zwischen Ball und Pfosten, kommt bei Durchbrüchen bis zur Strafraumgrenze heraus (wenn kein Verteidiger rechtzeitig hinkommt), stellt sich auf Bälle ein, die aufs Tor gehen.
+Eigenes ist geblieben, wo es mehr kann: Verzögern/Stellen des Ballführenden, Grätschen und Fouls, Standards, Wechsel, Flitzer, Mensch-Steuerung.
+
+**Rasen wie in GF** (`scripts/assets/build_pitch.py` → `web/assets/pitch/`): Grasfoto aus GF mit dem GF-Grundgrün gemischt, großflächige Helligkeitswolken und Abdunklung zum Rand, das Mähmuster (längs und quer) steckt in einer Normal-Map – die Streifen entstehen wie im echten Stadion erst durch das Licht.
+
 **Szenen zum Prüfen** (`game/src/sim/scenes.rs`, Tests in `game/tests/scene_test.rs`, Bewegungsprüfung in `motion_test.rs`): Abstoß mit Verschieben auf eine Seite und langem Ball (`goalkick_side`), Spielaufbau (`buildup`), Einwurf mit Freilaufen (`throwin_free`), Doppelwechsel (`substitution`), Flitzer mit Ordnern (`streaker`), Angriff mit Tor bzw. Parade (`attack_goal`, `attack_save`), Zweikämpfe sauber / Gelb / Rot (`duel_clean`, `duel_yellow`, `duel_red`). Jede Szene läuft deterministisch ab; die Tests prüfen, dass niemand ohne passende Bewegung läuft, nichts springt oder rutscht und der Ablauf stimmt. Ansehen: `WKICK_SOFTWARE=1 WKICK_REC=/tmp/rec/x:300 WKICK_SCENE=streaker cargo run --release` (Bilder als PNG).
 
 ## Online (PHP-Lobby)
@@ -235,5 +246,5 @@ Die fertigen Pakete (.rpm/.deb/AppImage) liegen unter `src-tauri/target/release/
 
 ## Mitspieler im Spiel
 
-- Bei eigenem Ballbesitz laufen sich die Mitspieler frei: Sie suchen Raum mit freier Passlinie zum Ballführenden, halten Abstand zueinander und bleiben aus dem Abseits. Ist der Ballführende bedrängt, kommen die zwei Nächsten entgegen.
-- Gegen den Ball decken Verteidiger und Mittelfeld ihre Gegenspieler und verfolgen Läufer in die Tiefe; stehende Spieler drehen sich zum Ball.
+- Bei eigenem Ballbesitz laufen sich die Mitspieler frei (Kraftfeld wie in Gameplay Football, siehe oben): Raum mit freier Passlinie, Abstand zueinander, nie im Abseits, einzelne Läufe in die Tiefe.
+- Gegen den Ball decken sie die gefährlichsten Gegner, die zwei Nächsten jagen den Ballführenden; stehende Spieler drehen sich zum Ball.

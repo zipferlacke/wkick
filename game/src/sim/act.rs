@@ -283,7 +283,9 @@ impl Match {
         // Passempfänger streckt sich weiter als ein Gegner, der nur dazwischengeht
         let target = self.pass_target == Some(i);
         let max_miss = if target { 1.4 } else { 0.75 };
-        if t_close > 0.7 || t_close < 0.08 || miss > max_miss {
+        // Passempfänger, der dem Ball entgegen- oder mitläuft: Treffpunkt liegt rechnerisch später
+        let max_t = if target { 0.95 } else { 0.7 };
+        if t_close > max_t || t_close < 0.08 || miss > max_miss {
             return false;
         }
         // nur wer den Ball wirklich haben will: Passempfänger oder der Nächste

@@ -17,6 +17,6 @@ fi
 if [ ! -d gf ]; then
   # Gameplay Football (Teil von Google Research Football): Bewegungsdaten, gemeinfrei (Unlicense)
   git clone -q --depth 1 --filter=blob:none --sparse https://github.com/google-research/football gf
-  (cd gf && git sparse-checkout set --skip-checks third_party/gfootball_engine/data/media/animations third_party/gfootball_engine/LICENSE)
+  (cd gf && git sparse-checkout set --skip-checks third_party/gfootball_engine/data/media/animations third_party/gfootball_engine/data/media/textures/pitch third_party/gfootball_engine/LICENSE)
 fi
 echo "Quellen in $OUT"
