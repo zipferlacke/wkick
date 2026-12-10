@@ -187,11 +187,6 @@ impl Match {
         let caught = si.map(|i| self.extras[i].caught).unwrap_or(false);
         let chasers: Vec<Vec2> = self.extras.iter().filter(|e| e.mode == O_CHASE).map(|e| e.pos).collect();
         let mut caught_now = false;
-        // Ausgang: nächster Tunnel vom Flitzer aus
-        let exit = runner.map(|(p, _, _)| {
-            let t = tunnels();
-            *t.iter().min_by(|a, b| a.distance(p).partial_cmp(&b.distance(p)).unwrap()).unwrap()
-        });
         for e in self.extras.iter_mut() {
             e.t += dt;
             let mut want = Vec2::ZERO;
@@ -275,18 +270,19 @@ impl Match {
                     }
                 }
                 S_LED => {
-                    // zwischen den Ordnern zur Ecke, in den Tunnel
+                    // zügig vom Platz, dann zwischen den Ordnern zur Ecke, in den Tunnel
                     if let Some(&w) = e.wp.first() {
                         let d = w - e.pos;
-                        want = d.normalize_or_zero() * WALK;
+                        let pace = if behind_boards(e.pos) { WALK } else { 3.0 };
+                        want = d.normalize_or_zero() * pace;
                         if d.length() < 0.5 {
                             e.wp.remove(0);
                         }
                     } else {
                         e.gone = true;
                     }
-                    z_set = Some(0.0);
-                    max_acc = 4.0;
+                    z_set = Some(board_hop(e.pos));
+                    max_acc = 5.0;
                 }
                 O_POST => {
                     // steht, Blick zu den Fans, gelegentlich ein Schritt/Blick zur Seite oder aufs Spiel
@@ -352,7 +348,7 @@ impl Match {
                             e.mode = O_BACK;
                         }
                     }
-                    z_set = Some(0.0);
+                    z_set = Some(board_hop(e.pos));
                 }
                 O_BACK => {
                     if e.wp.is_empty() && (e.pos.y.abs() > STAND_Y - 0.3 || e.pos.x.abs() > STAND_X - 0.3) {
@@ -398,16 +394,34 @@ impl Match {
             }
         }
         if caught_now {
-            let ex = exit.unwrap_or(tunnels()[0]);
+            // auf dem kürzesten Weg vom Platz (über die Bande), damit es schnell weitergeht –
+            // hinter der Bande dann am Rand entlang zum Tunnel in der nächsten Ecke
             let rp = runner.map(|r| r.0).unwrap_or(Vec2::ZERO);
-            // über die Eckfahne, an der Bande vorbei, in den Tunnel
-            let corner = Vec2::new(ex.x.signum() * (HALF_L + 1.5), ex.y.signum() * (HALF_W + 1.5));
-            let inside = ex + Vec2::new(ex.x.signum(), ex.y.signum()).normalize() * 3.5;
+            let to_side = HALF_W - rp.y.abs();
+            let to_end = HALF_L - rp.x.abs();
+            let (over, strip) = if to_side <= to_end {
+                let sy = if rp.y >= 0.0 { 1.0 } else { -1.0 };
+                let x = rp.x.clamp(-PITCH_L * 0.5 + 2.0, PITCH_L * 0.5 - 2.0);
+                (Vec2::new(x, sy * (HALF_W + BOARD - 0.6)), Vec2::new(x, sy * POST_Y))
+            } else {
+                let sx = if rp.x >= 0.0 { 1.0 } else { -1.0 };
+                // nicht durchs Tor: neben dem Pfosten vorbei
+                let y = if rp.y.abs() < 6.0 { rp.y.signum() * 8.0 + if rp.y == 0.0 { 8.0 } else { 0.0 } } else { rp.y.clamp(-30.0, 30.0) };
+                (Vec2::new(sx * (HALF_L + BOARD_END - 0.6), y), Vec2::new(sx * POST_X, y))
+            };
+            let t = tunnels();
+            let tun = *t.iter().min_by(|a, b| a.distance(strip).partial_cmp(&b.distance(strip)).unwrap()).unwrap();
+            let out = Vec2::new(tun.x.signum(), tun.y.signum()).normalize();
+            let mouth = tun - out * (TUNNEL_FRONT + 0.4);
+            // im Streifen bis vor die Ecke, dann in den Tunnel
+            let along = if strip.y.abs() > HALF_W { Vec2::new(mouth.x, strip.y) } else { Vec2::new(strip.x, mouth.y) };
+            let inside = tun + out * 3.5;
             for e in self.extras.iter_mut() {
                 if e.role == 0 {
                     e.caught = true;
                     e.mode = S_LED;
-                    e.wp = if rp.distance(corner) > 3.0 { vec![corner, ex, inside] } else { vec![ex, inside] };
+                    e.t = 0.0;
+                    e.wp = vec![over, strip, along, mouth, inside];
                 } else if e.mode == O_CHASE || e.mode == O_ALERT {
                     e.mode = O_ESCORT;
                 }

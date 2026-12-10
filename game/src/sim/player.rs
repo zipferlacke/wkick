@@ -222,8 +222,8 @@ pub struct Player {
     pub run_cd: f32,
     /// wie lange er den Ballführenden schon stellt (verzögern statt reingehen)
     pub jockey_t: f32,
-    /// erlaubtes Tempo beim Beschleunigen (niemand ist aus dem Stand im Vollsprint)
-    pub speed_cap: f32,
+    /// schlendert gerade (eigene Geh-Aufnahme statt GF-Laufbewegung)
+    pub strolling: bool,
     /// Bewegung im Stand (nie wie angewurzelt): Ankerpunkt, Ziel-Versatz, Zeit bis zum Wechsel
     pub fid_anchor: Option<Vec2>,
     pub fid_off: Vec2,
@@ -295,7 +295,7 @@ impl Player {
             run_t: 0.0,
             run_cd: 0.0,
             jockey_t: 0.0,
-            speed_cap: 0.0,
+            strolling: false,
             fid_anchor: None,
             fid_off: Vec2::ZERO,
             fid_t: 0.0,
@@ -424,6 +424,7 @@ impl Player {
             }
         }
 
+        self.strolling = false;
         let driven = self.act.map(|a| a.driven).unwrap_or(false);
         let show = self.act.filter(|a| matches!(a.kind, ActKind::Show));
         if driven {
@@ -451,16 +452,8 @@ impl Player {
             if !matches!(self.state, PState::Normal) {
                 want *= 0.35;
             }
-            // Beschleunigen braucht Zeit: aus dem Stand ~2 s bis zum Vollsprint (schnelle Spieler
-            // etwas weniger), mit Ball länger; Abbremsen geht sofort
-            let accel = (2.6 + self.sk.pace * 1.8) * if has_ball { 0.75 } else { 1.0 };
-            let cur = self.vel.length();
-            self.speed_cap = self.speed_cap.max(cur.min(self.speed_cap + 0.5)).max(2.0);
-            self.speed_cap = (self.speed_cap + accel * dt).min(want.length().max(2.0));
-            let wl0 = want.length();
-            if wl0 > self.speed_cap {
-                want = want / wl0 * self.speed_cap;
-            }
+            // Beschleunigen: wie in GF über die Übergangsbewegungen (Stand → Dribbeln → Laufen →
+            // Sprint, je 0,25 s) – keine zusätzliche Bremse, sonst laufen die Beine schneller als der Körper
             // langsamer als ein Schritt geht nicht (Stand-Animation bewegt sich nicht):
             // kleine Wege also mit echten kleinen Schritten
             let wl = want.length();
@@ -499,40 +492,57 @@ impl Player {
                     event = Some(PlayerEvent::Slipped);
                 }
             }
-            // Laufen wie in GF: immer eine passende Bewegung aus der Datenbank
-            self.requeue_cd = (self.requeue_cd - dt).max(0.0);
-            let need = self.loco.map(|l| super::loco::done(&l)).unwrap_or(true);
-            let requeue = !need
-                && self.requeue_cd <= 0.0
-                && self.loco.map(|l| {
-                    let dur = super::anims::get(l.id).dur;
-                    l.t > 0.04 && dur - l.t > 0.08 && super::loco::wants_requeue(&l, want)
-                }).unwrap_or(false);
-            if need || requeue {
-                let q = super::loco::Query { facing: self.facing, vel: self.vel, want, look: self.look };
-                if let Some((id, sm)) = super::loco::select(&q) {
-                    let take = need || self.loco.map(|l| {
-                        // nur wechseln, wenn die neue Bewegung woanders hinführt (GF: anderer „Quadrant“)
-                        let (Some(a), Some(b)) = (super::loco::find(l.id), super::loco::find(id)) else { return true };
-                        let wa = l.base_facing + a.out_ang + l.smuggle;
-                        let wb = self.facing + b.out_ang + sm;
-                        a.cout != b.cout || (b.cout > 0 && wrap_angle(wa - wb).abs() > 0.35)
-                    }).unwrap_or(true);
-                    if take {
-                        self.loco = Some(super::loco::start(id, sm, self.facing, want));
-                        if requeue {
-                            self.requeue_cd = 0.22;
+            // Schlendern (Unterbrechung, Positionskorrektur, Gewicht verlagern): GF kennt kein Gehen
+            // unter Dribbeltempo – die Beine würden im Dribbeltakt unter einem langsamen Körper
+            // laufen. Hier übernimmt die eigene Geh-Aufnahme (Motion Capture, ~1,5 m/s).
+            let stroll = !has_ball && matches!(self.state, PState::Normal) && want.length() < 1.6 && self.vel.length() < 2.2;
+            self.strolling = stroll;
+            if stroll {
+                self.loco = None;
+                let dv = (want - self.vel).clamp_length_max(3.5 * dt);
+                self.vel += dv;
+                let tgt = self.look.or(if self.vel.length() > 0.3 { Some(angle_of(self.vel)) } else { None });
+                if let Some(a) = tgt {
+                    self.facing = wrap_angle(self.facing + wrap_angle(a - self.facing).clamp(-2.5 * dt, 2.5 * dt));
+                }
+            } else {
+                // Laufen wie in GF: immer eine passende Bewegung aus der Datenbank
+                self.requeue_cd = (self.requeue_cd - dt).max(0.0);
+                let need = self.loco.map(|l| super::loco::done(&l)).unwrap_or(true);
+                let requeue = !need
+                    && self.requeue_cd <= 0.0
+                    && self.loco.map(|l| {
+                        let dur = super::anims::get(l.id).dur;
+                        l.t > 0.04 && dur - l.t > 0.08 && super::loco::wants_requeue(&l, want)
+                    }).unwrap_or(false)
+                    // aufgehalten (Gedränge, Mauer, angekommen): Beine nicht weiterlaufen lassen
+                    || !need && self.loco.map(|l| l.t > 0.06 && super::loco::anim_speed(&l) > 2.0 && self.vel.length() < super::loco::anim_speed(&l) * 0.45).unwrap_or(false);
+                if need || requeue {
+                    let q = super::loco::Query { facing: self.facing, vel: self.vel, want, look: self.look };
+                    if let Some((id, sm)) = super::loco::select(&q) {
+                        let take = need || self.loco.map(|l| {
+                            // nur wechseln, wenn die neue Bewegung woanders hinführt (GF: anderer „Quadrant“)
+                            let (Some(a), Some(b)) = (super::loco::find(l.id), super::loco::find(id)) else { return true };
+                            let wa = l.base_facing + a.out_ang + l.smuggle;
+                            let wb = self.facing + b.out_ang + sm;
+                            a.cout != b.cout || (b.cout > 0 && wrap_angle(wa - wb).abs() > 0.35)
+                        }).unwrap_or(true);
+                        if take {
+                            self.loco = Some(super::loco::start(id, sm, self.facing, want));
+                            if requeue {
+                                self.requeue_cd = 0.22;
+                            }
+                        } else if let Some(l) = &mut self.loco {
+                            l.want_at = want;
+                            self.requeue_cd = 0.1;
                         }
-                    } else if let Some(l) = &mut self.loco {
-                        l.want_at = want;
-                        self.requeue_cd = 0.1;
                     }
                 }
-            }
-            if let Some(l) = &mut self.loco {
-                let (v, dturn) = super::loco::step(l, self.vel, want, top, dt);
-                self.vel = v;
-                self.facing = wrap_angle(self.facing + dturn);
+                if let Some(l) = &mut self.loco {
+                    let (v, dturn) = super::loco::step(l, self.vel, want, top, dt);
+                    self.vel = v;
+                    self.facing = wrap_angle(self.facing + dturn);
+                }
             }
         } else {
             self.loco = None;

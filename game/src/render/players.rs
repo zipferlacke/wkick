@@ -37,11 +37,7 @@ enum JointKind {
 #[derive(Component)]
 struct Marker;
 #[derive(Component)]
-struct ShadowOf;
-#[derive(Component)]
 pub struct BallVis;
-#[derive(Component)]
-struct BallShadow;
 #[derive(Component)]
 struct MatchEntity;
 
@@ -168,13 +164,7 @@ fn spawn_match(
                 MatchEntity,
             ))
             .with_children(|root| {
-                root.spawn((
-                    Mesh3d(shared.shadow.clone()),
-                    MeshMaterial3d(shared.shadow_mat.clone()),
-                    Transform::from_xyz(0.0, 0.01, 0.0)
-                        .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
-                    ShadowOf,
-                ));
+                // kein Schattenfleck: der echte Schatten (Sonne/Flutlicht) folgt der Pose
                 for (kind, slot) in [(0usize, 0u8), (1, 1), (2, 2), (3, 3)] {
                     let _ = kind;
                     root.spawn((
@@ -299,12 +289,6 @@ fn spawn_match(
                 commands
                     .spawn((Transform::default(), Visibility::Hidden, PlayerVis { idx, scale: 1.0 }, MatchEntity))
                     .with_children(|root| {
-                        root.spawn((
-                            Mesh3d(shared.shadow.clone()),
-                            MeshMaterial3d(shared.shadow_mat.clone()),
-                            Transform::from_xyz(0.0, 0.01, 0.0).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
-                            ShadowOf,
-                        ));
                         super::humans::spawn_human(root, &model, look);
                     });
             }
@@ -326,15 +310,6 @@ fn spawn_match(
         }),
         Transform::from_translation(w(0.0, 0.0, 0.11)),
         BallVis,
-        MatchEntity,
-    ));
-    commands.spawn((
-        Mesh3d(shared.shadow.clone()),
-        MeshMaterial3d(shared.shadow_mat.clone()),
-        Transform::from_xyz(0.0, 0.012, 0.0)
-            .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
-            .with_scale(Vec3::splat(0.35)),
-        BallShadow,
         MatchEntity,
     ));
 }
@@ -512,8 +487,7 @@ fn animate_players(
 fn animate_ball(
     game: Res<Game>,
     time: Res<Time>,
-    mut ball: Query<&mut Transform, (With<BallVis>, Without<BallShadow>)>,
-    mut shadow: Query<&mut Transform, (With<BallShadow>, Without<BallVis>)>,
+    mut ball: Query<&mut Transform, With<BallVis>>,
     hold: Res<super::humans::HandHold>,
 ) {
     let Some(m) = game.view() else { return };
@@ -532,10 +506,5 @@ fn animate_ball(
         if spin.length() > 0.01 {
             tf.rotation = (Quat::from_scaled_axis(spin * dt) * tf.rotation).normalize();
         }
-    }
-    if let Ok(mut st) = shadow.single_mut() {
-        let h = b.pos.z;
-        st.translation = w(b.pos.x - h * 0.15, b.pos.y + h * 0.1, 0.012);
-        st.scale = Vec3::splat(0.32 + h * 0.03);
     }
 }

@@ -53,11 +53,20 @@ Die Spieler bewegen sich mit echten Fußball-Bewegungen aus **Gameplay Football*
 - *Torwart:* steht auf der Winkelhalbierenden zwischen Ball und Pfosten, kommt bei Durchbrüchen bis zur Strafraumgrenze heraus (wenn kein Verteidiger rechtzeitig hinkommt), stellt sich auf Bälle ein, die aufs Tor gehen.
 Eigenes ist geblieben, wo es mehr kann: Verzögern/Stellen des Ballführenden, Grätschen und Fouls, Standards, Wechsel, Flitzer, Mensch-Steuerung.
 
+**Bewegungen ohne Rutschen und ohne Brüche:**
+- Beschleunigen nur über die GF-Übergangsbewegungen (keine zusätzliche Tempobremse mehr, die die Beine schneller laufen ließ als den Körper); Abbremsen höchstens eine Tempostufe je Bewegung (aus dem Sprint nicht in 0,25 s zum Stand).
+- Wird ein Spieler aufgehalten (Gedränge, Mauer) oder kommt an, wird sofort eine langsamere Bewegung gewählt; die Schrittfrequenz folgt dem echten Tempo.
+- *Schlendern* (unter ~1,6 m/s: Unterbrechungen, Positionskorrekturen, Gewicht verlagern) nutzt die eigene Geh-Aufnahme (Motion Capture) – GF hat kein langsames Gehen, dort würden die Beine im Dribbeltakt laufen.
+- Schnelle Schüsse/Finten ohne eigene Bewegung zeigen die GF-Passbewegung (Kontakt im richtigen Moment) statt einer fremden Schussaufnahme.
+- Jubel: aus vollem Lauf die GF-Jubelbewegung mit Abbremsen, sonst erst auslaufen und dann jubeln. Danach gehen/traben alle zurück in ihre Hälfte, angestoßen wird erst, wenn alle stehen (kein Wegspringen mehr).
+- Wer nur dasteht (Unterbrechung, Standard, Gegner nach einem Tor), hat eine Haltung: Hände in die Hüften, Arme verschränkt, an der Seitenlinie trinken – weich ein- und ausgeblendet.
+- Kein runder Schattenfleck mehr unter Spielern und Ball: der echte Schatten der Sonne/des Flutlichts folgt jeder Pose (Grätsche, ausgestreckte Arme).
+
 **Dribbeltempo wie in GF:** Mit Ball dribbelt man im GF-Dribbeltempo (≈3,5 m/s), nur mit viel freiem Raum vor sich wird es schneller (bis Lauftempo, Sprint nur bei ganz freier Bahn und genug Kraft). Spieler beschleunigen wie Menschen (je nach Schnelligkeit, mit Ball langsamer), Drehungen mit Ball haben keinen Ruck mehr über das Dribbeltempo hinaus.
 
 **Schiedsrichter und Linienrichter wie in GF** (`game/src/sim/officials.rs`): Der Schiedsrichter läuft per Kraftfeld mit (zum geglätteten Ballort, weg von der Ballbahn und den Spielern, halbes Tempo), die Linienrichter laufen an der Seitenlinie auf Höhe der Abseitslinie. Bei einer Karte läuft der Schiedsrichter zum Spieler und zeigt sie mit der GF-Bewegung (Karte in der Hand: Modelle aus GF). Bei Rot wartet der Spieler auf die Karte und geht dann mit gesenktem Kopf zur nächsten Stadionecke in die Katakomben.
 
-**Ordner und Flitzer** (`game/src/sim/extras.rs`): 14 Ordner stehen das ganze Spiel über zwischen Bande und Tribüne (Blick zu den Fans, schauen ab und zu aufs Feld). Ein Flitzer kommt aus dem Unterrang: steigt die Stufen herunter, klettert über die Brüstung, springt herunter und setzt über die Werbebande. Die beiden nächsten Ordner gehen an die Bande, steigen hinterher, stellen ihn, nehmen ihn zwischen sich und führen ihn über die Eckfahne in den Tunnel der nächsten Ecke; danach gehen sie zurück auf ihren Posten. Das Spiel geht weiter, sobald der Flitzer hinter der Bande ist.
+**Ordner und Flitzer** (`game/src/sim/extras.rs`): 14 Ordner stehen das ganze Spiel über zwischen Bande und Tribüne (Blick zu den Fans, schauen ab und zu aufs Feld). Ein Flitzer kommt aus dem Unterrang: steigt die Stufen herunter, klettert über die Brüstung, springt herunter und setzt über die Werbebande. Die beiden nächsten Ordner gehen an die Bande, steigen hinterher, stellen ihn, nehmen ihn zwischen sich und bringen ihn auf dem kürzesten Weg über die Bande vom Platz – das Spiel geht sofort weiter. Hinter der Bande führen sie ihn am Rand entlang in den Tunnel der nächsten Ecke und gehen danach zurück auf ihren Posten.
 
 **Rasen wie in GF** (`scripts/assets/build_pitch.py` → `web/assets/pitch/`): Grasfoto aus GF mit dem GF-Grundgrün gemischt, großflächige Helligkeitswolken und Abdunklung zum Rand, das Mähmuster (längs und quer) steckt in einer Normal-Map – die Streifen entstehen wie im echten Stadion erst durch das Licht.
 

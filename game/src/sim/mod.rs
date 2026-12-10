@@ -584,7 +584,8 @@ impl Match {
                 self.celebrate_step(dt, team, nt);
                 if nt > 6.5 {
                     if !self.check_half_end() {
-                        self.start_kickoff(1 - team);
+                        // kein Schnitt: die Spieler gehen/traben zurück in ihre Hälfte
+                        self.start_kickoff_walk(1 - team, false);
                     }
                 }
             }
@@ -725,12 +726,17 @@ impl Match {
                 } else {
                     sc_pos.map(|c| c.distance(p.pos) < 3.5).unwrap_or(true)
                 };
-                if near_target || t > 4.0 {
-                    let name = if Some(i) == scorer && fast { "celebration/happy_extreme" } else { "celebration/happy_normal" };
+                // Jubelbewegung passend zum Tempo: aus vollem Lauf die mit Abbremsen, sonst erst
+                // auslaufen lassen und im Stand jubeln (sonst rutscht der Körper unter der Pose)
+                let v = p.vel.length();
+                if (near_target || t > 4.0) && (fast || v < 1.2) {
+                    let name = if fast { "celebration/happy_extreme" } else { "celebration/happy_normal" };
                     self.show_named(i, name);
                     self.players[i].cele = 1;
+                } else if near_target || t > 4.0 {
+                    self.players[i].want_vel = Vec2::ZERO;
                 }
-            } else if t > 0.6 + (i % 5) as f32 * 0.3 && self.rng.chance(0.5) {
+            } else if t > 0.6 + (i % 5) as f32 * 0.3 && p.vel.length() < 1.2 && self.rng.chance(0.5) {
                 self.show_named(i, "celebration/sad_normal");
                 self.players[i].cele = 1;
             } else if t > 2.5 {
@@ -749,12 +755,24 @@ impl Match {
     // ------------------------------------------------------- Phasen / Anstoß
 
     pub fn start_kickoff(&mut self, team: u8) {
+        self.start_kickoff_walk(team, true);
+    }
+
+    /// Anstoß; `place`: Spieler sofort hinstellen (Spielbeginn, nach der Pause), sonst laufen sie hin
+    pub fn start_kickoff_walk(&mut self, team: u8, place: bool) {
         self.ball.place(Vec2::ZERO);
         self.ball.last_touch_team = team;
         self.offside_marks.clear();
         self.offside_team = None;
         self.pass_target = None;
         self.advantage = None;
+        if !place {
+            for i in self.all_on_pitch() {
+                self.players[i].cele = 0;
+            }
+            self.set_piece(SetPieceKind::KickOff, team, Vec2::ZERO);
+            return;
+        }
         // Spieler sofort in Grundordnung stellen
         for i in self.all_on_pitch() {
             let s = self.slot_of(i);

@@ -282,6 +282,38 @@ pub struct HumanAnim {
     /// eigener Graph und welche Bewegung (id) gerade in welchem GF-Platz liegt
     graph: Option<Handle<AnimationGraph>>,
     slot_id: [Option<u16>; 2],
+    /// Haltung im Stehen (Hände in die Hüften, Arme verschränkt, trinken) und ihr Gewicht
+    idle_pose: u8,
+    idle_w: f32,
+}
+
+/// Haltung, wenn einer nur dasteht (Unterbrechung, Standard, nach dem Tor beim Gegner):
+/// 4 = Hände in die Hüften, 5 = Arme verschränkt, 6 = trinken (an der Seitenlinie)
+fn idle_pose_for(m: &crate::sim::Match, i: usize) -> u8 {
+    let Some(p) = m.players.get(i) else { return 0 };
+    if !p.on_pitch || p.act.is_some() || !matches!(p.state, PState::Normal) || p.vel.length() > 0.5 || m.ball.owner == Some(i) {
+        return 0;
+    }
+    let calm = match &m.phase {
+        Phase::SetPiece { taker, t, .. } => *taker != Some(i) && *t > 1.5,
+        Phase::Goal { team, .. } => p.team != *team,
+        _ => false,
+    } || m.hold > 0.0;
+    if !calm {
+        return 0;
+    }
+    if m.hold > 0.0 && p.hold_plan == 2 && p.pos.distance(p.hold_spot) < 0.8 {
+        return 6;
+    }
+    if p.is_gk {
+        return if i % 2 == 0 { 4 } else { 0 };
+    }
+    // je Spieler eine Gewohnheit (manche stehen einfach locker da)
+    match (i * 7 + 3) % 5 {
+        0 | 1 => 4,
+        2 => 5,
+        _ => 0,
+    }
 }
 
 /// Figur als Kind des Spieler-Wurzelknotens anhängen
@@ -415,6 +447,7 @@ pub fn arm_pose(
     globals: Query<&GlobalTransform>,
     parents: Query<&ChildOf>,
     mut hold: ResMut<HandHold>,
+    time: Res<Time>,
 ) {
     hold.pos = None;
     let Some(m) = game.view() else { return };
@@ -427,7 +460,25 @@ pub fn arm_pose(
         let Some(arms) = ha.arms else { continue };
         let i = look.idx;
         let throwing = m.throw_anim.filter(|t| t.0 == i).map(|t| 1.0 - t.1 / 0.45);
-        let pose = if Some(i) == thrower { 1 } else if throwing.is_some() { 3 } else if Some(i) == holder { 2 } else { 0 };
+        let mut pose = if Some(i) == thrower { 1 } else if throwing.is_some() { 3 } else if Some(i) == holder { 2 } else { 0 };
+        // Haltungen im Stehen weich ein- und ausblenden
+        let mut w = 1.0;
+        if pose == 0 {
+            let want = idle_pose_for(m, i);
+            if want != 0 && (ha.idle_pose == want || ha.idle_w <= 0.0) {
+                ha.idle_pose = want;
+                ha.idle_w = (ha.idle_w + time.delta_secs() / 0.6).min(1.0);
+            } else {
+                ha.idle_w = (ha.idle_w - time.delta_secs() / 0.35).max(0.0);
+            }
+            if ha.idle_w > 0.0 {
+                pose = ha.idle_pose;
+                let x = ha.idle_w;
+                w = x * x * (3.0 - 2.0 * x);
+            }
+        } else {
+            ha.idle_w = 0.0;
+        }
         let Some(p) = m.players.get(i).filter(|_| pose != 0) else {
             // Haltung vorbei: Arme zurück in die gespeicherte Lage
             if let Some(saved) = ha.arm_saved.take() {
@@ -439,7 +490,7 @@ pub fn arm_pose(
             }
             continue;
         };
-        if ha.arm_saved.is_none() {
+        if ha.arm_saved.is_none() && pose <= 3 {
             let mut saved = [Quat::IDENTITY; 4];
             for k in 0..4 {
                 if let Ok(t) = tfs.get(arms[k]) {
@@ -466,6 +517,15 @@ pub fn arm_pose(
                 d[k] = up_pose[k].normalize().lerp(end[k].normalize(), t);
             }
             d
+        } else if pose == 4 {
+            // Hände in die Hüften: Ellbogen nach außen, Hände auf dem Beckenkamm
+            [-u * 0.7 - right * 0.62 - f * 0.12, -u * 0.7 + right * 0.62 - f * 0.12, -u * 0.35 + right * 0.85 + f * 0.25, -u * 0.35 - right * 0.85 + f * 0.25]
+        } else if pose == 5 {
+            // Arme verschränkt vor der Brust
+            [-u * 0.85 + f * 0.32 - right * 0.22, -u * 0.85 + f * 0.36 + right * 0.22, right * 0.95 + u * 0.22 + f * 0.25, -right * 0.95 + u * 0.3 + f * 0.32]
+        } else if pose == 6 {
+            // trinken: rechte Hand (Flasche) zum Mund, Kopf leicht zurück; links locker
+            [-u * 0.95 - right * 0.12, f * 0.75 + u * 0.15 + right * 0.3, -u * 0.9 + f * 0.25, u * 0.95 - f * 0.25 - right * 0.15]
         } else {
             [f * 0.55 - u * 0.75 - right * 0.15, f * 0.55 - u * 0.75 + right * 0.15, f * 0.9 + u * 0.35 + right * 0.45, f * 0.9 + u * 0.35 - right * 0.45]
         };
@@ -480,12 +540,14 @@ pub fn arm_pose(
             let Ok(mut up_t) = tfs.get_mut(upper) else { continue };
             let cur = (rp * up_t.rotation * fore_t.translation).normalize_or_zero();
             let q = Quat::from_rotation_arc(cur, dirs[side].normalize());
-            up_t.rotation = (rp.inverse() * q * rp * up_t.rotation).normalize();
+            let anim_up = up_t.rotation;
+            up_t.rotation = anim_up.slerp((rp.inverse() * q * rp * anim_up).normalize(), w).normalize();
             let rp2 = rp * up_t.rotation;
             let Ok(mut fo_t) = tfs.get_mut(fore) else { continue };
             let cur2 = (rp2 * fo_t.rotation * hand_t.translation).normalize_or_zero();
             let q2 = Quat::from_rotation_arc(cur2, dirs[2 + side].normalize());
-            fo_t.rotation = (rp2.inverse() * q2 * rp2 * fo_t.rotation).normalize();
+            let anim_fo = fo_t.rotation;
+            fo_t.rotation = anim_fo.slerp((rp2.inverse() * q2 * rp2 * anim_fo).normalize(), w).normalize();
         }
         if pose == 1 || pose == 2 {
             if let (Ok(hl), Ok(hr)) = (globals.get(arms[4]), globals.get(arms[5])) {
@@ -551,9 +613,19 @@ fn animate_humans(
 
         // Bewegung aus der Datenbank: Zeit kommt aus der Simulation (Ballkontakt im Trefferbild).
         // Ohne besondere Bewegung läuft der Spieler in einer GF-Laufbewegung (loco).
-        let kick_oneshot = p.act.is_none()
-            && ((matches!(p.state, PState::Kicking { .. }) && m.throw_anim.map(|t| t.0) != Some(look.idx))
-                || matches!(p.state, PState::Jump { .. } | PState::Celebrate { .. }));
+        let kick_oneshot = p.act.is_none() && matches!(p.state, PState::Jump { .. } | PState::Celebrate { .. });
+        // schneller Schuss/Pass ohne eigene Bewegung (Direktabnahme, Finte): GF-Passbewegung, so
+        // gelegt, dass der Ballkontakt in den Moment des Schusses fällt
+        let quick_kick = match p.state {
+            PState::Kicking { t } if p.act.is_none() && m.throw_anim.map(|t| t.0) != Some(look.idx) => {
+                let name = if p.left_foot { "gf/pass/walk/000_mirror" } else { "gf/pass/walk/000" };
+                crate::sim::anims::find(name).map(|id| {
+                    let info = crate::sim::anims::get(id);
+                    (id, info.touch_t.unwrap_or(0.27) + (0.28 - t).max(0.0))
+                })
+            }
+            _ => None,
+        };
         let from_db = |id: u16, t: f32| {
             let info = crate::sim::anims::get(id);
             model.gf.get(&info.name).map(|h| (h.clone(), id, t.min(info.dur - 0.001).max(0.0)))
@@ -561,6 +633,7 @@ fn animate_humans(
         let want = p
             .act
             .and_then(|a| from_db(a.id, a.t))
+            .or_else(|| quick_kick.and_then(|(id, t)| from_db(id, t)))
             .or_else(|| if kick_oneshot { None } else { p.loco.and_then(|l| from_db(l.id, l.t)) });
         // Clip in einen der zwei Plätze legen: dort, wo er schon liegt, sonst in den freien
         let act_node = match want {
@@ -654,7 +727,7 @@ fn animate_humans(
             _ if p.act.is_some() => None,
             // Einwurf: keine Schussbewegung der Beine (Arme macht arm_pose)
             PState::Kicking { .. } if m.throw_anim.map(|t| t.0) == Some(look.idx) => None,
-            PState::Kicking { .. } => Some(if p.left_foot { Clip::KickL } else { Clip::KickR }),
+            PState::Kicking { .. } => None,
             PState::Jump { .. } | PState::Celebrate { .. } => Some(Clip::Jump),
             _ => None,
         };

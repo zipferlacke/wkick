@@ -181,6 +181,7 @@ pub fn seed_for(scene: &str) -> u64 {
         "duel_clean" => 2,
         "duel_yellow" => 2,
         "duel_red" => 2,
+        "throwin_free" => 1,
         _ => 42,
     }
 }
@@ -642,6 +643,13 @@ pub fn check_step(m: &Match, before: &[glam::Vec2], st: &mut MotionStats) {
         };
         // liegt am Boden ohne Bewegung: darf nicht weiterrutschen
         let expect = if expect.is_none() && matches!(p.state, PState::Fallen { .. }) { Some(glam::Vec2::ZERO) } else { expect };
+        // Schlendern: eigene Geh-Aufnahme, Tempo passt bis gut 2 m/s
+        if expect.is_none() && p.strolling {
+            if speed > 2.4 {
+                st.speed_slip += 1;
+            }
+            continue;
+        }
         match expect {
             None => {
                 if speed > 0.5 {
@@ -654,6 +662,10 @@ pub fn check_step(m: &Match, before: &[glam::Vec2], st: &mut MotionStats) {
                 let el_hi = if el > 6.0 { el + 3.0 } else { el + 0.6 };
                 if speed > el_hi + 1.4 || speed < el - 2.0 {
                     st.speed_slip += 1;
+                    if std::env::var("MOTION_LOG").is_ok() {
+                        let nm = p.act.map(|a| format!("act {} t{:.2}", anims::get(a.id).name, a.t)).or(p.loco.map(|l| format!("loco {} t{:.2}", anims::get(l.id).name, l.t))).unwrap_or_default();
+                        println!("Tempo: Spieler {i} v {speed:.2} erwartet {el:.2} want {:.2} pos {:.1},{:.1} Phase {} hold {:.1} {:?} {nm} leaving {}", p.want_vel.length(), p.pos.x, p.pos.y, m.phase.code(), m.hold, p.state, p.leaving);
+                    }
                 }
                 if speed > 2.0 && el > 1.0 && e.normalize().dot(p.vel.normalize()) < 0.64 {
                     st.dir_slip += 1;

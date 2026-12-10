@@ -24,7 +24,6 @@ pub struct Shared {
     pub ball: Handle<Mesh>,
     pub ring: Handle<Mesh>,
     pub arrow: Handle<Mesh>,
-    pub shadow: Handle<Mesh>,
     pub drop: Handle<Mesh>,
     pub flake: Handle<Mesh>,
     pub puddle: Handle<Mesh>,
@@ -33,7 +32,6 @@ pub struct Shared {
     pub boot_mat: Handle<StandardMaterial>,
     pub ball_mat: Handle<StandardMaterial>,
     pub ball_mat_snow: Handle<StandardMaterial>,
-    pub shadow_mat: Handle<StandardMaterial>,
     pub ring_mats: Vec<Handle<StandardMaterial>>,
     pub drop_mat: Handle<StandardMaterial>,
     pub flake_mat: Handle<StandardMaterial>,
@@ -129,7 +127,6 @@ fn build_assets(
             radius: 0.18,
             height: 0.32,
         }),
-        shadow: meshes.add(Circle::new(0.38)),
         drop: meshes.add(Cuboid::new(0.012, 0.45, 0.012)),
         flake: meshes.add(Sphere::new(0.035).mesh().ico(0).unwrap()),
         puddle: meshes.add(Circle::new(1.0)),
@@ -150,12 +147,6 @@ fn build_assets(
         ball_mat_snow: mats.add(StandardMaterial {
             base_color_texture: Some(ball_img_snow),
             perceptual_roughness: 0.45,
-            ..default()
-        }),
-        shadow_mat: mats.add(StandardMaterial {
-            base_color: Color::srgba(0.0, 0.0, 0.0, 0.35),
-            alpha_mode: AlphaMode::Blend,
-            unlit: true,
             ..default()
         }),
         ring_mats: [

@@ -126,7 +126,10 @@ pub fn select(q: &Query) -> Option<(u16, f32)> {
     let look_rel = q.look.map(|l| wrap(l - q.facing));
 
     // 1. passender Anfang: gleiche Tempoklasse, gleiche Laufrichtung zum Körper (GF: strikt)
-    let fits = |m: &MoveAnim, tol: f32| m.cin == cin && (cin == 0 || wrap(m.in_ang - mv_rel).abs() < tol);
+    // Abbremsen höchstens eine Tempostufe je Bewegung (aus dem Sprint nicht in 0,25 s zum Stand –
+    // das schafft kein Mensch, der Körper würde unter der Pose weiterrutschen)
+    let min_out = if cin >= 2 { cin - 1 } else { 0 };
+    let fits = |m: &MoveAnim, tol: f32| m.cin == cin && m.cout >= min_out && (cin == 0 || wrap(m.in_ang - mv_rel).abs() < tol);
     let mut cands: Vec<&MoveAnim> = ms.iter().filter(|m| fits(m, 0.42)).collect();
     if cands.is_empty() {
         cands = ms.iter().filter(|m| fits(m, 1.0)).collect();
@@ -135,7 +138,7 @@ pub fn select(q: &Query) -> Option<(u16, f32)> {
         // nach Stößen o. Ä.: nächstliegender Anfang
         let best = ms
             .iter()
-            .filter(|m| m.cin == cin)
+            .filter(|m| m.cin == cin && m.cout >= min_out)
             .min_by(|a, b| wrap(a.in_ang - mv_rel).abs().partial_cmp(&wrap(b.in_ang - mv_rel).abs()).unwrap());
         cands = best.into_iter().collect();
     }
@@ -219,7 +222,7 @@ pub fn step(l: &mut Loco, vel: Vec2, want: Vec2, top: f32, dt: f32) -> (Vec2, f3
     let t_now = l.t.min(dur);
     let (a0, a1) = ((t_now - 0.02).max(0.0), (t_now + 0.02).min(dur));
     let anim_speed = if a1 > a0 { ((info.root(a1) - info.root(a0)) / (a1 - a0)).length() } else { 0.0 };
-    let rate = if anim_speed > 1.5 { (vel.length() / anim_speed).clamp(0.7, 1.15) } else { 1.0 };
+    let rate = if anim_speed > 1.5 { (vel.length() / anim_speed).clamp(0.35, 1.15) } else { 1.0 };
     l.t += dt * rate;
     let t = l.t.min(dur);
     let fb = (t / dur).clamp(0.0, 1.0);
@@ -244,6 +247,15 @@ pub fn step(l: &mut Loco, vel: Vec2, want: Vec2, top: f32, dt: f32) -> (Vec2, f3
     let dturn = rel_now - l.applied;
     l.applied = rel_now;
     (vel + dv, dturn)
+}
+
+/// Tempo, das die Bewegung gerade vorgibt (Laufweg der Wurzel)
+pub fn anim_speed(l: &Loco) -> f32 {
+    let info = anims::get(l.id);
+    let dur = info.dur.max(0.05);
+    let t = l.t.min(dur);
+    let (a0, a1) = ((t - 0.02).max(0.0), (t + 0.02).min(dur));
+    if a1 > a0 { ((info.root(a1) - info.root(a0)) / (a1 - a0)).length() } else { 0.0 }
 }
 
 pub fn done(l: &Loco) -> bool {

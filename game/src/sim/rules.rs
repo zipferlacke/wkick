@@ -1017,8 +1017,10 @@ impl Match {
                 continue;
             }
             if d > 0.3 {
-                p.want_vel = (target - p.pos).normalize() * (d * 1.5).min(7.5);
-                p.sprint = d > 6.0;
+                // zum Anstoß zurück: traben, nicht sprinten
+                let vmax = if kind == SetPieceKind::KickOff { 4.2 } else { 7.5 };
+                p.want_vel = (target - p.pos).normalize() * (d * 1.5).min(vmax);
+                p.sprint = d > 6.0 && kind != SetPieceKind::KickOff;
                 if Some(i) == taker || d > 2.0 {
                     all_ready = false;
                 }
@@ -1070,7 +1072,7 @@ impl Match {
         let tk_target = self.setpiece_target(tk);
         let mut tk_d = self.players[tk].pos.distance(tk_target);
         // Schütze läuft zum Ball (Notlösung nur, falls er nach 12 s immer noch nicht da ist)
-        if nt > 12.0 && tk_d > 0.8 {
+        if nt > if kind == SetPieceKind::KickOff { 25.0 } else { 12.0 } && tk_d > 0.8 {
             self.players[tk].pos = tk_target;
             self.players[tk].vel = Vec2::ZERO;
             tk_d = 0.0;
@@ -1085,7 +1087,12 @@ impl Match {
         }
         // laufender Wechsel: weiter erst, wenn der Neue auf dem Platz ist (höchstens 25 s)
         let subs_busy = self.players.iter().any(|p| p.leaving || p.entering) && nt < 25.0;
-        let ready = ((all_ready && nt > 1.0) || nt > 3.0) && tk_d < 0.8 && !subs_busy;
+        // Anstoß erst, wenn alle in ihrer Hälfte stehen (höchstens 25 s)
+        let ready = if kind == SetPieceKind::KickOff {
+            (all_ready && nt > 1.0 || nt > 25.0) && tk_d < 0.8 && !subs_busy
+        } else {
+            ((all_ready && nt > 1.0) || nt > 3.0) && tk_d < 0.8 && !subs_busy
+        };
         let callers: Vec<usize> = self.controllers.iter().enumerate().filter(|(_, c)| c.team == team && c.active == Some(tk)).map(|(i, _)| i).collect();
         for ci in callers {
             self.setpiece_call(ci, tk);
