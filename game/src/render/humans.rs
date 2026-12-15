@@ -21,7 +21,8 @@ impl Plugin for HumansPlugin {
             .add_systems(PostUpdate, card_in_hand.after(bevy::transform::TransformSystem::TransformPropagate))
             .add_systems(
                 PostUpdate,
-                arm_pose
+                (gf_pose, arm_pose)
+                    .chain()
                     .after(bevy::app::Animation)
                     .before(bevy::transform::TransformSystem::TransformPropagate),
             )
@@ -157,10 +158,16 @@ pub fn gf_hair_style(s: &str) -> &'static str {
     }
 }
 
+/// Handy in der Hand (eigene Sonderbewegungen)
+#[derive(Component)]
+pub struct PhoneProp;
+
 /// Figur ohne Simulationsspieler (Flitzer, Ordner): Tempo für die Laufanimation
 #[derive(Component, Default)]
 pub struct FreeRunner {
     pub speed: f32,
+    /// Flitzer/Ordner: Rolle in `Match::extras` (Lage aus der GF-Engine)
+    pub role: Option<u8>,
 }
 
 /// Gameplay-Football-Figur: Größe 1,92 m entspricht Maßstab 1 (defaultPlayerHeight)
@@ -285,6 +292,10 @@ pub struct HumanAnim {
     /// Haltung im Stehen (Hände in die Hüften, Arme verschränkt, trinken) und ihr Gewicht
     idle_pose: u8,
     idle_w: f32,
+    /// Gelenke in GF-Reihenfolge (Hips … RightFoot) für die Lage aus der GF-Engine
+    joints: Option<[Entity; 13]>,
+    /// Lauf-Animationen für die GF-Lage abgeschaltet
+    gf_driven: bool,
 }
 
 /// Haltung, wenn einer nur dasteht (Unterbrechung, Standard, nach dem Tor beim Gegner):
@@ -355,14 +366,20 @@ fn on_scene_ready(
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     cur_mats: Query<&MeshMaterial3d<StandardMaterial>>,
+    free_roots: Query<(), With<FreeRunner>>,
+    mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let root = trigger.target();
     let Ok((look, mut anim)) = looks.get_mut(root) else { return };
     let _ = &mut images;
     let mut arms: [Option<Entity>; 6] = [None; 6];
+    let mut joints: [Option<Entity>; 13] = [None; 13];
     for e in children.iter_descendants(root) {
         if let Ok(n) = bone_names.get(e) {
             let n = n.as_str();
+            if let Some(k) = GF_JOINT_NAMES.iter().position(|j| n == *j || n.ends_with(&format!(":{j}")) || n.ends_with(&format!("_{j}"))) {
+                joints[k] = Some(e);
+            }
             let k = if n.ends_with("LeftArm") { Some(0) } else if n.ends_with("RightArm") { Some(1) } else if n.ends_with("LeftForeArm") { Some(2) } else if n.ends_with("RightForeArm") { Some(3) } else if n.ends_with("LeftHand") { Some(4) } else if n.ends_with("RightHand") { Some(5) } else { None };
             if let Some(k) = k {
                 arms[k] = Some(e);
@@ -428,6 +445,108 @@ fn on_scene_ready(
     }
     if let [Some(a), Some(b), Some(c), Some(d), Some(e), Some(f)] = arms {
         anim.arms = Some([a, b, c, d, e, f]);
+        // Flitzer/Ordner: Handy in der rechten Hand (nur bei Selfie/Handy/Foto sichtbar)
+        if free_roots.get(root).is_ok() {
+            let mesh = meshes.add(Cuboid::new(0.075, 0.15, 0.012));
+            let mat = mats.add(StandardMaterial { base_color: Color::srgb(0.04, 0.04, 0.05), perceptual_roughness: 0.3, metallic: 0.2, ..default() });
+            commands.entity(f).with_children(|c| {
+                c.spawn((Mesh3d(mesh), MeshMaterial3d(mat), Transform::from_xyz(0.0, -0.05, 0.03), Visibility::Hidden, PhoneProp));
+            });
+        }
+    }
+    if joints.iter().all(|j| j.is_some()) {
+        anim.joints = Some(joints.map(|j| j.unwrap()));
+    }
+}
+
+/// Knochen des Modells in der Reihenfolge von `gf::animation::JOINT_ORDER`
+/// (body, middle, neck, left_shoulder, left_elbow, right_shoulder, right_elbow, left_thigh,
+/// left_knee, left_ankle, right_thigh, right_knee, right_ankle)
+const GF_JOINT_NAMES: [&str; 13] = [
+    "Hips", "Spine", "Head", "LeftArm", "LeftForeArm", "RightArm", "RightForeArm", "LeftUpLeg", "LeftLeg", "LeftFoot", "RightUpLeg", "RightLeg", "RightFoot",
+];
+
+fn atoi_var(s: &str) -> i32 {
+    s.trim().parse::<f32>().map(|v| v as i32).unwrap_or(0)
+}
+
+/// GF-Koordinaten (z oben, vorn −y) → Modell/Bevy (y oben): Drehung um x um −90°
+fn q_gc() -> Quat {
+    Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)
+}
+
+/// Lage aus der GF-Engine direkt auf die Knochen: keine Animationsclips, kein Überblenden –
+/// genau die Gelenkdrehungen, die die Engine berechnet hat (sim/body.rs).
+fn gf_pose(
+    game: Res<Game>,
+    mut humans: Query<(&HumanLook, &mut HumanAnim), Without<FreeRunner>>,
+    mut free: Query<(&mut HumanAnim, &FreeRunner)>,
+    mut anim_players: Query<&mut AnimationPlayer>,
+    mut tfs: Query<&mut Transform>,
+    mut phones: Query<(&ChildOf, &mut Visibility), With<PhoneProp>>,
+) {
+    let Some(m) = game.view() else { return };
+    let g = q_gc();
+    let gi = g.inverse();
+    // Flitzer/Ordner
+    for (mut ha, fr) in &mut free {
+        let Some(joints) = ha.joints else { continue };
+        let Some(e) = fr.role.and_then(|r| m.extras.iter().find(|e| e.role == r)) else { continue };
+        let Some(pose) = &e.pose else { continue };
+        if !ha.gf_driven {
+            if let Some(pe) = ha.player {
+                if let Ok(mut ap) = anim_players.get_mut(pe) {
+                    ap.stop_all();
+                }
+            }
+            ha.gf_driven = true;
+        }
+        let root_rot = Quat::from_rotation_y(pose.facing + std::f32::consts::FRAC_PI_2);
+        for (k, en) in joints.iter().enumerate() {
+            let Ok(mut tf) = tfs.get_mut(*en) else { continue };
+            let lq = g * pose.joint(k) * gi;
+            if k == 0 {
+                tf.rotation = (root_rot.inverse() * lq).normalize();
+                tf.translation = Vec3::new(0.0, 0.96, 0.0);
+            } else {
+                tf.rotation = lq.normalize();
+            }
+        }
+        // Handy zeigen, solange eine der eigenen Handy-Bewegungen läuft
+        let anims = crate::gf::anims();
+        let holding = (pose.anim as usize) < anims.animations.len() && atoi_var(anims.anim(pose.anim as usize).variable("specialvar1")) >= 10;
+        if let Some(arms) = ha.arms {
+            for (parent, mut v) in &mut phones {
+                if parent.parent() == arms[5] {
+                    *v = if holding { Visibility::Inherited } else { Visibility::Hidden };
+                }
+            }
+        }
+    }
+    for (look, mut ha) in &mut humans {
+        let Some(joints) = ha.joints else { continue };
+        let Some(p) = m.person(look.idx) else { continue };
+        let Some(pose) = &p.pose else { continue };
+        if !ha.gf_driven {
+            if let Some(pe) = ha.player {
+                if let Ok(mut ap) = anim_players.get_mut(pe) {
+                    ap.stop_all();
+                }
+            }
+            ha.gf_driven = true;
+        }
+        // Wurzel der Figur: Drehung um die Hochachse um facing, Modell zusätzlich um 90° (schaut nach +Z)
+        let root_rot = Quat::from_rotation_y(p.facing + std::f32::consts::FRAC_PI_2);
+        for (k, e) in joints.iter().enumerate() {
+            let Ok(mut tf) = tfs.get_mut(*e) else { continue };
+            let lq = g * pose.joint(k) * gi;
+            if k == 0 {
+                tf.rotation = (root_rot.inverse() * lq).normalize();
+                tf.translation = Vec3::new(0.0, 0.96, 0.0);
+            } else {
+                tf.rotation = lq.normalize();
+            }
+        }
     }
 }
 
@@ -460,10 +579,11 @@ pub fn arm_pose(
         let Some(arms) = ha.arms else { continue };
         let i = look.idx;
         let throwing = m.throw_anim.filter(|t| t.0 == i).map(|t| 1.0 - t.1 / 0.45);
-        let mut pose = if Some(i) == thrower { 1 } else if throwing.is_some() { 3 } else if Some(i) == holder { 2 } else { 0 };
+        let posed = ha.gf_driven;
+        let mut pose = if Some(i) == thrower { 1 } else if throwing.is_some() { 3 } else if Some(i) == holder && !posed { 2 } else { 0 };
         // Haltungen im Stehen weich ein- und ausblenden
         let mut w = 1.0;
-        if pose == 0 {
+        if pose == 0 && !posed {
             let want = idle_pose_for(m, i);
             if want != 0 && (ha.idle_pose == want || ha.idle_w <= 0.0) {
                 ha.idle_pose = want;
@@ -481,7 +601,7 @@ pub fn arm_pose(
         }
         let Some(p) = m.players.get(i).filter(|_| pose != 0) else {
             // Haltung vorbei: Arme zurück in die gespeicherte Lage
-            if let Some(saved) = ha.arm_saved.take() {
+            if let Some(saved) = ha.arm_saved.take().filter(|_| !posed) {
                 for k in 0..4 {
                     if let Ok(mut t) = tfs.get_mut(arms[k]) {
                         t.rotation = saved[k];
@@ -602,6 +722,9 @@ fn animate_humans(
     let dt = time.delta_secs().min(0.1);
     for (look, mut ha, free) in &mut humans {
         let Some(pe) = ha.player else { continue };
+        if ha.gf_driven {
+            continue;
+        }
         let Ok(mut ap) = anim_players.get_mut(pe) else { continue };
         if let Some(fr) = free {
             free_locomotion(&model, &mut ap, fr.speed);
@@ -609,6 +732,9 @@ fn animate_humans(
         }
         let Some(m) = view else { continue };
         let Some(p) = m.person(look.idx) else { continue };
+        if ha.gf_driven || p.pose.is_some() {
+            continue;
+        }
         let speed = p.vel.length();
 
         // Bewegung aus der Datenbank: Zeit kommt aus der Simulation (Ballkontakt im Trefferbild).
@@ -634,7 +760,7 @@ fn animate_humans(
             .act
             .and_then(|a| from_db(a.id, a.t))
             .or_else(|| quick_kick.and_then(|(id, t)| from_db(id, t)))
-            .or_else(|| if kick_oneshot { None } else { p.loco.and_then(|l| from_db(l.id, l.t)) });
+            .filter(|_| !kick_oneshot);
         // Clip in einen der zwei Plätze legen: dort, wo er schon liegt, sonst in den freien
         let act_node = match want {
             None => None,
@@ -907,9 +1033,15 @@ fn card_in_hand(
     let Some(m) = game.view() else { return };
     let Some(cs) = m.card_show.as_ref() else { return };
     let Some(r) = m.officials.first() else { return };
-    let Some(a) = r.act else { return };
-    let dur = crate::sim::anims::get(a.id).dur;
-    if a.t < 0.3 || a.t > dur - 0.15 {
+    // GF-Kartenbewegung (Sonderbewegung 3): Karte zwischen dem ersten Fünftel und kurz vor Ende
+    let Some(pose) = r.pose.as_ref() else { return };
+    let anims = crate::gf::anims();
+    let Some(a) = anims.animations.get(pose.anim as usize) else { return };
+    if atoi_var(a.variable("specialvar1")) != 3 {
+        return;
+    }
+    let fc = a.frame_count();
+    if pose.frame < fc / 5 || pose.frame > fc - 15 {
         return;
     }
     for (look, ha) in &humans {

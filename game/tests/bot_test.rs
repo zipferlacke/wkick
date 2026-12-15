@@ -197,6 +197,7 @@ fn play(keyboard: bool, seed: u64) -> (TeamStats, TeamStats, [u8; 2], f32, u32) 
         if matches!(m.phase, Phase::SetPiece { .. }) {
             sp_t += DT;
             if sp_t > 20.0 {
+                println!("Standard hängt: {:?}, gezielt {}, fehlen {:?}", m.phase, m.sp_aimed, m.setpiece_unready());
                 sp_long += 1;
                 sp_t = 0.0;
             }

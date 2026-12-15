@@ -3,8 +3,8 @@
 pub mod act;
 pub mod ai;
 pub mod anims;
-pub mod loco;
 pub mod ball;
+pub mod body;
 pub mod control;
 pub mod env;
 pub mod extras;
@@ -194,6 +194,8 @@ pub struct Match {
     pub ball_path: Vec<Vec3>,
     /// Gameplay-Football-KI: Ballbesitz, Formation, Deckung
     pub gf: gf::GfState,
+    /// GF-Figuren (Bewegungsengine) aller Spieler und Offiziellen
+    pub body: body::Bodies,
     /// Schiedsrichter und Linienrichter (Darstellungs-Index ab officials::OFFICIAL_BASE)
     pub officials: Vec<Player>,
     pub card_show: Option<officials::CardShow>,
@@ -232,6 +234,8 @@ pub struct Match {
     pub director: Option<Box<scenes::Director>>,
     /// Abstoß: angesagte Seite für den langen Ball (−1/+1, 0 = keine)
     pub gk_side: f32,
+    /// Rückweg nach dem Tor: Jubeltraube (Spieler, Versatz zur Mitte), Ziel der Traube, Zeit
+    pub traube: Option<(Vec<(usize, Vec2)>, Vec2, f32)>,
     /// Flitzer/Ordner auf dem Platz (extras.rs)
     pub extras: Vec<extras::Extra>,
     /// Standard: vom Menschen gerufener Mitspieler und sein Ziel
@@ -324,6 +328,7 @@ impl Match {
             pending_subs: vec![],
             ball_path: vec![],
             gf: gf::GfState::default(),
+            body: body::Bodies::default(),
             officials: vec![],
             card_show: None,
             officials_rng: Rng::new(4711),
@@ -348,6 +353,7 @@ impl Match {
             hold_kind: None,
             extras: Vec::new(),
             gk_side: 0.0,
+            traube: None,
             director: None,
             sp_call: None,
             skip_votes: 0,
@@ -549,6 +555,8 @@ impl Match {
             if self.hold <= 0.0 && self.hold_kind.is_some() {
                 self.end_interruption(false);
             }
+            self.bodies_step(dt);
+            self.clear_looks();
             return;
         }
         self.tick += 1;
@@ -598,9 +606,19 @@ impl Match {
             }
             Phase::FullTime => {}
         }
+        self.bodies_step(dt);
+        self.clear_looks();
         let ctl_team = self.possession_team();
         if let Some(t) = ctl_team {
             self.teams[t as usize].stats.possession_ticks += 1;
+        }
+    }
+
+    /// Blickwunsch gilt ein Bild (die Figur hat ihn übernommen)
+    fn clear_looks(&mut self) {
+        for p in self.players.iter_mut().chain(self.officials.iter_mut()) {
+            p.look = None;
+            p.no_fidget = false;
         }
     }
 
@@ -681,74 +699,9 @@ impl Match {
         (pt.x - goal.x).abs() < BOX_L && pt.y.abs() < BOX_HALF_W && pt.x.signum() == goal.x.signum()
     }
 
-    /// Torjubel: Schütze sprintet zur Eckfahne und jubelt (GF-Jubel), Mitspieler laufen zu ihm,
-    /// die Gegner bleiben enttäuscht stehen. Alles über echte Laufbewegungen – kein Rutschen.
-    fn celebrate_step(&mut self, dt: f32, team: u8, t: f32) {
-        let scorer = self.ball.last_touch.filter(|&s| self.players[s].team == team && self.players[s].on_pitch);
-        let corner_of = |p: Vec2| Vec2::new(p.x.signum() * (HALF_L - 3.0), p.y.signum().max(-1.0) * (HALF_W - 3.0));
-        let sc_pos = scorer.map(|s| self.players[s].pos);
-        let target = sc_pos.map(corner_of);
-        for i in self.all_on_pitch() {
-            let busy = self.players[i].act.is_some();
-            let cele = self.players[i].cele;
-            let p = &mut self.players[i];
-            p.sprint = false;
-            if p.team == team {
-                let goal_to = if Some(i) == scorer { target.unwrap_or(p.pos) } else { sc_pos.unwrap_or(p.pos) };
-                let d = goal_to - p.pos;
-                let near = if Some(i) == scorer { 8.0 } else { 3.0 };
-                if cele == 0 && !busy && d.length() > near && t < 5.0 {
-                    p.want_vel = d.normalize() * if Some(i) == scorer { 7.5 } else { 6.0 };
-                    p.sprint = true;
-                } else {
-                    p.want_vel = Vec2::ZERO;
-                    if let Some(sp) = sc_pos {
-                        if Some(i) != scorer {
-                            p.look = Some(angle_of(sp - p.pos));
-                        }
-                    }
-                }
-            } else {
-                // Gegner: stehen bleiben, enttäuscht
-                p.want_vel = Vec2::ZERO;
-            }
-        }
-        // Jubel-Bewegungen starten
-        for i in self.all_on_pitch() {
-            let p = &self.players[i];
-            if p.cele > 0 || p.act.is_some() || !matches!(p.state, PState::Normal) {
-                continue;
-            }
-            if p.team == team {
-                let fast = p.vel.length() > 5.0;
-                let near_target = if Some(i) == scorer {
-                    target.map(|c| c.distance(p.pos) < 9.0).unwrap_or(true)
-                } else {
-                    sc_pos.map(|c| c.distance(p.pos) < 3.5).unwrap_or(true)
-                };
-                // Jubelbewegung passend zum Tempo: aus vollem Lauf die mit Abbremsen, sonst erst
-                // auslaufen lassen und im Stand jubeln (sonst rutscht der Körper unter der Pose)
-                let v = p.vel.length();
-                if (near_target || t > 4.0) && (fast || v < 1.2) {
-                    let name = if fast { "celebration/happy_extreme" } else { "celebration/happy_normal" };
-                    self.show_named(i, name);
-                    self.players[i].cele = 1;
-                } else if near_target || t > 4.0 {
-                    self.players[i].want_vel = Vec2::ZERO;
-                }
-            } else if t > 0.6 + (i % 5) as f32 * 0.3 && p.vel.length() < 1.2 && self.rng.chance(0.5) {
-                self.show_named(i, "celebration/sad_normal");
-                self.players[i].cele = 1;
-            } else if t > 2.5 {
-                self.players[i].cele = 1;
-            }
-        }
-        self.show_step(dt);
-        let on = self.all_on_pitch();
-        let Match { players, env, rng, .. } = self;
-        for i in on {
-            let _ = players[i].update(env, dt, 0.0, false, rng);
-        }
+    /// Torjubel wie in GF (ElizaController::_AddCelebration, sim/body.rs): der Schütze sprintet zur
+    /// Ecke, Mitspieler in der Nähe laufen zu ihm, nach 2 s die Jubel- bzw. Enttäuschungsbewegung.
+    fn celebrate_step(&mut self, _dt: f32, _team: u8, _t: f32) {
         let _ = player::resolve_collisions(&mut self.players);
     }
 
@@ -771,6 +724,7 @@ impl Match {
                 self.players[i].cele = 0;
             }
             self.set_piece(SetPieceKind::KickOff, team, Vec2::ZERO);
+            self.start_traube(1 - team);
             return;
         }
         // Spieler sofort in Grundordnung stellen
@@ -786,10 +740,49 @@ impl Match {
             self.players[i].state = PState::Normal;
             self.players[i].cele = 0;
             self.players[i].act = None;
-            self.players[i].loco = None;
             self.players[i].facing = if dir > 0.0 { 0.0 } else { std::f32::consts::PI };
         }
         self.set_piece(SetPieceKind::KickOff, team, Vec2::ZERO);
+    }
+
+    /// Nach dem Tor geht die Jubeltraube erst gemeinsam zurück und schwärmt dann aus
+    fn start_traube(&mut self, scorers: u8) {
+        let mates = self.on_pitch(scorers);
+        if mates.is_empty() {
+            self.traube = None;
+            return;
+        }
+        // größte Ansammlung: um den Spieler mit den meisten Mitspielern im Umkreis von 6 m
+        let center = mates
+            .iter()
+            .max_by_key(|&&i| mates.iter().filter(|&&j| self.players[j].pos.distance(self.players[i].pos) < 6.0).count())
+            .map(|&i| self.players[i].pos)
+            .unwrap();
+        let members: Vec<usize> = mates.into_iter().filter(|&j| self.players[j].pos.distance(center) < 9.0 && !self.players[j].is_gk).collect();
+        if members.len() < 2 {
+            self.traube = None;
+            return;
+        }
+        let c = members.iter().map(|&j| self.players[j].pos).fold(Vec2::ZERO, |a, b| a + b) / members.len() as f32;
+        let goal = members.iter().map(|&j| self.setpiece_target(j)).fold(Vec2::ZERO, |a, b| a + b) / members.len() as f32;
+        let list = members.iter().map(|&j| (j, (self.players[j].pos - c).clamp_length_max(2.2))).collect();
+        self.traube = Some((list, goal, 0.0));
+    }
+
+    /// Ziel und Tempo eines Spielers in der Traube (None = eigener Weg)
+    pub(crate) fn traube_target(&self, i: usize) -> Option<(Vec2, f32)> {
+        let (list, goal, t) = self.traube.as_ref()?;
+        let off = list.iter().find(|(j, _)| *j == i)?.1;
+        let ps: Vec<Vec2> = list.iter().map(|(j, _)| self.players[*j].pos).collect();
+        let c = ps.iter().fold(Vec2::ZERO, |a, b| a + *b) / ps.len() as f32;
+        // ausschwärmen: nahe dem Ziel der Gruppe oder nach einer Weile
+        if c.distance(*goal) < 18.0 || *t > 7.0 {
+            return None;
+        }
+        let dir = (*goal - c).normalize_or_zero();
+        // erst gehen (aus dem Jubel heraus), dann gemeinsam traben
+        let v = if *t < 2.5 { 1.5 } else { 3.6 };
+        Some((c + dir * 3.0 + off, v))
     }
 
     fn start_second_half(&mut self) {
@@ -991,7 +984,6 @@ impl Match {
             p.pos = Vec2::new(-1.2 + waiting * 1.4, -HALF_W - 1.8);
             p.vel = Vec2::ZERO;
             p.facing = std::f32::consts::FRAC_PI_2;
-            p.loco = None;
             p.act = None;
             p.state = PState::Normal;
             for c in &mut self.controllers {

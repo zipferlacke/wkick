@@ -39,7 +39,17 @@ fn press(m: &mut Match, b: usize, secs: f32, aim: Vec2, presses: &mut [u8; N_BTN
     }
     let pad = Pad { mv: Vec2::ZERO, held: 0, presses: *presses, aim };
     m.set_pad(0, pad);
-    for _ in 0..20 { m.step(DT); }
+    // die GF-Bewegung spielt den Ball im Trefferbild (bis ~0,6 s nach dem Loslassen): bis zum Schuss
+    // warten, danach kurz rollen lassen
+    let kicks = |m: &Match| m.events.iter().filter(|e| matches!(e, wkick::sim::events::GameEvent::Kick { .. })).count();
+    let k0 = kicks(m);
+    for _ in 0..90 {
+        m.step(DT);
+        if kicks(m) > k0 {
+            break;
+        }
+    }
+    for _ in 0..3 { m.step(DT); }
 }
 
 #[test]

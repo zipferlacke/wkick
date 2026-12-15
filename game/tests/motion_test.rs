@@ -1,5 +1,5 @@
-//! Plausibilität der Bewegungen (wie GF): Was man sieht, muss zu dem passen, wie sich der
-//! Spieler bewegt – kein Rutschen in einer Pose, kein Laufen ohne Laufbewegung.
+//! Plausibilität der Bewegungen (GF-Engine): jeder Spieler hat eine GF-Figur, der Standfuß rutscht
+//! nicht über den Rasen, niemand kippt beim Laufen/Stehen weg, keine Sprünge.
 use wkick::sim::scenes::{check_step, MotionStats};
 use wkick::sim::*;
 
@@ -16,14 +16,15 @@ fn players_move_like_their_animation() {
         before = m.players.iter().map(|p| p.pos).collect();
     }
     println!(
-        "Bewegung: {} Proben, ohne Animation {:.2}%, Tempo daneben {:.2}%, Richtung daneben {:.2}%, Sprünge {}",
+        "Bewegung: {} Proben, ohne Figur {:.2}%, rutscht {:.2}%, kippt {:.2}%, Sprünge {}",
         st.samples,
         st.rate(st.unanimated) * 100.0,
         st.rate(st.speed_slip) * 100.0,
         st.rate(st.dir_slip) * 100.0,
         st.teleports
     );
-    assert!(st.rate(st.unanimated) < 0.005, "Spieler bewegen sich ohne Laufbewegung");
-    assert!(st.rate(st.speed_slip) < 0.03, "Tempo passt nicht zur Animation (Rutschen)");
-    assert!(st.rate(st.dir_slip) < 0.03, "Richtung passt nicht zur Animation (seitlich Rutschen)");
+    assert_eq!(st.unanimated, 0, "Spieler ohne GF-Figur");
+    assert!(st.rate(st.speed_slip) < 0.03, "Körper rutscht unter der Bewegung");
+    assert!(st.rate(st.dir_slip) < 0.002, "Oberkörper kippt weg");
+    assert_eq!(st.teleports, 0, "Sprünge");
 }

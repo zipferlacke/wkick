@@ -72,20 +72,26 @@ fn throw_in_can_be_turned_with_keys_and_reaches_mate() {
     let tk = t.taker();
     t.wait_ready();
     assert_eq!(t.m.controllers[0].active, Some(tk), "Mensch steuert den Einwerfer");
-    let f0 = t.m.players[tk].facing;
+    // Zielrichtung (der Körper dreht mit GF-Drehbewegungen hinterher)
+    let f0 = t.m.aim_angle(tk);
     // nach links drehen (A gedrückt halten) – relativ zur Blickrichtung
     t.run(0.5, Vec2::new(-1.0, 0.0));
-    let f1 = t.m.players[tk].facing;
+    let f1 = t.m.aim_angle(tk);
     println!("Einwurf: Blick vorher {f0:.2}, nach links {f1:.2}");
     assert!(f1 - f0 > 0.3, "A dreht den Einwerfer nach links (gegen den Uhrzeigersinn)");
     // lange halten: höchstens 80° neben der Senkrechten, nie aus dem Feld heraus
     t.run(1.0, Vec2::new(-1.0, 0.0));
-    let f2 = t.m.players[tk].facing;
+    let f2 = t.m.aim_angle(tk);
     let inward = ang(Vec2::new(0.0, -1.0));
     assert!((f2 - inward).abs() < 1.45, "Einwurf bleibt ins Feld gerichtet ({f2:.2})");
     // zurück nach rechts (D)
     t.run(0.2, Vec2::new(1.0, 0.0));
-    let f1 = t.m.players[tk].facing;
+    let f1 = t.m.aim_angle(tk);
+    // Körper folgt der Zielrichtung
+    t.run(0.8, Vec2::ZERO);
+    let body = t.m.players[tk].facing;
+    println!("Einwurf: Ziel {f1:.2}, Körper {body:.2}");
+    assert!(wkick::sim::util::wrap_angle(body - f1).abs() < 0.5, "Körper dreht zum Ziel");
     assert!(f1 < f2 - 0.2, "D dreht nach rechts");
     // Mitspieler 9 m entfernt in Wurfrichtung platzieren und kurz einwerfen
     let dir = Vec2::new(f1.cos(), f1.sin());

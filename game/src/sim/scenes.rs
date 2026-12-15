@@ -200,7 +200,6 @@ fn place_rest_far(m: &mut Match, keep: &[usize]) {
         p.vel = glam::Vec2::ZERO;
         p.state = PState::Normal;
         p.act = None;
-        p.loco = None;
     }
 }
 
@@ -281,7 +280,7 @@ impl Director {
                 let defs: Vec<usize> = (1..5).filter_map(|k| m.teams[1].lineup[k]).collect();
                 // Abwehr aufgerückt/zu weit außen: Angriff in Überzahl durch die Mitte
                 let spots = if self.scene == "attack_save" {
-                    [Vec2::new(gx - dir * 16.0, -13.0), Vec2::new(gx - dir * 22.0, 14.0), Vec2::new(gx - dir * 12.0, 17.0), Vec2::new(gx - dir * 10.0, -18.0)]
+                    [Vec2::new(gx - dir * 16.0, -15.0), Vec2::new(gx - dir * 27.0, 22.0), Vec2::new(gx - dir * 12.0, 21.0), Vec2::new(gx - dir * 10.0, -18.0)]
                 } else {
                     [Vec2::new(gx - dir * 37.0, -9.0), Vec2::new(gx - dir * 39.0, 7.0), Vec2::new(gx - dir * 14.0, -27.0), Vec2::new(gx - dir * 12.0, 28.0)]
                 };
@@ -430,7 +429,8 @@ impl Director {
                         // Dribbling Richtung Strafraum
                         let to = Vec2::new(gx - dir * 19.0, -3.0) - me;
                         out.push((0, self.pad(0, to.normalize_or_zero(), 0)));
-                        if self.stage_t > 1.0 || to.length() < 1.5 {
+                        // Pass früh genug: die GF-Passbewegung braucht bis zum Trefferbild ~0,4 s
+                        if self.stage_t > 0.6 || to.length() < 1.5 {
                             self.next("Pass zum Mitspieler");
                         }
                     }
@@ -461,9 +461,9 @@ impl Director {
                         let to_goal = (Vec2::new(gx, 0.0) - me).normalize_or_zero();
                         let lateral = Vec2::new(-to_goal.y, to_goal.x);
                         let far = if me.y * lateral.y > 0.0 { -1.0 } else { 1.0 };
-                        let aim = if self.scene == "attack_goal" { lateral * far * 0.95 } else { Vec2::ZERO };
+                        let aim = if self.scene == "attack_goal" { lateral * far * 0.3 } else { Vec2::ZERO };
                         let _ = GOAL_HALF_W;
-                        let hold = if self.scene == "attack_goal" { 0.25 } else { 0.22 };
+                        let hold = if self.scene == "attack_goal" { 0.4 } else { 0.22 };
                         if self.stage_t < 0.02 {
                             self.press(0, B_SHOOT);
                         }
@@ -521,9 +521,9 @@ impl Director {
                             // erst den Ball im Lauf mitnehmen; Verteidiger dreht sich um und läuft hinterher
                             let tb = m.ball.xy() + m.ball.vel.truncate() * 0.35 - op;
                             out.push((1, self.pad(1, tb.normalize_or_zero(), 1 << B_SPRINT)));
-                            out.push((0, self.pad(0, chase * 0.8, 0)));
+                            out.push((0, self.pad(0, chase, 1 << B_SPRINT)));
                         }
-                        let close = m.ball.owner == Some(o) && (m.ball.xy() - dp).length() < 2.3;
+                        let close = m.ball.owner == Some(o) && (m.ball.xy() - dp).length() < 3.2;
                         if close {
                             self.press(0, B_SHOOT);
                             out.pop();
@@ -582,17 +582,18 @@ impl Director {
 
 // --------------------------------------------------------------------------- Plausibilität
 
-use super::anims;
-use super::player::ActKind;
+use crate::gf::animation::BodyPart;
+use crate::gf::defines::FunctionType;
 
+/// Plausibilität der GF-Figuren: was man sieht, muss zur Bewegung passen.
 #[derive(Default, Debug)]
 pub struct MotionStats {
     pub samples: u64,
-    /// bewegt sich (> 0,5 m/s), aber weder Bewegung noch Laufen aus der Datenbank
+    /// Spieler auf dem Platz ohne GF-Figur
     pub unanimated: u64,
-    /// Tempo weicht stark vom Tempo der Animation ab (> 2 m/s)
+    /// Körper bewegt sich deutlich anders als die Animation (Füße rutschen)
     pub speed_slip: u64,
-    /// Bewegungsrichtung passt nicht zur Animation (> 50° bei > 2 m/s)
+    /// Oberkörper kippt im normalen Laufen/Stehen weg (> 50° aus der Senkrechten)
     pub dir_slip: u64,
     /// Sprung der Position in einem Schritt (Teleport, > 0,4 m)
     pub teleports: u64,
@@ -604,24 +605,13 @@ impl MotionStats {
     }
 }
 
-/// Erwartete Bewegung laut Animation (Welt): Geschwindigkeit des Laufwegs bei t
-fn anim_vel(id: u16, t: f32, base_facing: f32, smuggle: f32) -> glam::Vec2 {
-    let info = anims::get(id);
-    let dur = info.dur.max(0.05);
-    let t = t.min(dur);
-    let h = 0.02;
-    let (t0, t1) = ((t - h).max(0.0), (t + h).min(dur));
-    let v = if t1 > t0 { (info.root(t1) - info.root(t0)) / (t1 - t0) } else { glam::Vec2::ZERO };
-    anims::rotate(v, base_facing + smuggle * (t / dur))
+fn gv(v: crate::gf::math::Vector3) -> glam::Vec3 {
+    glam::Vec3::new(v.c[0], v.c[1], v.c[2])
 }
 
 pub fn check_step(m: &Match, before: &[glam::Vec2], st: &mut MotionStats) {
     for i in m.all_on_pitch() {
         let p = &m.players[i];
-        // Grätsche/Hechtsprung haben eigene Physik; alles andere muss zur Darstellung passen
-        if matches!(p.state, PState::Slide { .. } | PState::Dive { .. }) {
-            continue;
-        }
         st.samples += 1;
         if let Some(b) = before.get(i) {
             if b.distance(p.pos) > 0.4 {
@@ -631,47 +621,33 @@ pub fn check_step(m: &Match, before: &[glam::Vec2], st: &mut MotionStats) {
                 }
             }
         }
-        let speed = p.vel.length();
-        let expect = if let Some(a) = p.act {
-            if matches!(a.kind, ActKind::Show) || a.driven {
-                Some(anim_vel(a.id, a.t, a.base_facing, 0.0))
-            } else {
-                None
-            }
-        } else {
-            p.loco.map(|l| anim_vel(l.id, l.t, l.base_facing, l.smuggle))
-        };
-        // liegt am Boden ohne Bewegung: darf nicht weiterrutschen
-        let expect = if expect.is_none() && matches!(p.state, PState::Fallen { .. }) { Some(glam::Vec2::ZERO) } else { expect };
-        // Schlendern: eigene Geh-Aufnahme, Tempo passt bis gut 2 m/s
-        if expect.is_none() && p.strolling {
-            if speed > 2.4 {
-                st.speed_slip += 1;
-            }
+        let Some(h) = m.body.body(i) else {
+            st.unanimated += 1;
             continue;
-        }
-        match expect {
-            None => {
-                if speed > 0.5 {
-                    st.unanimated += 1;
-                }
+        };
+        // Körper bewegt sich anders als die Bewegung selbst (Laufweg der Animation): Füße rutschen.
+        // GF erlaubt Abweichungen (Sprint aufs eigene Tempo gestreckt, Beine passen sich an) –
+        // gezählt wird nur deutlich Sichtbares.
+        let am = gv(h.spatial.anim_movement).truncate();
+        let pm = gv(h.spatial.physics_movement).truncate();
+        let tol = 1.5 + am.length().max(pm.length()) * 0.15;
+        if (am - pm).length() > tol {
+            st.speed_slip += 1;
+            if std::env::var("MOTION_LOG").is_ok() {
+                println!("rutscht: Spieler {i} Körper {:.1} Bewegung {:.1} m/s, {}", pm.length(), am.length(), h.current_anim_name());
             }
-            Some(e) => {
-                let el = e.length();
-                // GF: Sprint wird aufs eigene Höchsttempo gestreckt, langsamer bis 1,6 m/s
-                let el_hi = if el > 6.0 { el + 3.0 } else { el + 0.6 };
-                if speed > el_hi + 1.4 || speed < el - 2.0 {
-                    st.speed_slip += 1;
-                    if std::env::var("MOTION_LOG").is_ok() {
-                        let nm = p.act.map(|a| format!("act {} t{:.2}", anims::get(a.id).name, a.t)).or(p.loco.map(|l| format!("loco {} t{:.2}", anims::get(l.id).name, l.t))).unwrap_or_default();
-                        println!("Tempo: Spieler {i} v {speed:.2} erwartet {el:.2} want {:.2} pos {:.1},{:.1} Phase {} hold {:.1} {:?} {nm} leaving {}", p.want_vel.length(), p.pos.x, p.pos.y, m.phase.code(), m.hold, p.state, p.leaving);
-                    }
-                }
-                if speed > 2.0 && el > 1.0 && e.normalize().dot(p.vel.normalize()) < 0.64 {
-                    st.dir_slip += 1;
+        }
+        let ft = h.current_function_type();
+        if matches!(ft, FunctionType::Movement | FunctionType::BallControl) && matches!(p.state, PState::Normal) && !h.current_anim_name().contains("special") {
+            let body = gv(h.skel.derived_position(BodyPart::Body));
+            let neck = gv(h.skel.derived_position(BodyPart::Neck));
+            let up = (neck - body).normalize_or_zero();
+            if up.z < 50f32.to_radians().cos() {
+                st.dir_slip += 1;
+                if std::env::var("MOTION_LOG").is_ok() {
+                    println!("kippt: Spieler {i} {:.0}°, {}", up.z.acos().to_degrees(), h.current_anim_name());
                 }
             }
         }
     }
 }
-

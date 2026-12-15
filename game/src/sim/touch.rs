@@ -185,6 +185,9 @@ impl Match {
             if self.in_act(i) {
                 continue;
             }
+            if self.gf_handles_touch(i) {
+                continue;
+            }
             let p = &self.players[i];
             // Ballführender mit vorgemerkter Aktion: sofort ausführen, nicht auf den nächsten Kontakt warten
             let owner_act = self.ball.owner == Some(i) && p.pending.is_some();
@@ -261,7 +264,7 @@ impl Match {
         self.contact(winner);
     }
 
-    fn contact(&mut self, i: usize) {
+    pub(crate) fn contact(&mut self, i: usize) {
         let bp = self.ball.pos;
         if self.check_offside_touch(i) {
             return;
@@ -330,7 +333,35 @@ impl Match {
         }
     }
 
+    /// Die GF-Figur führt den nächsten Ballkontakt selbst aus (Trefferbild ihrer Bewegung): eine
+    /// vorgemerkte Aktion, eine laufende Ballbewegung, das Dribbeln des Ballführenden und die
+    /// Annahme des angespielten Spielers. Kommt die Figur nicht zum Zug (keine Bewegung passt),
+    /// greifen nach kurzer Zeit wieder die normalen Ballkontakte.
+    fn gf_handles_touch(&self, i: usize) -> bool {
+        let p = &self.players[i];
+        if p.pose.is_none() || !matches!(p.state, PState::Normal | PState::Kicking { .. }) {
+            return false;
+        }
+        if self.body.touch_pending(i) {
+            return true;
+        }
+        let since = self.body.time_ms - self.body.gf_touch_ms.get(i).copied().unwrap_or(-100_000);
+        if let Some((_, ttl)) = p.pending {
+            return ttl > 0.3;
+        }
+        let owner = self.ball.owner == Some(i);
+        if owner && since < 900 {
+            return true;
+        }
+        // angespielter Spieler: Annahme über die Figur, solange der Ball nicht durch die Beine geht
+        if self.gf.designated == Some(i) && !owner && self.ball.vel.truncate().length() >= 2.0 {
+            return p.pos.distance(self.ball.xy()) > 0.35;
+        }
+        false
+    }
+
     pub fn touch_by(&mut self, i: usize) {
+        self.body_note_touch(i);
         let team = self.players[i].team;
         self.ball.last_touch = Some(i);
         self.ball.last_touch_team = team;
@@ -467,12 +498,16 @@ impl Match {
 
     /// Schuss/Pass ausführen, wenn der Ball in Reichweite ist – sonst vormerken.
     pub fn act(&mut self, i: usize, req: KickReq) {
-        // läuft schon eine Schussbewegung: nichts Neues
-        if matches!(self.players[i].act, Some(super::player::Act { kind: super::player::ActKind::Kick(_), .. })) {
+        // Schussbewegung der GF-Figur läuft schon: nichts Neues
+        if self.body.touch_pending(i) && self.players[i].pending.is_some() {
             return;
         }
-        // passende Bewegung aus der Datenbank: Kontakt im Trefferbild
-        if self.start_kick_act(i, req) {
+        // GF-Figur: Pass/Schuss vormerken – die Figur wählt eine Bewegung, deren Trefferbild den
+        // Ball trifft, und führt den Kontakt dort aus (sim/body.rs). Nur wenn der Ball gerade
+        // nicht zu erreichen ist, entscheidet die Zeit (Rückfall in touches()).
+        let open_play = matches!(self.phase, super::Phase::Play) && req.kind != KickKind::Throw;
+        if self.players[i].pose.is_some() && !self.ball.held && open_play {
+            self.players[i].pending = Some((req, 0.9));
             return;
         }
         let p = &self.players[i];

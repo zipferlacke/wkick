@@ -482,14 +482,17 @@ fn streaker(
             commands.entity(ent).despawn();
             continue;
         };
-        tf.translation = w(e.pos.x, e.pos.y, e.z);
-        tf.rotation = Quat::from_rotation_y(e.facing);
+        // GF-Figur: Blickrichtung und Auf und Ab des Körpers aus der Engine
+        let (facing, bob) = e.pose.as_ref().map(|p| (p.facing, p.root_pos().z)).unwrap_or((e.facing, 0.0));
+        tf.translation = w(e.pos.x, e.pos.y, e.z + bob);
+        tf.rotation = Quat::from_rotation_y(facing);
         let vis = !e.gone && !crate::sim::extras::in_tunnel(e.pos);
         commands.entity(ent).insert(if vis { Visibility::Inherited } else { Visibility::Hidden });
         let sp = e.vel.length();
         for c in children.iter_descendants(ent) {
             if let Ok(mut fr) = runners.get_mut(c) {
                 fr.speed = sp;
+                fr.role = Some(s.role);
             }
         }
     }

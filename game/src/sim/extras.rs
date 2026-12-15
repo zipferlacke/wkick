@@ -34,6 +34,14 @@ pub struct Extra {
     pub mode: u8,
     /// Wegpunkte (Abführen/Zurückgehen)
     pub wp: Vec<Vec2>,
+    /// Körperlage aus der GF-Engine (sim/body.rs)
+    pub pose: Option<Box<super::body::GfPose>>,
+    /// eigene Sonderbewegung (10 Selfie, 11 aufs Handy schauen, 12 Foto) und Restzeit, Pause danach
+    pub special: u8,
+    pub special_t: f32,
+    pub special_cd: f32,
+    /// Abführen: links (+1) oder rechts (−1) vom Flitzer
+    pub escort_side: f32,
 }
 
 /// Abschnitte. Flitzer: Stufen herunter, Brüstung hoch, herunterspringen, zur Bande, Feld,
@@ -134,6 +142,11 @@ impl Match {
                 post_face: f,
                 mode: O_POST,
                 wp: vec![],
+                pose: None,
+                special: 0,
+                special_t: 0.0,
+                special_cd: 20.0 + k as f32 * 7.3,
+                escort_side: 1.0,
             });
         }
     }
@@ -164,6 +177,11 @@ impl Match {
             post_face: 0.0,
             mode: S_STEPS,
             wp: vec![],
+            pose: None,
+            special: 0,
+            special_t: 0.0,
+            special_cd: 0.0,
+            escort_side: 1.0,
         });
         // die beiden nächsten Ordner auf dieser Seite werden aufmerksam
         let mut near: Vec<usize> = (0..self.extras.len()).filter(|&i| self.extras[i].role > 0 && self.extras[i].post.y * side > HALF_W).collect();
@@ -189,6 +207,13 @@ impl Match {
         let mut caught_now = false;
         for e in self.extras.iter_mut() {
             e.t += dt;
+            e.special_cd = (e.special_cd - dt).max(0.0);
+            if e.special_t > 0.0 {
+                e.special_t -= dt;
+                if e.special_t <= 0.0 {
+                    e.special = 0;
+                }
+            }
             let mut want = Vec2::ZERO;
             let mut look: Option<f32> = None;
             let mut z_set: Option<f32> = None;
@@ -267,6 +292,18 @@ impl Match {
                         // wird mit der Zeit müde
                         want = dir * RUN * (1.12 - (e.t / 12.0).min(0.32));
                         z_set = Some(0.0);
+                        // einmal stehen bleiben und ein Selfie machen, wenn kein Ordner in der Nähe ist
+                        let free = chasers.iter().all(|s| s.distance(e.pos) > 3.5);
+                        if e.special == 0 && e.special_cd <= 0.0 && e.t > 0.4 && free {
+                            // Selfie oder Foto von den Fans (abwechselnd nach Lage auf dem Platz)
+                            e.special = if e.pos.x > 0.0 { 10 } else { 12 };
+                            e.special_t = 2.6;
+                            e.special_cd = 1000.0;
+                        }
+                        if e.special == 10 || e.special == 12 {
+                            want = Vec2::ZERO;
+                            look = Some(e.facing);
+                        }
                     }
                 }
                 S_LED => {
@@ -292,6 +329,15 @@ impl Match {
                     let glance = ((e.t * 0.05 + e.role as f32 * 0.37).sin() > 0.93) as i32 as f32 * std::f32::consts::PI;
                     look = Some(e.post_face + sway + glance);
                     z_set = Some(0.0);
+                    // ab und zu aufs Handy schauen
+                    if e.special == 0 && e.special_cd <= 0.0 && d.length() < 0.5 {
+                        e.special = 11;
+                        e.special_t = 3.2;
+                        e.special_cd = 35.0 + (e.role as f32 * 13.7) % 40.0;
+                    }
+                    if e.special == 11 {
+                        look = Some(e.facing);
+                    }
                 }
                 O_ALERT => {
                     if e.t < 0.0 {
@@ -316,7 +362,9 @@ impl Match {
                 O_CHASE => {
                     if let Some((rp, _, rv)) = runner {
                         if caught {
-                            e.mode = O_ESCORT;
+                            // schon gestellt: die beiden Abführenden sind gewählt, die anderen gehen zurück
+                            e.mode = O_BACK;
+                            e.wp.clear();
                         } else {
                             let lead = rp + rv * (e.pos.distance(rp) / STEWARD_RUN).min(0.6);
                             let d = lead - e.pos;
@@ -336,7 +384,7 @@ impl Match {
                         Some((rp, _, rv)) => {
                             // links/rechts neben dem Flitzer, halten ihn an den Armen
                             let fwd = rv.normalize_or(Vec2::X);
-                            let side = Vec2::new(-fwd.y, fwd.x) * if e.role % 2 == 0 { 0.55 } else { -0.55 };
+                            let side = Vec2::new(-fwd.y, fwd.x) * 0.62 * e.escort_side;
                             let spot = rp + side - fwd * 0.1;
                             let d = spot - e.pos;
                             want = rv + d * 4.0;
@@ -416,14 +464,23 @@ impl Match {
             // im Streifen bis vor die Ecke, dann in den Tunnel
             let along = if strip.y.abs() > HALF_W { Vec2::new(mouth.x, strip.y) } else { Vec2::new(strip.x, mouth.y) };
             let inside = tun + out * 3.5;
+            // die beiden nächsten Ordner führen ab (einer links, einer rechts), die anderen gehen zurück
+            let rp = self.extras.iter().find(|e| e.role == 0).map(|e| e.pos).unwrap_or(Vec2::ZERO);
+            let mut near: Vec<(f32, u8)> = self.extras.iter().filter(|e| e.role != 0 && (e.mode == O_CHASE || e.mode == O_ALERT)).map(|e| (e.pos.distance(rp), e.role)).collect();
+            near.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+            let escorts: Vec<u8> = near.iter().take(2).map(|x| x.1).collect();
             for e in self.extras.iter_mut() {
                 if e.role == 0 {
                     e.caught = true;
                     e.mode = S_LED;
                     e.t = 0.0;
                     e.wp = vec![over, strip, along, mouth, inside];
-                } else if e.mode == O_CHASE || e.mode == O_ALERT {
+                } else if let Some(k) = escorts.iter().position(|r| *r == e.role) {
                     e.mode = O_ESCORT;
+                    e.escort_side = if k == 0 { 1.0 } else { -1.0 };
+                } else if e.mode == O_CHASE || e.mode == O_ALERT {
+                    e.mode = O_BACK;
+                    e.wp.clear();
                 }
             }
             self.event(super::events::GameEvent::Message { text: "Die Ordner haben den Flitzer gestellt.".into() });
@@ -494,25 +551,22 @@ impl Match {
                     p.hold_t = 0.0;
                 }
                 free.retain(|&i| self.players[i].hold_plan == 0);
-                // der Rest: Gruppen von 2–4 mit den nächsten Mitspielern
-                while let Some(&first) = free.first() {
-                    let fp = self.players[first].pos;
-                    let mut group: Vec<usize> = free.clone();
-                    group.sort_by(|&a, &b| self.players[a].pos.distance(fp).partial_cmp(&self.players[b].pos.distance(fp)).unwrap());
-                    let size = 2 + (self.rng.f32() * 3.0) as usize;
-                    group.retain(|&j| self.players[j].pos.distance(fp) < 16.0);
-                    group.truncate(size.max(1));
-                    let c = group.iter().map(|&j| self.players[j].pos).fold(Vec2::ZERO, |a, b| a + b) / group.len() as f32;
-                    let n = group.len() as f32;
-                    for (k, &j) in group.iter().enumerate() {
-                        // im Kreis um die Mitte, etwa 0,8–1,1 m Abstand
-                        let a = k as f32 / n * std::f32::consts::TAU + self.rng.range(-0.3, 0.3);
-                        let r = if n < 2.5 { 0.6 } else { 0.95 };
-                        let p = &mut self.players[j];
-                        p.hold_plan = 1;
-                        p.hold_spot = c + Vec2::new(a.cos(), a.sin()) * r;
-                    }
-                    free.retain(|j| !group.contains(j));
+                // der Rest bleibt grob, wo er war, und schaut zu – keine gebildeten Gruppen. Ein paar
+                // gehen ein paar Schritte Richtung Geschehen (aber nicht zum Flitzer hin)
+                for &i in &free {
+                    let pp = self.players[i].pos;
+                    let toward = focus.map(|f| (f - pp).normalize_or_zero()).unwrap_or(Vec2::ZERO);
+                    let away_from_f = focus.map(|f| f.distance(pp) < 10.0).unwrap_or(false);
+                    let spot = if away_from_f {
+                        pp - toward * self.rng.range(2.0, 4.0)
+                    } else if self.rng.chance(0.35) {
+                        pp + rotate(toward, self.rng.range(-0.6, 0.6)) * self.rng.range(2.0, 6.0)
+                    } else {
+                        pp
+                    };
+                    let p = &mut self.players[i];
+                    p.hold_plan = 1;
+                    p.hold_spot = Vec2::new(spot.x.clamp(-HALF_L + 1.0, HALF_L - 1.0), spot.y.clamp(-HALF_W + 1.0, HALF_W - 1.0));
                 }
             }
         }
@@ -551,9 +605,8 @@ impl Match {
             };
             p.want_vel = walk + dodge;
             p.sprint = false;
-            // Blick: zum Flitzer, wenn er nah ist; sonst in die Gruppe (reden)
-            let near_focus = focus.filter(|f| f.distance(p.pos) < 18.0);
-            if let Some(f) = near_focus {
+            // Blick: alle verfolgen den Flitzer
+            if let Some(f) = focus {
                 p.look = Some(angle_of(f - p.pos));
             }
         }

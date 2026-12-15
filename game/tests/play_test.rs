@@ -391,7 +391,8 @@ fn every_action_executes() {
                         }
                     }
                     match done {
-                        Some(k) if k < 20 => {}
+                        // GF: die Schuss-/Passbewegung braucht bis zum Trefferbild (Ausholen) – bis 0,7 s
+                        Some(k) if k < 42 => {}
                         Some(k) => fails.push(format!("{name} {how} {len} sprint={sprint}: erst nach {k} Bildern")),
                         None => fails.push(format!("{name} {how} {len} sprint={sprint}: NICHT ausgeführt")),
                     }

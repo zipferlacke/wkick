@@ -609,6 +609,7 @@ impl Match {
     // ------------------------------------------------- Standardsituationen
 
     pub fn set_piece(&mut self, kind: SetPieceKind, team: u8, spot: Vec2) {
+        self.traube = None;
         self.ball.place(spot);
         self.ball.last_touch_team = 1 - team;
         self.offside_marks.clear();
@@ -959,6 +960,9 @@ impl Match {
     }
 
     pub fn setpiece_step(&mut self, dt: f32, game_dt: f32) {
+        if let Some(tr) = self.traube.as_mut() {
+            tr.2 += dt;
+        }
         let Phase::SetPiece {
             kind,
             team,
@@ -1003,7 +1007,8 @@ impl Match {
             if self.players[i].entering {
                 all_ready = false;
             }
-            let target = self.setpiece_target(i);
+            let traube = if kind == SetPieceKind::KickOff { self.traube_target(i) } else { None };
+            let target = traube.map(|t| t.0).unwrap_or_else(|| self.setpiece_target(i));
             let aimed = self.sp_aimed;
             let p = &mut self.players[i];
             let d = target.distance(p.pos);
@@ -1018,10 +1023,24 @@ impl Match {
             }
             if d > 0.3 {
                 // zum Anstoß zurück: traben, nicht sprinten
-                let vmax = if kind == SetPieceKind::KickOff { 4.2 } else { 7.5 };
-                p.want_vel = (target - p.pos).normalize() * (d * 1.5).min(vmax);
+                let vmax = match traube {
+                    Some((_, v)) => v,
+                    // weit weg: GF-Lauftempo (5 m/s), sonst traben
+                    None if kind == SetPieceKind::KickOff => {
+                        if d > 12.0 {
+                            crate::gf::defines::WALK_VELOCITY
+                        } else {
+                            4.2
+                        }
+                    }
+                    None => 7.5,
+                };
+                // unter Dribbeltempo kennt GF nur Stehen: auf den letzten Metern mit Dribbelschritten
+                // hin (GF-Abbremsbewegung), sonst bleibt man einen Meter vor dem Platz stehen
+                let v = (d * 1.5).max(if d > 0.6 { crate::gf::defines::DRIBBLE_VELOCITY + 0.1 } else { 0.0 });
+                p.want_vel = (target - p.pos).normalize() * v.min(vmax);
                 p.sprint = d > 6.0 && kind != SetPieceKind::KickOff;
-                if Some(i) == taker || d > 2.0 {
+                if Some(i) == taker || d > 2.0 || traube.is_some() {
                     all_ready = false;
                 }
             } else {
@@ -1039,8 +1058,9 @@ impl Match {
                 let off = wrap_angle(angle_of(aim) - p.facing).abs();
                 // angekommen und (fast) ausgerichtet – danach dreht der Mensch selbst
                 if d < 0.8 && (off < 0.3 || nt > 6.0) {
-                    if off < 0.3 {
-                        p.facing = angle_of(aim);
+                    let a = if off < 0.3 { angle_of(aim) } else { p.facing };
+                    if let Some(s) = self.body.aim.get_mut(i) {
+                        *s = Some(a);
                     }
                     self.sp_aimed = true;
                 }
@@ -1082,14 +1102,16 @@ impl Match {
                 SetPieceKind::ThrowIn => Vec2::new(0.0, -spot.y.signum()),
                 _ => (att_goal - spot).normalize_or_zero(),
             };
-            self.players[tk].facing = angle_of(aim);
+            self.set_aim(tk, angle_of(aim));
             self.sp_aimed = true;
         }
         // laufender Wechsel: weiter erst, wenn der Neue auf dem Platz ist (höchstens 25 s)
         let subs_busy = self.players.iter().any(|p| p.leaving || p.entering) && nt < 25.0;
         // Anstoß erst, wenn alle in ihrer Hälfte stehen (höchstens 25 s)
         let ready = if kind == SetPieceKind::KickOff {
-            (all_ready && nt > 1.0 || nt > 25.0) && tk_d < 0.8 && !subs_busy
+            // nach 12 s reicht „fast da“ (alle höchstens 8 m vom Platz, in der eigenen Hälfte)
+            let nearly = nt > 12.0 && self.setpiece_unready().iter().all(|u| u.1 < 8.0 && u.2.x * self.own_goal(self.players[u.0].team).x.signum() > -0.5);
+            (all_ready && nt > 1.0 || nearly || nt > 25.0) && tk_d < 0.8 && !subs_busy
         } else {
             ((all_ready && nt > 1.0) || nt > 3.0) && tk_d < 0.8 && !subs_busy
         };
@@ -1108,7 +1130,7 @@ impl Match {
                     let cc = &self.controllers[c];
                     if cc.team == team && cc.active == Some(tk) {
                         let pad = cc.pad.clone();
-                        crate::sim::control::turn_relative(&mut self.players[tk].facing, &pad, SP_TURN, dt);
+                        self.aim_turn(tk, &pad, SP_TURN, dt);
                         self.clamp_sp_facing(tk);
                     }
                 }
@@ -1208,7 +1230,7 @@ impl Match {
             self.players[tk].want_vel = Vec2::ZERO;
             // Zielen beim Standard: Richtung dreht sich gleichmäßig zur Eingabe (auch mit WASD fein einstellbar)
             let _ = mv;
-            crate::sim::control::turn_relative(&mut self.players[tk].facing, &pad, SP_TURN, dt);
+            self.aim_turn(tk, &pad, SP_TURN, dt);
             self.clamp_sp_facing(tk);
         }
     }
@@ -1217,9 +1239,9 @@ impl Match {
     fn clamp_sp_facing(&mut self, tk: usize) {
         if let Phase::SetPiece { kind: SetPieceKind::ThrowIn, spot, .. } = self.phase {
             let inward = angle_of(Vec2::new(0.0, -spot.y.signum()));
-            let f = &mut self.players[tk].facing;
-            let d = crate::sim::util::wrap_angle(*f - inward).clamp(-1.4, 1.4);
-            *f = crate::sim::util::wrap_angle(inward + d);
+            let f = self.aim_angle(tk);
+            let d = crate::sim::util::wrap_angle(f - inward).clamp(-1.4, 1.4);
+            self.set_aim(tk, crate::sim::util::wrap_angle(inward + d));
         }
     }
 
@@ -1375,5 +1397,16 @@ impl Match {
             }
         }
         self.after_setpiece_kick(kind);
+    }
+}
+
+impl Match {
+    /// Spieler, die beim Standard noch nicht auf ihrem Platz sind (Abstand), für Prüfungen
+    pub fn setpiece_unready(&self) -> Vec<(usize, f32, Vec2, Vec2)> {
+        self.all_on_pitch()
+            .into_iter()
+            .map(|i| (i, self.players[i].pos.distance(self.setpiece_target(i)), self.players[i].pos, self.players[i].want_vel))
+            .filter(|x| x.1 > 2.0)
+            .collect()
     }
 }

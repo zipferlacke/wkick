@@ -424,7 +424,17 @@ fn animate_players(
             arm_l = 1.4;
             arm_r = 1.4;
         }
-        let target = w(p.pos.x, p.pos.y, root_y);
+        // GF-Figur: Wurzel genau auf dem GF-Knoten „player“, Körperhaltung kommt aus den Gelenken
+        let gf_root = p.pose.as_ref().map(|ps| ps.root_pos());
+        if gf_root.is_some() {
+            root_y = 0.0;
+            roll = 0.0;
+            tilt_fwd = 0.0;
+        }
+        let target = match gf_root {
+            Some(r) => w(r.x, r.y, r.z),
+            None => w(p.pos.x, p.pos.y, root_y),
+        };
         tf.translation = tf.translation.lerp(target, smooth);
         let rot = Quat::from_rotation_y(fwd)
             * Quat::from_rotation_x(roll)

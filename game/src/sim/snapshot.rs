@@ -4,9 +4,9 @@ use super::player::*;
 use super::util::*;
 use super::{Match, Phase, SetPieceKind};
 
-const VERSION: f32 = 1.0;
+const VERSION: f32 = 2.0;
 const HEADER: usize = 24;
-const PER_PLAYER: usize = 14;
+const PER_PLAYER: usize = 15;
 
 impl Match {
     pub fn snapshot(&self) -> Vec<f32> {
@@ -71,10 +71,10 @@ impl Match {
                         0.0
                     },
                 p.anim,
-                // laufende Bewegung (Datenbank): id·4 + Zeit, -1 = keine
-                p.act.map(|a| a.id as f32 * 4.0 + a.t.min(3.99)).unwrap_or(-1.0),
-                // Laufbewegung (GF-Laufen): id·4 + Zeit, -1 = keine
-                p.loco.map(|l| l.id as f32 * 4.0 + l.t.min(3.99)).unwrap_or(-1.0),
+                // GF-Figur: Bewegung, Bild, Ausrichtung (der Gast stellt die Lage daraus her)
+                p.pose.as_ref().map(|q| q.anim as f32).unwrap_or(-1.0),
+                p.pose.as_ref().map(|q| q.frame as f32).unwrap_or(0.0),
+                p.pose.as_ref().map(|q| q.orient).unwrap_or(0.0),
             ]);
         }
         v.push(self.controllers.len() as f32);
@@ -185,36 +185,13 @@ impl Match {
                 p.anim = v[o + 11];
             }
             if i < self.players.len() {
-                let lv = v[o + PER_PLAYER - 1];
-                self.players[i].loco = if lv < 0.0 {
+                let anim = v[o + PER_PLAYER - 3];
+                let p = &mut self.players[i];
+                p.act = None;
+                p.pose = if anim < 0.0 {
                     None
                 } else {
-                    let id = (lv / 4.0).floor();
-                    Some(super::loco::Loco {
-                        id: id as u16,
-                        t: lv - id * 4.0,
-                        base_facing: self.players[i].facing,
-                        smuggle: 0.0,
-                        applied: 0.0,
-                        want_at: Vec2::ZERO,
-                    })
-                };
-                let a = v[o + PER_PLAYER - 2];
-                self.players[i].act = if a < 0.0 {
-                    None
-                } else {
-                    let id = (a / 4.0).floor();
-                    Some(super::player::Act {
-                        id: id as u16,
-                        t: a - id * 4.0,
-                        rate: 1.0,
-                        base: self.players[i].pos,
-                        base_facing: self.players[i].facing,
-                        offset: Vec2::ZERO,
-                        kind: super::player::ActKind::Show,
-                        touched: true,
-                        driven: false,
-                    })
+                    super::body::pose_from_anim(anim as u32, v[o + PER_PLAYER - 2] as i32, v[o + PER_PLAYER - 1], p.pos, true).map(Box::new)
                 };
             }
             o += PER_PLAYER;

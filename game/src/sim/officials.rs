@@ -19,6 +19,8 @@ pub struct CardShow {
     pub color: &'static str,
     pub t: f32,
     pub started: bool,
+    /// Karte als GF-Bewegung gezeigt
+    pub shown_gf: bool,
 }
 
 impl Match {
@@ -60,7 +62,7 @@ impl Match {
 
     /// Karte zeigen lassen (aus `foul`)
     pub fn show_card(&mut self, offender: usize, color: &'static str) {
-        self.card_show = Some(CardShow { offender, color, t: 0.0, started: false });
+        self.card_show = Some(CardShow { offender, color, t: 0.0, started: false, shown_gf: false });
     }
 
     pub fn officials_step(&mut self, dt: f32) {
@@ -91,28 +93,16 @@ impl Match {
                 if !cs.started && d > 1.2 {
                     want = (target - me).normalize_or_zero() * range_velocity(d * 1.6).max(WALK_V);
                 } else if !cs.started {
-                    // Karte zeigen
-                    if let Some(id) = super::anims::find("gf/special/000_showcard") {
-                        let p = &mut self.officials[0];
-                        p.act = Some(Act {
-                            id,
-                            t: 0.0,
-                            rate: 1.0,
-                            base: p.pos,
-                            base_facing: angle_of(off - p.pos),
-                            offset: Vec2::ZERO,
-                            kind: ActKind::Show,
-                            touched: false,
-                            driven: false,
-                        });
-                        p.loco = None;
-                    }
+                    // Karte zeigen: GF-Sonderbewegung 3 (sim/body.rs)
                     if let Some(c) = self.card_show.as_mut() {
                         c.started = true;
                     }
                     card_act = true;
                 } else {
-                    card_act = self.officials[0].act.is_some();
+                    // läuft, bis die GF-Kartenbewegung gezeigt wurde und zu Ende ist
+                    let shown = self.card_show.as_ref().map(|c| c.shown_gf).unwrap_or(false);
+                    let special = self.body.officials.first().and_then(|b| b.as_ref()).map(|h| h.current_function_type() == crate::gf::defines::FunctionType::Special).unwrap_or(false);
+                    card_act = !shown || special;
                 }
                 if let Some(c) = self.card_show.as_mut() {
                     c.t += dt;
@@ -175,10 +165,7 @@ impl Match {
         // Bewegung (eigener Zufall, damit das Spiel selbst gleich bleibt)
         let Match { officials, env, officials_rng, .. } = self;
         for p in officials.iter_mut() {
-            if let Some(mut a) = p.act {
-                a.t += dt * a.rate;
-                p.act = if a.t >= super::anims::get(a.id).dur { None } else { Some(a) };
-            }
+            p.act = None;
             let _ = p.update(env, dt, dt, false, officials_rng);
             p.pos.x = p.pos.x.clamp(-HALF_L - 3.0, HALF_L + 3.0);
             p.pos.y = p.pos.y.clamp(-HALF_W - 2.0, HALF_W + 2.0);

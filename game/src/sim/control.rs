@@ -471,7 +471,7 @@ impl Match {
     fn keeper_hands(&mut self, ci: usize, k: usize, dt: f32) {
         let pad = self.controllers[ci].pad.clone();
         self.players[k].want_vel = Vec2::ZERO;
-        turn_relative(&mut self.players[k].facing, &pad, 2.4, dt);
+        self.aim_turn(k, &pad, 2.4, dt);
         for b in [B_PASS, B_SHOOT, B_LOB, B_THROUGH] {
             if self.controllers[ci].pressed(b) && self.controllers[ci].charging.is_none() {
                 self.controllers[ci].charging = Some(b);
@@ -523,7 +523,9 @@ impl Match {
         let aim = if mv.length() > 0.25 {
             mv.normalize()
         } else {
-            p.facing_dir()
+            // beim Standard/Abwurf zählt die Zielrichtung (der Körper dreht noch hinterher)
+            let a = self.aim_angle(i);
+            Vec2::new(a.cos(), a.sin())
         };
         let assist = self
             .controllers
