@@ -661,6 +661,7 @@ pub(crate) fn camera_system(
     focus: Res<CamFocus>,
     mut cams: Query<(&mut Transform, &mut MainCamera)>,
     mut was_sp: Local<bool>,
+    mut was_cut: Local<u32>,
 ) {
     let Ok((mut tf, mut cam)) = cams.single_mut() else {
         return;
@@ -754,8 +755,11 @@ pub(crate) fn camera_system(
     };
     // Schnitt statt Kamerafahrt, wenn die Standard-Kamera an- oder ausgeht (wie im Fernsehen)
     let sp_now = game.view().map(|m| setpiece_cam(m).is_some()).unwrap_or(false);
-    let cut = sp_now != *was_sp;
+    // GF stellt bei Standards per Teleport auf: dann ebenfalls schneiden (die Oberfläche blendet kurz ab)
+    let cut_now = game.view().map(|m| m.cut_seq()).unwrap_or(0);
+    let cut = sp_now != *was_sp || cut_now != *was_cut;
     *was_sp = sp_now;
+    *was_cut = cut_now;
     if cut {
         cam.pos = pos;
         cam.look = look;

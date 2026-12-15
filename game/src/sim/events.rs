@@ -98,4 +98,6 @@ pub enum GameEvent {
     Resume {
         skipped: bool,
     },
+    /// Standard aufgestellt (GF-Teleport): Darstellung blendet kurz ab (Kameraschnitt)
+    CameraCut,
 }

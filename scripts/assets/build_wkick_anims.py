@@ -195,7 +195,8 @@ def build():
 
     def make(name, turn, v_in, v_out):
         # Hüftdrehung am Anfang und Ende herausnehmen: GF liest die Richtung am Schrittende aus der
-        # Körperdrehung des letzten Bilds (das Pendeln dazwischen bleibt)
+        # Körperdrehung des letzten Bilds; das Pendeln dazwischen auf ein Viertel gedämpft (die
+        # Figur dreht sonst bei jedem Schritt um ±5° – sieht beim langsamen Gehen wie Wackeln aus)
         y0 = yaw_of(pose_at(0.0, v_in, v_out)[0]['body'])
         y1 = yaw_of(pose_at(1.0, v_in, v_out)[0]['body'])
         frames = []
@@ -209,7 +210,10 @@ def build():
             a = turn * smooth(s)
             R = rotz(a)
             rr = dict(r)
-            rr['body'] = R @ rotz(-(y0 * (1 - s) + y1 * s)) @ r['body']
+            lin = y0 * (1 - s) + y1 * s
+            y = yaw_of(r['body'])
+            dy = (y - lin + np.pi) % (2 * np.pi) - np.pi
+            rr['body'] = R @ rotz(-(lin + 0.75 * dy)) @ r['body']
             # Tempo über den Schritt
             vin = v_in
             vout = v_out

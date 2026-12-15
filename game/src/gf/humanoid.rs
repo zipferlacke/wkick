@@ -1961,12 +1961,22 @@ impl Humanoid {
                     }
                     if !a.is_wkick_walk() {
                         s += 1.0;
-                    } else if vin > 0.3 && a.current_foot != self.spatial.foot {
-                        // im Gehen abwechselnd links/rechts (GF ignoriert den Fuß in der Stehklasse)
-                        s += 0.6;
                     }
                     s
                 };
+                // im Gehen streng abwechselnd links/rechts (GF ignoriert den Fuß in der Stehklasse;
+                // ein zweimal gleicher Schritt lässt das Bein springen)
+                let walking = anims.anim(self.current_anim.id).is_wkick_walk() && cur_v > 0.3;
+                if walking {
+                    let foot = self.spatial.foot;
+                    let ok = |i: usize| {
+                        let a = anims.anim(i);
+                        !a.is_wkick_walk() || a.current_foot == foot
+                    };
+                    if ds.iter().any(|&i| anims.anim(i).is_wkick_walk() && ok(i)) {
+                        ds.retain(|&i| ok(i));
+                    }
+                }
                 let sc: Vec<(usize, f32)> = ds.iter().map(|&i| (i, score(i))).collect();
                 let of = |i: usize| sc.iter().find(|x| x.0 == i).map(|x| x.1).unwrap_or(0.0);
                 stable_sort(&mut ds, |a, b| of(a) < of(b));

@@ -599,6 +599,12 @@
   @keyframes qs-in-r { from { transform: translateX(120%); opacity: 0; } }
   @keyframes qs-pop { from { transform: scale(.6) translateX(2rem); opacity: 0; } }
 
+  /* -------- Kameraschnitt bei Standards (Teleport der GF-Aufstellung verdecken) */
+  .hud-cut { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none;
+    &.on { animation: hud-cut .5s ease-in forwards; }
+  }
+  @keyframes hud-cut { 0%, 30% { opacity: 1; } 100% { opacity: 0; } }
+
   /* -------- Spielunterbrechung */
   .hud-interrupt { position: absolute; left: 50%; bottom: 1.2rem; transform: translateX(-50%); pointer-events: none;
     &[hidden] { display: none; }

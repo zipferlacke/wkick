@@ -26,7 +26,7 @@ scripts/     build-web.sh, build-desktop.sh, serve.sh, gen_sample_data.py
 
 - **Desktop-App:** `./scripts/build-desktop.sh`. Unter Linux braucht das zuerst `libwebkit2gtk-4.1-dev` und die anderen Pakete aus der Tauri-Anleitung.
 - **Ohne Browser zum Entwickeln:** `cd game && cargo run --release` startet ein Testspiel (Regen) mit Tastatur.
-- **Tests:** `cd game && cargo test --release` simuliert komplette Spiele bei jedem Wetter, mit zufälligen Eingaben und Netzwerk-Snapshots. `play_test` prüft die Grundsteuerung wie ein Mensch (Ball am Fuß, Drehen, Sprint, Pass, Schuss, Annahme), `bot_test` spielt je zwei Halbzeiten mit Tastatur- und Controller-Eingaben gegen die CPU. `setpiece_test` prüft Einwurf, Abstoß, Torwart mit Ball, Torwart raus und Zweikämpfe.
+- **Tests:** `cd game && cargo test --release` simuliert komplette Spiele bei jedem Wetter, mit zufälligen Eingaben und Netzwerk-Snapshots. `gf_human_test` prüft die GF-Mensch-Steuerung (Pass, Kraft über die Drückdauer, Schuss, Sprint-Dribbling, Wechseln, Einwurf drehen und ausführen, alle Standards der KI, Unterbrechung, Landepunkt), `bot_test` spielt je zwei Halbzeiten mit Tastatur- und Controller-Eingaben gegen die CPU, `scene_test` die Szenen (siehe unten).
 - **Aufnahme zum Prüfen:** `WKICK_SOFTWARE=1 WKICK_WEATHER=clear WKICK_REC=/tmp/rec/einwurf:300 WKICK_BOT=keyboard WKICK_SCENE=throwin cargo run --release` – ein Bot spielt wie ein Mensch (`keyboard` = 8 Richtungen, `pad` = analog), jedes Bild wird als PNG gespeichert (1/30 s Spielzeit pro Bild), dazu `log.txt` mit Eingaben und Spielzustand. Szenen: `play`, `throwin`, `goalkick`, `freekick`, `corner`, `keeper`, `defend`. Ohne Grafikkarte mit `xvfb-run -a`.
 
 Fehlt `web/pkg`, laufen die Menüs trotzdem, nur ohne 3D.
@@ -48,34 +48,35 @@ Die frühere eigene Auswahl (`loco.rs`/`act.rs`, Tempostufen, erzeugte Übergän
 - *Gehen* (≈1,5 m/s, aus der Geh-Aufnahme, Motion Capture): GF kennt unter 1,8 m/s nur Stehen. Schritte geradeaus, mit Richtungswechsel (45–180°), Anlaufen und Anhalten; die Auswahl nimmt sie nur für Gehtempo (Wechsel, Rot, Unterbrechungen, Rückweg). Gekennzeichnet `<wkick_walk>`, als klar markierte Ergänzung in `humanoid.rs`.
 - *Selfie, aufs Handy schauen, Foto* (Sonderbewegungen 10/11/12 wie die GF-Jubel-/Kartenbewegungen, Armhaltung per kleiner Inverskinematik, Handy in der Hand): der Flitzer macht auf dem Platz ein Selfie bzw. ein Foto von den Fans, Ordner schauen ab und zu aufs Handy.
 
-Was GF anders macht, gilt jetzt auch hier: zwischen Tastendruck und Ballkontakt vergeht die Ausholbewegung (0,3–0,6 s), aus vollem Lauf dreht man nicht auf der Stelle, Torhüter reagieren mit Reaktionszeit. Der Ballkontakt selbst (Richtung/Kraft von Annahme, Dribbeln, Pass, Schuss, Parade) läuft im GF-Trefferbild über die bisherigen Ballregeln, bis die GF-Ballphysik portiert ist.
+Was GF anders macht, gilt jetzt auch hier: zwischen Tastendruck und Ballkontakt vergeht die Ausholbewegung (0,3–0,6 s), aus vollem Lauf dreht man nicht auf der Stelle, Torhüter reagieren mit Reaktionszeit. Den Ball spielt die Figur selbst im Trefferbild – Annahme, Dribbeln, Pass, Schuss, Kopfball, Parade, Fangen, Grätsche, Tackling mit den GF-Rechnungen (`GetTrapVector`, `GetBallControlVector`, `GetShotVector`, …).
 
-**Spiel-KI wie in GF** (`game/src/sim/gf.rs`, portiert aus `teamAIcontroller.cpp`, `elizacontroller.cpp`, `playercontroller.cpp`, `AIfunctions.cpp`, den Feld- und Torwart-Strategien sowie dem Ballbesitz-Teil von `team.cpp`/`match.cpp`; Code von Bastiaan Konings Schuiling, gemeinfrei, weitergeführt von Google Research Football unter Apache-2.0):
-- *Ballbesitz:* Zeit jedes Spielers zum Ball, daraus geglätteter Ballbesitz je Mannschaft; wer zum Ball geht, wechselt nur, wenn ein anderer deutlich schneller hinkommt (kein Hin und Her).
-- *Formation:* Grundpositionen verschieben sich mit Ball, Ballbesitz und Spielfeldseite (Tiefe, Breite, Mittelfeld-Fokus, „Mikrofokus“ zum Geschehen); Spieler tauschen Positionen, wenn das kürzere Wege ergibt (ungarische Methode); die Abwehr hält eine gemeinsame Abseitsfalle.
-- *Ohne Ball, eigener Besitz:* Kraftfeld aus Grundposition, Abstand zu Mitspielern und Gegnern, freiem Passweg und Nähe zum Ballführenden; einzelne Läufe in die Tiefe; nie ins Abseits. Wer weit vom Geschehen ist, läuft „faul“, nach vielen Sprints geht ihm kurz die Luft aus.
-- *Gegen den Ball:* Die drei gefährlichsten Gegner werden in Manndeckung genommen (zwischen Gegner und Schusspunkt bleiben); die zwei Nächsten jagen den Ballführenden (Abfangpunkt auf seiner Linie zum Tor), der Erste stellt und verzögert.
-- *Am Ball:* Pass zum taktisch besser stehenden Mitspieler (Raum nach vorn, Raum, Tornähe) mit der sichersten Passbahn (kurz, in den Lauf oder hoch), Befreiungsschlag unter Druck vor dem eigenen Tor, Schuss je nach freier Schussbahn, sonst Dribbling per Kraftfeld (Gegnern und Linien ausweichen, zum Tor ziehen).
-- *Torwart:* steht auf der Winkelhalbierenden zwischen Ball und Pfosten, kommt bei Durchbrüchen bis zur Strafraumgrenze heraus (wenn kein Verteidiger rechtzeitig hinkommt), stellt sich auf Bälle ein, die aufs Tor gehen.
-Eigenes ist geblieben, wo es mehr kann: Verzögern/Stellen des Ballführenden, Grätschen und Fouls, Standards, Wechsel, Flitzer, Mensch-Steuerung.
+**Das ganze Spiel wie in GF** (`game/src/sim/gfm/`, 1:1 aus `match.cpp`, `team.cpp`, `player.cpp`, `referee.cpp`, `refereecontroller.cpp`, `teamAIcontroller.cpp`, `elizacontroller.cpp`, `playercontroller.cpp`, `humancontroller.cpp`, den Feld- und Torwart-Strategien, `AIfunctions.cpp`, `mentalimage.cpp`; Ball = `ball.cpp` in `sim/ball.rs`). Alles läuft in 10-ms-Schritten wie `Match::Process`:
+- *Ball:* Schwerkraft, Luftwiderstand, Rasen mit Grashöhe, Aufsprung, Drall aus dem Rasenkontakt, Effet, Pfosten/Latte, weiches Tornetz, Vorhersage über 3 s. Wetter wirkt als Faktor darauf (nasser/verschneiter Rasen, Pfützen, Wind, Luftdichte).
+- *Zusammenstöße:* Körper schieben sich nach Gleichgewicht, Blickrichtung und Ballnähe weg, wer zu empfindlich steht, stolpert oder fällt; Tacklings und Grätschen treffen Füße/Unterschenkel; Bälle prallen von Körperteilen ab (geblockte Schüsse).
+- *Ballbesitz:* Zeit jedes Spielers zum Ball, daraus Ballbesitz je Mannschaft und der „bestimmte“ Spieler am Ball (mit Hysterese).
+- *Mannschaft:* Formation verschiebt sich mit Ball, Ballbesitz und Spielfeldseite, Positionstausch (ungarische Methode), Abseitsfalle, Manndeckung der drei gefährlichsten Gegner, Läufe in die Tiefe, Unterstützung nach vorn. Die WKick-Taktikregler (Mentalität, Abwehrlinie, Breite) wirken auf die GF-Taktikwerte.
+- *Spieler:* Verteidigung/Mittelfeld/Angriff/Torwart-Strategie, Kraftfeld zum Freilaufen, „Faulheit“ fern vom Geschehen, Jagen und Stellen, am Ball Pass zum taktisch besser Stehenden mit der sichersten Passbahn, Befreiungsschlag, Schuss nach freier Schussbahn, sonst Dribbling. Stärke und Reaktionszeit hängen vom Schwierigkeitsgrad und der Ermüdung ab.
+- *Schiedsrichter:* Aus, Ecke, Abstoß, Einwurf, Abseits (beim Abspiel), Fouls nach GF-Schwere mit Vorteil, Gelb/Rot, Elfmeter. Ergänzung: **Notbremse** – wer allein aufs Tor zuläuft und von hinten gefoult wird, sieht Rot (GF kann sonst nach einer Grätsche nie Rot geben).
+- *Mensch:* wie im GF-HumanController (siehe Steuerung).
 
 **Verhalten außerhalb des Spiels:**
-- Nach jedem Pfiff aus dem laufenden Spiel wie in GF (`Referee`-Puffer, `ElizaController` „stand still“): alle laufen aus und bleiben stehen und schauen zum Ball; bei Gelb/Rot schauen sie zum Schiedsrichter, bis er die Karte gezeigt hat. Erst danach (frühestens nach 2 s) gehen bzw. traben sie zu ihren Plätzen, der Schütze läuft zum Ball – niemand sprintet mehr, als ginge das Spiel weiter.
-- Fouls: der Gefoulte fällt mit einer GF-Sturzbewegung in Stoßrichtung (vom Foulenden weg); nach einer Grätsche oder einem schweren Foul endet der Sturz im Liegen, danach steht er mit der GF-Aufstehbewegung auf.
-- Jubel wie in GF (`_AddCelebration`): der Torschütze sprintet zur Ecke, Mitspieler in der Nähe laufen zu ihm, nach 2 s die GF-Jubel- bzw. Enttäuschungsbewegung. Dabei und auf dem Rückweg geht niemand durch andere hindurch, sondern um sie herum.
-- Rückweg zum Anstoß: die Jubeltraube geht erst gemeinsam zurück (erst gehen, dann traben) und schwärmt nahe der eigenen Positionen aus.
-- Flitzer: die Spieler bleiben, wo sie waren, und verfolgen ihn mit dem Blick, einige gehen ein paar Schritte Richtung Geschehen (keine Gruppen mehr), Torhüter gehen ins Tor, einer trinkt an der Linie.
+- Nach jedem Pfiff (GF-Schiedsrichterpuffer): alle laufen aus und bleiben stehen, schauen zum Ball; bei Gelb/Rot geht der Schiedsrichter zum Spieler und zeigt die Karte, alle schauen zu ihm.
+- **Standards wie in GF:** 2 s nach dem Pfiff (mit Karte: nach dem Zeigen) stehen alle per Teleport auf ihren Plätzen – verdeckt durch einen kurzen Kameraschnitt (Abblende); nach weiteren 2 s führt der Schütze aus. Kein Hinlaufen, kein Warten mehr.
+- Fouls: der Gefoulte fällt mit der GF-Sturzbewegung; wer Rot sieht, geht nach dem Zeigen der Karte zu Fuß zur nächsten Ecke in die Katakomben.
+- Tor: GF-Jubel (Torschütze zur Ecke, Mitspieler zu ihm, Jubelbewegung), nach gut 6 s Schnitt zur Anstoßaufstellung.
+- Wechsel werden bei der nächsten Unterbrechung ausgeführt: der Ausgewechselte geht vom Platz, der Neue steht nach dem Schnitt auf seinem Platz.
+- Flitzer: das Spiel ruht, die Spieler bleiben, verfolgen ihn mit dem Blick, einige gehen ein paar Schritte; danach geht es mit einem Freistoß für die Mannschaft am Ball weiter.
 - Kein Schattenfleck unter Spielern und Ball: nur der echte Schatten der Pose.
 
-**Dribbeltempo wie in GF:** Mit Ball dribbelt man im GF-Dribbeltempo (≈3,5 m/s), nur mit viel freiem Raum vor sich wird es schneller (bis Lauftempo, Sprint nur bei ganz freier Bahn und genug Kraft). Spieler beschleunigen wie Menschen (je nach Schnelligkeit, mit Ball langsamer), Drehungen mit Ball haben keinen Ruck mehr über das Dribbeltempo hinaus.
+**Tempo wie in GF:** vier Stufen – Stehen, Dribbeln (3,5 m/s), Laufen (5 m/s), Sprint (8 m/s, je nach Schnelligkeit). Ermüdung wie in GF (gelaufener Weg, Ausdauer, Spiellänge) macht langsamer und ungenauer.
 
-**Schiedsrichter und Linienrichter wie in GF** (`game/src/sim/officials.rs`): Der Schiedsrichter läuft per Kraftfeld mit (zum geglätteten Ballort, weg von der Ballbahn und den Spielern, halbes Tempo), die Linienrichter laufen an der Seitenlinie auf Höhe der Abseitslinie. Bei einer Karte läuft der Schiedsrichter zum Spieler und zeigt sie mit der GF-Bewegung (Karte in der Hand: Modelle aus GF). Bei Rot wartet der Spieler auf die Karte und geht dann mit gesenktem Kopf zur nächsten Stadionecke in die Katakomben.
+**Schiedsrichter und Linienrichter wie in GF** (`game/src/sim/gfm/referee.rs`): Der Schiedsrichter läuft per Kraftfeld mit (zum geglätteten Ballort, weg von der Ballbahn und den Spielern, halbes Tempo), die Linienrichter laufen an der Seitenlinie auf Höhe der Abseitslinie. Bei einer Karte läuft der Schiedsrichter zum Spieler und zeigt sie mit der GF-Bewegung (Karte in der Hand: Modelle aus GF). Bei Rot wartet der Spieler auf die Karte und geht dann mit gesenktem Kopf zur nächsten Stadionecke in die Katakomben.
 
 **Ordner und Flitzer** (`game/src/sim/extras.rs`): 14 Ordner stehen das ganze Spiel über zwischen Bande und Tribüne (Blick zu den Fans, schauen ab und zu aufs Feld). Ein Flitzer kommt aus dem Unterrang: steigt die Stufen herunter, klettert über die Brüstung, springt herunter und setzt über die Werbebande. Die beiden nächsten Ordner gehen an die Bande, steigen hinterher, stellen ihn, nehmen ihn zwischen sich und bringen ihn auf dem kürzesten Weg über die Bande vom Platz – das Spiel geht sofort weiter. Hinter der Bande führen sie ihn am Rand entlang in den Tunnel der nächsten Ecke und gehen danach zurück auf ihren Posten.
 
 **Rasen wie in GF** (`scripts/assets/build_pitch.py` → `web/assets/pitch/`): Grasfoto aus GF mit dem GF-Grundgrün gemischt, großflächige Helligkeitswolken und Abdunklung zum Rand, das Mähmuster (längs und quer) steckt in einer Normal-Map – die Streifen entstehen wie im echten Stadion erst durch das Licht.
 
-**Szenen zum Prüfen** (`game/src/sim/scenes.rs`, Tests in `game/tests/scene_test.rs`, Bewegungsprüfung in `motion_test.rs`): Abstoß mit Verschieben auf eine Seite und langem Ball (`goalkick_side`), Spielaufbau (`buildup`), Einwurf mit Freilaufen (`throwin_free`), Doppelwechsel (`substitution`), Flitzer mit Ordnern (`streaker`), Angriff mit Tor bzw. Parade (`attack_goal`, `attack_save`), Zweikämpfe sauber / Gelb / Rot (`duel_clean`, `duel_yellow`, `duel_red`). Jede Szene läuft deterministisch ab; die Tests prüfen, dass jeder eine GF-Figur hat, der Körper nicht sichtbar anders läuft als seine Bewegung, niemand beim Laufen wegkippt, nichts springt und der Ablauf stimmt. Die Engine selbst prüft `gf_engine_test.rs` (Laden, Stehen, Sprint, Drehen, Gehen, Sonderbewegungen). Ansehen: `WKICK_SOFTWARE=1 WKICK_REC=/tmp/rec/x:300 WKICK_SCENE=streaker cargo run --release` (Bilder als PNG); `WKICK_FIXCAM=x,y,höhe,zielx,ziely` feste Kamera, `WKICK_FOCUS=x,y,abstand` Kamera auf eine Stelle, `WKICK_CLOSE=4` Nahaufnahme des Ballführenden.
+**Szenen zum Prüfen** (`game/src/sim/scenes.rs`, Tests in `game/tests/scene_test.rs`, Bewegungsprüfung in `motion_test.rs`): Abstoß (`goalkick_side`), Spielaufbau (`buildup`), Einwurf (`throwin_free`), Doppelwechsel (`substitution`), Flitzer mit Ordnern (`streaker`), Angriff mit Tor bzw. Parade (`attack_goal`, `attack_save`), Zweikämpfe sauber / Grätsche von hinten / Notbremse (`duel_clean`, `duel_yellow`, `duel_red`). Jede Szene läuft deterministisch ab; die Tests prüfen, dass jeder eine GF-Figur hat, der Körper nicht sichtbar anders läuft als seine Bewegung, niemand beim Laufen wegkippt, nichts außerhalb eines Kameraschnitts springt und der Ablauf stimmt (Foul gepfiffen, Gefoulter stürzt, alle bleiben stehen, Blick zum Schiedsrichter, Platzverweis). Die Engine selbst prüft `gf_engine_test.rs` (Laden, Stehen, Sprint, Drehen, Gehen, Sonderbewegungen). Ansehen: `WKICK_SOFTWARE=1 WKICK_REC=/tmp/rec/x:300 WKICK_SCENE=streaker cargo run --release` (Bilder als PNG); `WKICK_FIXCAM=x,y,höhe,zielx,ziely` feste Kamera, `WKICK_FOCUS=x,y,abstand` Kamera auf eine Stelle, `WKICK_CLOSE=4` Nahaufnahme des Ballführenden.
 
 ## Online (PHP-Lobby)
 
@@ -123,19 +124,18 @@ Bei Controllern bewegt der Stick bzw. das Steuerkreuz den Cursor, A bestätigt, 
 | Aktion | Controller | Tastatur 1 | Tastatur 2 |
 |---|---|---|---|
 | Laufen | linker Stick / Steuerkreuz | WASD | Pfeiltasten |
-| Pass (halten = weiter) | A | J | . (oder Num 1) |
-| Schuss (halten = Kraft) | X | K | - (oder Num 2) |
-| Flanke / Lupfer | B | L | Ö (oder Num 3) |
-| Steilpass | Y | I | Ä (oder Num 5) |
-| Sprint (Ball weiter vorlegen) | RT | Shift | Shift rechts (oder Num 0) |
-| Spielerwechsel | LB | Q | , (oder Num 4) |
-| Effet (Schlenzer, angeschnittene Pässe) | RB | E | Ü (oder Num 6) |
-| Trick: Stick zurück = Ball zurückziehen, ohne Stick = hochhalten | LT | F | # (oder Num 8) |
-| Abwehr: Tackling / Grätsche / Torwart raus (halten) / Mitspieler presst | B / X / Y / RB | L / K / I / E | |
+| Pass (halten = weiter) / Abwehr: Druck machen | A | J | . (oder Num 1) |
+| Schuss (halten = Kraft) / Abwehr: Grätsche | X | K | - (oder Num 2) |
+| Flanke / hoher Ball / Abwehr: Druck machen | B | L | Ö (oder Num 3) |
+| langer Ball in den Lauf / Abwehr: Torwart raus | Y | I | Ä (oder Num 5) |
+| Sprint | RT | Shift | Shift rechts (oder Num 0) |
+| Spielerwechsel (mit Ball: Mitspieler startet in die Tiefe) | LB | Q | , (oder Num 4) |
+| Abwehr: Mitspieler presst | RB | E | Ü (oder Num 6) |
+| Dribbeln (langsam, Ball eng; im Stand zum Tor drehen; mit Sprint: Ball vorlegen) | LT | F | # (oder Num 8) |
 | Pause | Start | Esc | Rücktaste |
 
-- **Standards (Einwurf, Freistoß, Ecke, Abstoß, Elfmeter):** Die Kamera springt hinter den Schützen – tief bei Einwurf, Elfmeter und Freistößen bis 35 m vor dem Tor, sonst hoch mit Überblick. Die Trick-Taste (LT / F) wechselt die Ansicht. Gedreht wird relativ zur Kamera hinter dem Schützen: A/D bzw. Stick nach links/rechts drehen ihn, solange gehalten wird – frei im Kreis (beim Einwurf nur ins Feld). Loslassen = Richtung bleibt. Die Kamera bleibt dabei immer vor den Tribünen. Spielerwechsel-Taste ruft einen Mitspieler zum Ball.
-- **Torwart mit Ball in der Hand:** Du steuerst ihn selbst – drehen wie beim Standard, Pass = Abwurf zum Mitspieler in Blickrichtung, Flanke/Schuss = Abschlag (Weite über die Drückdauer). Nach 12 s wirft er von allein ab.
+- **Steuerung wie in GF:** Der Stick wirkt erst ab drei Viertel Ausschlag (sonst stehen); ohne Taste läuft man, mit Sprint sprintet man, mit Dribbeln geht man langsam mit dem Ball. Dieselbe Taste macht je nach Lage Angriff oder Abwehr: Hat die eigene Mannschaft den Ball (eher), spielst du, sonst verteidigst du. Die Auswahl springt wie in GF automatisch auf den Spieler, der am ehesten an den Ball kommt; die Wechsel-Taste wählt selbst.
+- **Standards (Einwurf, Freistoß, Ecke, Elfmeter):** Du bekommst den Schützen; die Kamera springt hinter ihn – tief bei Einwurf, Elfmeter und Freistößen bis 35 m vor dem Tor, sonst hoch mit Überblick; die Dribbel-Taste (LT / F) wechselt die Ansicht. Gedreht wird relativ zur Kamera: Stick bzw. A/D nach links/rechts drehen ihn, solange gehalten wird (beim Einwurf nur ins Feld). Abstoß und Abwurf macht wie in GF der Torwart selbst.
 - **Hohe Bälle:** Ein gelber Ring markiert, wo der Ball aufkommt.
 - **Torwart am Fuß:** Ein Rückpass zum Torwart wird vom Menschen weitergespielt; danach springt die Steuerung zurück auf den Feldspieler.
 - **Fouls:** Ein Hinweis nennt den Grund (z. B. „von hinten in die Beine“, „Grätsche – Ball verfehlt“, „Rempler“). Ein Tackling, das den Ball erreichen kann, ist nie ein Foul.
@@ -148,23 +148,19 @@ Bei Controllern bewegt der Stick bzw. das Steuerkreuz den Cursor, A bestätigt, 
 - **Passhilfe:** je Gerät unter *Einstellungen → Controller* einstellbar (manuell, halb, voll).
 - **Menüs:** komplett mit Controller oder Pfeiltasten bedienbar. Enter/A wählt aus, Esc/B geht zurück, Q/E bzw. LB/RB wechseln die Reiter.
 
-## Pässe, Schüsse, Finten
+## Pässe und Schüsse (wie in GF)
 
-**Stärke über die Drückdauer:** Kurz tippen ergibt einen ganz schwachen Ball, lange halten einen festen. Volle Kraft erreichst du nach etwa 1 s.
+**Stärke über die Drückdauer:** kurz tippen = schwach, lange halten = fest; spätestens nach 0,5 s wird ausgeführt, die Kraftanzeige füllt sich in 1 s. Die Richtung gibt der Stick vor, die GF-Automatik (`AI_GetPass`) sucht den Mitspieler in dieser Richtung und gleicht Richtung und Kraft teilweise an.
 
 | Aktion | Verhalten |
 |---|---|
-| **Pass** | Die Richtung gibst du grob mit dem Stick vor. Gespielt wird zu einem Mitspieler in diesem Bereich; steht dort keiner nah genug, geht der Pass ins Leere. Die Passhilfe gleicht die Stärke teilweise aus: manuell 20 %, halb 50 %, voll 85 %. |
-| **Steilpass** | Die Kraft steuerst du komplett selbst, wie beim Schuss. Der Ball geht in den Lauf des Mitspielers. |
-| **Flanke / hoher Ball** | Die Weite steuerst du komplett selbst; die Richtung rastet auf einen Mitspieler ein. |
-| **Schuss** | Zu viel Kraft heißt: Der Ball geht oft drüber. |
+| **Pass** | flach zum Mitspieler in Stick-Richtung (Automatik: Richtung 40 %, Kraft 70 %). |
+| **Langer Ball** | flach in den Lauf, ein Stück vor den Mitspieler (Richtung 20 %, Kraft 70 %). |
+| **Hoher Ball / Flanke** | hoch zum Mitspieler (Richtung 20 %, Kraft 50 %). |
+| **Schuss** | aufs Tor; die Stick-Richtung bestimmt die Ecke, Kraft über die Drückdauer. |
 
-- **Rechter Stick:** Er gibt die Richtung für Pass und Schuss vor, unabhängig von der Laufrichtung. Ist er in Ruhe, gilt die Laufrichtung.
-- **Schwierige Winkel:** Für einen Pass quer oder nach hinten spielen gute Techniker hinter dem Standbein oder mit der Hacke. Schwächere Techniker werden dabei ungenau und langsam.
-- **Ball-Modus** (pro Controller einstellbar):
-  - *Standard:* LT halten + Aktionstaste ergibt eine Finte (Pass-, Schuss- oder Flankenfinte). LT + rechter Stick nach hinten zieht den Ball zurück, je weiter der Stick ausgelenkt ist, desto kräftiger. LT + rechter Stick zur Seite nimmt den Ball mit, LT allein hält ihn hoch. Tippst du während des Aufladens kurz LT, bricht die Aktion ab und wird zur Finte.
-  - *Ball-Taste:* LT gehalten heißt normales Spiel mit dem Ball. Lässt du LT los, berührt der Spieler den Ball nicht, du kannst einfach vom Ball weglaufen, und Aktionstasten werden zu Finten.
-- **Finten:** Gegner in der Nähe fallen je nach Deckungsstärke darauf herein, bei der Schussfinte werfen sie sich auch mal in den Schuss.
+- **Passhilfe** (je Gerät): *halb* = GF-Werte wie oben, *manuell* = Automatik auf ein Viertel, *voll* = ganz automatisch.
+- Zwischen Tastendruck und Ballkontakt liegt die Ausholbewegung; ist man nicht am Ball, wartet die Aktion bis zu 2 s auf den Ball (Direktabnahme).
 
 ## Profile und eigene Belegung
 
@@ -175,31 +171,20 @@ Unter *Einstellungen → Steuerung* im Hauptmenü und unter *Einstellungen* im P
   - *Alternativ* – Schuss auf B/○, Flanke auf X/□, Sprint auf RB
   - *Nintendo-Anordnung* – A rechts
   - *Eigene Belegung* – jede Aktion antippen, dann die gewünschte Taste drücken; Doppelbelegungen werden getauscht
-- **Passhilfe** und **Ball-Modus.** Änderst du sie im Pausenmenü, gelten sie sofort.
+- **Passhilfe.** Änderst du sie im Pausenmenü, gilt sie sofort.
 
 Xbox und PlayStation haben die vier Aktionstasten an derselben Stelle, nur die Symbole unterscheiden sich. Die Hinweise im Menü zeigen automatisch die passenden Symbole.
 Das Profil wird pro Controller-Modell gespeichert.
 
 ## Wie realistisch ist die Physik?
 
-- **Ball:** Er wird nie an Spieler „gezogen“. Er hat Luftwiderstand (inkl. „Drag-Crisis“), Magnus-Effekt (Effet), Wind mit Böen und Drall. Er springt je nach Platz auf und prallt an Pfosten, Latte, Netz und Körpern ab (geblockte Schüsse).
-- **Spieler:** Sie spielen den Ball nur, wenn er in Reichweite von Fuß, Körper oder Kopf ist:
-  - Dribbling besteht aus einzelnen Ballkontakten. Beim Sprint legt der Spieler den Ball weiter vor, sodass ein Gegner dazwischengehen kann.
-  - Die Annahme hängt von Technik und Ballgeschwindigkeit ab. Zu scharfe Bälle springen weg.
-  - Ein Schuss oder Pass wird beim nächsten Ballkontakt ausgeführt. Der Treffpunkt entscheidet über das Ergebnis: Volley, Dropkick, Ball in den Rasen, verunglückt mit dem Schienbein.
-  - Bei Tackling oder Grätsche wird zuerst der Ball gespielt. Wer nur den Gegner trifft, foult.
-- **Wetter:**
-  - Nässe: Der Ball rutscht flach weiter und Spieler rutschen aus.
-  - Pfützen: Der Ball bleibt stecken oder spritzt.
-  - Schnee: Der Ball springt kaum und rollt schwer, außerdem gibt es einen orangen Ball.
-  - Nebel: weniger Sicht, die KI macht mehr Fehler.
-  - Hitze: schnellere Ermüdung.
-  - Kälte: dichtere Luft und mehr Luftwiderstand.
-- **Ausdauer:** kurzfristig durch Sprints und langfristig über das ganze Spiel. Müde Spieler sind langsamer und ungenauer.
-- **Fouls:** Vorteil, Elfmeter, Notbremse, Gelb, Gelb-Rot und Rot.
-- **Verletzungen:** von „angeschlagen“ bis „muss raus“. Muskelverletzungen kommen auch ohne Foul vor.
+- **Ball** (GF `ball.cpp`): Er wird nie an Spieler „gezogen“. Schwerkraft, Luftwiderstand, Rasenreibung mit Grashöhe, Aufsprung, Drall aus dem Rasenkontakt und Effet; Pfosten, Latte, weiches Tornetz, Abpraller an Körperteilen.
+- **Spieler:** Sie spielen den Ball nur im Trefferbild ihrer Bewegung, wenn er erreichbar ist; Annahme, Dribbling, Pass und Schuss hängen von Technik, Tempo und Körperausrichtung ab (GF-Rechnungen). Tackling und Grätsche spielen den Ball, wenn er erreichbar ist – sonst trifft man die Beine.
+- **Wetter:** Nässe lässt den Ball flacher und weiter rollen, Pfützen bremsen und spritzen, Schnee bremst stark und dämpft den Aufsprung, Wind trägt hohe Bälle, Kälte macht die Luft dichter, Nebel nimmt Sicht.
+- **Ausdauer:** wie in GF über den gelaufenen Weg und die Ausdauer; müde Spieler sind langsamer und ungenauer, faulere Laufwege fern vom Ball.
+- **Fouls:** GF-Schwere (Zeitpunkt, Ballnähe, von hinten), Vorteil, Elfmeter, Gelb, Gelb-Rot, Rot bei Notbremse.
 - **Wechsel:** Die Anzahl ist frei einstellbar. Wechsel werden bei der nächsten Unterbrechung ausgeführt.
-- **Nachspielzeit:** hängt von Toren, Wechseln und Verletzungen ab.
+- **Nachspielzeit:** hängt von Toren, Wechseln und Unterbrechungen ab.
 
 ## Noch offen / Ideen für die nächsten Schritte
 
@@ -245,26 +230,17 @@ Die fertigen Pakete (.rpm/.deb/AppImage) liegen unter `src-tauri/target/release/
 - **Kommentator** auf Deutsch über die Sprachausgabe des Systems (Web Speech API) mit Untertiteln: Begrüßung, Schüsse, Paraden, Tore mit Spielstand/Ausgleich/Doppelpack, Fouls, Karten, Ecken, Wechsel, Halbzeit, Abpfiff, Füllsätze zu Ballbesitz/Wetter. Einstellungen → Allgemein: Sprache + Untertitel / nur Untertitel / aus, Stimme, Lautstärke. Unter Linux braucht WebKitGTK dafür eine installierte Sprachausgabe (z. B. speech-dispatcher mit deutscher Stimme); sonst erscheinen nur die Untertitel.
 - **Publikum:** Raunen bei Chancen, Pfiffe/Buhrufe bei Fouls der Gäste, Applaus, Gesänge mit Klatschen nach Toren und zwischendurch.
 - **Stimmung (zufällig je Spiel):** Choreografie in Vereinsfarben hinter dem Tor, Pyrotechnik im Fanblock (Anpfiff, nach Toren, zwischendurch – öfter). Selten und höchstens einmal je Spiel, gegen Ende der 1. oder in der 2. Halbzeit: eine Fackel fliegt auf den Platz (ca. jedes 8. Spiel) oder ein Flitzer (ca. jedes 20. Spiel). Entwickler: `WKICK_ATMOS=all`.
-- **Realismus im Spiel:** Sprint kostet Kraft (Sprintreserve, erholt sich beim Traben/Gehen – nach einem langen Sprint geht erst einmal nur Tempo-Laufen), Beinbewegung passt zum Tempo, niemand steht starr (kleine Schritte, Gewicht verlagern). Mitspieler begleiten den Ballführenden im gleichen Tempo und bieten sich in freien Räumen an, statt ihn zu überholen; Steilläufe nur einzeln und mit Kraft. Verteidiger laufen im Vollsprint zurück auf die Torseite und stellen dann (Abstand halten, verzögern, erst bei Hilfe oder Tornähe attackieren).
 - **Kamera-Regie (TV-Kamera):** ruhig wie im Fernsehen (weiche Feder mit begrenztem Schwenktempo), fährt nie in die Tribüne. Vorausschau in Ballrichtung, zoomt bei langen Bällen auf, Torschütze nah beim Jubel, Elfmeter hinter dem Schützen, Ecke mit Strafraum, Einwurf/Abstoß passend; zeigt Flug und Landung der Fackel und folgt dem Flitzer.
-- **Standards lebendiger:** Die nächsten Mitspieler bieten sich an (kommen entgegen, lösen sich), Gegenspieler decken, alle schauen zum Ball. Beim eigenen Standard ruft die Spielerwechsel-Taste (LB / Q) den Mitspieler in Stick-Richtung zu dir.
-- **Spielunterbrechung** (Flitzer oder Fackel auf dem Platz): Der Flitzer klettert aus der Tribüne über die Werbebande, läuft im Zickzack übers Feld, schlägt Haken; Ordner kommen vom Spielfeldrand, fangen ihn und führen ihn ab. Die Spieler stehen in kleinen Gruppen zusammen und reden, einzelne holen sich am Rand etwas zu trinken, die Torhüter gehen in ihr Tor; alle schauen immer wieder zum Geschehen und weichen aus. Weiter geht es, wenn alle vom Platz sind (Fackel: ca. 15 s). unten steht „Überspringen“ mit dem Bestätigen-Knopf jedes Spielers (= Pass-Taste: A/✕, J, . …). Haben alle gedrückt, geht es sofort weiter (online zählen beide Seiten).
+- **Spielunterbrechung** (Flitzer oder Fackel auf dem Platz): Der Flitzer klettert aus der Tribüne über die Werbebande, läuft im Zickzack übers Feld, schlägt Haken; Ordner kommen vom Spielfeldrand, fangen ihn und führen ihn ab. Die Spieler stehen in kleinen Gruppen zusammen und reden, einzelne holen sich am Rand etwas zu trinken, die Torhüter gehen in ihr Tor; alle schauen immer wieder zum Geschehen und weichen aus. Weiter geht es mit einem Freistoß für die Mannschaft am Ball, wenn alle vom Platz sind (Fackel: ca. 15 s). unten steht „Überspringen“ mit dem Bestätigen-Knopf jedes Spielers (= Pass-Taste: A/✕, J, . …). Haben alle gedrückt, geht es sofort weiter (online zählen beide Seiten).
 - **Schnellwechsel:** Bei Ecke, Einwurf, Abstoß, Freistoß oder Foul schiebt sich je eigenem Team ein Vorschlag herein (Heim links, Gast rechts) – immer nur eine Personalie (verletzt, müde, Gelb-Rot-Gefahr). Annehmen: View/Share/− bzw. Tastatur 1: `1`, Tastatur 2: Enter. Ablehnen: rechten Stick drücken (R3) bzw. `2` / `+`. Ohne offenen Vorschlag fordert die Annehmen-Taste selbst einen an.
 - **Radar** unten rechts mit allen Spielern (eigene Spieler mit Farbring), ein-/ausblendbar im Pausenmenü und unter Einstellungen.
 
-## Standards ausführen (Abstoß, Einwurf, Ecke, Freistoß)
+## Standards ausführen (Einwurf, Ecke, Freistoß, Elfmeter)
 
-- **Zielen:** Stick seitlich oder A/D bzw. Pfeil links/rechts drehen die Richtung gleichmäßig nach links/rechts – mit Tasten also fein einstellbar. Eine Linie zeigt Richtung (gestrichelt) und beim Aufladen die Kraft (gelb, wird länger; Flanke/Ecke als Bogen).
-- **Kraft:** Pass/Schuss/Flanke halten – nach ca. 0,5 s volle Kraft (überall im Spiel).
-- **Andrehen:** Effet-Taste (RB / E) beim Loslassen halten → der Ball bekommt Kurve (rechter Fuß nach links, linker nach rechts); die Linie zeigt die Kurve.
-- Beim ruhenden Ball gibt es keine Finten – Pass usw. führen immer aus, auch im Ball-Tasten-Modus. Jedes Gerät des Teams kann ausführen.
-
-## Ball-Modus (je Controller einstellbar)
-
-- **Liegen lassen (Vorgabe):** Ohne Taste dribbelt der Spieler automatisch. LT / F halten = Ball liegen lassen (vorbeilaufen, Ball durchlassen); dabei sind Pass/Schuss/Flanke/Steil Finten. LT + rechter Stick zurück = Ball zurückziehen.
-- **Standard:** LT halten = enge Ballführung, Tricks und Finten.
-- **Ball-Taste:** LT halten = am Ball, loslassen = liegen lassen / Finten.
-- Beim ruhenden Ball (Standards) führen die Tasten immer aus.
+- **Ablauf wie in GF:** Pfiff → 2 s auslaufen → Schnitt, alle stehen auf ihren Plätzen → 2 s → Ausführung. Die CPU führt sofort aus, du drückst, wann du willst.
+- **Zielen:** Stick seitlich oder A/D bzw. Pfeil links/rechts drehen die Richtung gleichmäßig nach links/rechts.
+- **Kraft:** Pass/Schuss/Flanke halten – wie im Spiel.
+- Abstoß und Abwurf aus der Hand macht der Torwart selbst (wie in GF).
 
 ## Mitspieler im Spiel
 

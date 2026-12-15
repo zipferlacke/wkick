@@ -1,19 +1,11 @@
 //! Körper aller Figuren auf dem Platz = GF-Bewegungsengine (`crate::gf::humanoid`), 1:1.
 //!
-//! Die Spiel-KI (sim/gf.rs, ai.rs, control.rs, rules.rs) entscheidet wie bisher, *was* ein
-//! Spieler will (Laufrichtung/Tempo, Blick, Pass/Schuss, Grätsche, Torwartparade …). Daraus
-//! entstehen hier GF-Befehlslisten (wie `ElizaController::RequestCommand` /
-//! `PlayerController::_…Command`), und die GF-Figur wählt daraus ihre Bewegung – nach Tempo,
-//! Richtung, Fuß, Körperausrichtung und Ballkontakt, genau wie im Original. Position, Tempo und
-//! Blickrichtung der Spieler kommen danach ausschließlich aus der Figur.
+//! Die Befehle kommen aus dem GF-Spiel (sim/gfm: ElizaController, HumanController,
+//! RefereeController), die Figur wählt daraus ihre Bewegung und spielt den Ball selbst – genau
+//! wie im Original. Position, Tempo und Blickrichtung kommen ausschließlich aus der Figur.
 //!
-//! Die Figur läuft mit 100 Bildern/s (wie GF), die Simulation mit 60 – je Simulationsschritt
-//! laufen ein bis zwei Figurenbilder. Für die Darstellung wird zwischen den letzten beiden
-//! Figurenbildern gemittelt.
-//!
-//! Ballkontakt: Im Trefferbild der GF-Bewegung führt das Spiel den Kontakt mit seinen eigenen
-//! Ballregeln aus (Annahme, Dribbeln, Pass/Schuss, Torwart, Grätsche), bis die GF-Ballphysik
-//! portiert ist.
+//! Alles läuft mit 100 Schritten/s (wie GF), die Darstellung mit 60 Bildern – je Bild laufen ein
+//! bis zwei Schritte; für die Darstellung wird zwischen den letzten beiden Figurenbildern gemittelt.
 use super::officials::OFFICIAL_BASE;
 use super::player::*;
 use super::env::{HALF_L, HALF_W};
@@ -82,29 +74,12 @@ pub struct Bodies {
     pub players: Vec<Option<Humanoid>>,
     pub officials: Vec<Option<Humanoid>>,
     acc: f32,
-    /// GF-Spielzeit (ms), +10 je Figurenbild
+    /// GF-Spielzeit (ms), +10 je Schritt
     pub time_ms: i64,
-    /// Ballbahn ab Beginn des Simulationsschritts, 10-ms-Schritte
-    path: Vec<Vector3>,
-    path_off_ms: i32,
     /// letzter Ballkontakt je Spieler (GF-Zeit) und Art
     pub last_touch_ms: Vec<i64>,
     pub last_touch_type: Vec<TouchType>,
-    /// Stolpern schon an die Figur gegeben (je Spieler)
-    tripped: Vec<bool>,
-    /// gewünschte Sturzart (GF TripMe: 2 stolpern/fallen, 3 umgegrätscht), 0 = nach Tempo
-    trip_req: Vec<i32>,
-    /// Stoßrichtung (vom Foulenden zum Gefoulten), GF: TripMe(tripVector)
-    trip_dir: Vec<Vec2>,
-    /// Zeitpunkt des Tors (GF-Zeit) für den Jubel
-    pub goal_ms: i64,
-    pub was_goal: bool,
-    /// letzter Ballkontakt durch die Figur (Trefferbild), für den Rückfall der Spiel-Ballkontakte
-    pub gf_touch_ms: Vec<i64>,
-    /// GF MentalImage: alle 100 ms die damals vorhergesagte Ballbahn (neueste zuerst, höchstens 3)
-    images: Vec<(i64, Vec<Vector3>)>,
-    /// Zielrichtung beim Standard / Torwart mit Ball in der Hand (der Körper dreht sich mit
-    /// GF-Drehbewegungen dorthin)
+    /// Zielrichtung beim Standard (Mensch dreht relativ zur Kamera)
     pub aim: Vec<Option<f32>>,
     /// Flitzer/Ordner: GF-Figur und eine Hilfsperson mit Tempo/Blick (Weg macht extras.rs)
     pub extras: Vec<Option<Humanoid>>,
@@ -114,19 +89,12 @@ pub struct Bodies {
 /// Index der Hilfspersonen (Flitzer, Ordner) in der Sicht der GF-Figur
 pub const EXTRA_BASE: usize = 2000;
 
-/// MentalImage::maxDistanceDeviation
-const MENTAL_MAX_DEVIATION: f32 = 2.5;
-
 impl Bodies {
     fn ensure(&mut self, n: usize, no: usize) {
         if self.players.len() < n {
             self.players.resize(n, None);
             self.last_touch_ms.resize(n, -100_000);
             self.last_touch_type.resize(n, TouchType::None);
-            self.tripped.resize(n, false);
-            self.trip_req.resize(n, 0);
-            self.trip_dir.resize(n, Vec2::ZERO);
-            self.gf_touch_ms.resize(n, -100_000);
             self.aim.resize(n, None);
         }
         if self.officials.len() < no {
@@ -143,10 +111,14 @@ impl Bodies {
 }
 
 /// Sicht der GF-Figur auf das Spiel
-struct MatchWorld<'a> {
+pub struct MatchWorld<'a> {
     m: &'a mut Match,
-    /// gerade bearbeitete Figur ist ein Offizieller
+    /// gerade bearbeitete Figur ist ein Offizieller/Hilfsperson
     official: bool,
+}
+
+pub fn world(m: &mut Match) -> MatchWorld<'_> {
+    MatchWorld { m, official: false }
 }
 
 impl MatchWorld<'_> {
@@ -159,12 +131,12 @@ impl MatchWorld<'_> {
             &self.m.players[p]
         }
     }
-    fn in_play(&self) -> bool {
-        matches!(self.m.phase, Phase::Play) && self.m.hold <= 0.0
+    fn is_player(&self, p: usize) -> bool {
+        p < OFFICIAL_BASE && p < self.m.players.len()
     }
 }
 
-fn stats_of(p: &Player) -> PlayerStats {
+pub fn stats_of(p: &Player) -> PlayerStats {
     let s = &p.sk;
     PlayerStats {
         balance: s.strength * 0.5 + s.agility * 0.5,
@@ -194,115 +166,97 @@ fn stats_of(p: &Player) -> PlayerStats {
 
 impl World for MatchWorld<'_> {
     fn ball_predict(&self, ms: i32) -> Vector3 {
-        let b = &self.m.body;
-        let k = ((ms.max(0) + b.path_off_ms) / 10) as usize;
-        if b.path.is_empty() {
-            return gv3(self.m.ball.pos);
-        }
-        if k == 0 {
-            return gv3(self.m.ball.pos);
-        }
-        b.path[(k - 1).min(b.path.len() - 1)]
+        self.m.bp(ms)
     }
     fn ball_movement(&self) -> Vector3 {
         gv3(self.m.ball.vel)
     }
     /// Match::GetMentalImage(reaktionszeit)->GetBallPrediction(ms)
     fn mental_ball_prediction(&self, image_time_ms: i32, ms: i32) -> Vector3 {
-        let real = self.ball_predict(ms);
-        let b = &self.m.body;
-        if b.images.is_empty() {
-            return real;
-        }
-        let k = ((image_time_ms as f32 / 100.0).round() as usize).min(b.images.len() - 1);
-        let (stamp, pred) = &b.images[k];
-        if pred.is_empty() {
-            return real;
-        }
-        let mut index = ms as i64 + b.time_ms - stamp;
-        if index >= pred.len() as i64 * 10 {
-            index = pred.len() as i64 * 10 - 10;
-        }
-        let index = (index / 10).max(0) as usize;
-        pred[index.min(pred.len() - 1)].enforce_maximum_deviation(&real, MENTAL_MAX_DEVIATION)
+        let k = self.m.image_index(image_time_ms);
+        self.m.mi_ball(k, ms)
     }
     fn ball_touch(&mut self, t: Vector3) {
-        if self.m.ball.held {
-            self.m.ball.vel = Vec3::ZERO;
-            return;
-        }
-        self.m.ball.vel = Vec3::new(t.c[0], t.c[1], t.c[2]);
+        self.m.gf_ball_touch(t);
     }
-    fn ball_set_rotation(&mut self, _x: f32, _y: f32, _z: f32, _b: f32) {}
+    fn ball_set_rotation(&mut self, x: f32, y: f32, z: f32, b: f32) {
+        self.m.ball.set_rotation(x, y, z, b);
+        self.m.ball.refresh(&self.m.env);
+    }
     fn ball_set_position(&mut self, pos: Vector3) {
-        if self.m.ball.held {
-            self.m.ball.pos = Vec3::new(pos.c[0], pos.c[1], pos.c[2].max(0.2));
-        }
+        self.m.ball.set_position(Vec3::new(pos.c[0], pos.c[1], pos.c[2]));
+        self.m.ball.refresh(&self.m.env);
     }
     fn ball_retainer(&self) -> Option<usize> {
-        if self.m.ball.held {
-            self.m.ball.last_touch
-        } else {
-            None
+        self.m.gfm.retainer
+    }
+    fn set_ball_retainer(&mut self, p: Option<usize>) {
+        self.m.gfm.retainer = p;
+        self.m.ball.held = p.is_some();
+        if let Some(k) = p {
+            if self.is_player(k) && self.m.players[k].is_gk {
+                let (team, keeper) = (self.m.players[k].team, self.m.players[k].name.clone());
+                self.m.event(super::events::GameEvent::Save { team, keeper, caught: true });
+            }
         }
     }
-    fn set_ball_retainer(&mut self, _p: Option<usize>) {}
     fn actual_time_ms(&self) -> i64 {
         self.m.body.time_ms
     }
     fn is_in_play(&self) -> bool {
-        self.in_play()
+        self.m.gfm.in_play
     }
     fn is_in_set_piece(&self) -> bool {
-        matches!(self.m.phase, Phase::SetPiece { .. })
+        self.m.gfm.in_set_piece
     }
     fn designated_possession_player(&self) -> Option<usize> {
-        self.m.gf.designated
+        Some(self.m.designated())
     }
     fn team_designated_possession_player(&self, team: u8) -> Option<usize> {
         if team > 1 {
             return None;
         }
-        self.m.gf.teams[team as usize].designated
+        Some(self.m.designated_team(team))
     }
     fn last_touch_team(&self) -> Option<u8> {
-        self.m.ball.last_touch.map(|_| self.m.ball.last_touch_team)
+        self.m.gfm.last_touch_team
     }
     fn team_last_touch_bias(&self, team: u8, decay_ms: i32) -> f32 {
         if team > 1 {
             return 0.0;
         }
-        match self.team_last_touch_player(team) {
-            Some(p) => self.last_touch_bias(p, decay_ms, None),
-            None => 0.0,
-        }
+        self.m.team_last_touch_bias(team, decay_ms)
     }
     fn team_last_touch_player(&self, team: u8) -> Option<usize> {
         if team > 1 {
             return None;
         }
-        let b = &self.m.body;
-        (0..b.last_touch_ms.len())
-            .filter(|&i| i < self.m.players.len() && self.m.players[i].team == team && b.last_touch_ms[i] > -100_000)
-            .max_by_key(|&i| b.last_touch_ms[i])
+        self.m.gfm.tm[team as usize].last_touch_player
     }
     fn team_best_possession_player(&self, team: u8) -> Option<usize> {
-        self.team_designated_possession_player(team)
+        if team > 1 {
+            return None;
+        }
+        self.m.best_possession_player(team)
     }
     fn team_dynamic_side(&self, team: u8) -> f32 {
         if team > 1 {
             return -1.0;
         }
-        self.m.gf_side(team)
+        self.m.side(team)
     }
     fn set_last_touch_player(&mut self, p: usize, tt: TouchType) {
-        if p >= OFFICIAL_BASE {
+        if !self.is_player(p) {
             return;
         }
-        self.m.touch_by(p);
-        self.m.body.last_touch_type[p] = tt;
+        self.m.set_last_touch_player(p, tt);
     }
-    fn select_player(&mut self, _team: u8, _p: usize) {}
+    fn select_player(&mut self, team: u8, p: usize) {
+        if team > 1 || !self.is_player(p) {
+            return;
+        }
+        self.m.select_player_pub(team, p);
+    }
     fn pitch_half_w(&self) -> f32 {
         HALF_L
     }
@@ -313,68 +267,83 @@ impl World for MatchWorld<'_> {
         self.pl(p).team
     }
     fn player_position(&self, p: usize) -> Vector3 {
-        gv(self.pl(p).pos)
+        if self.is_player(p) {
+            self.m.gpos(p)
+        } else {
+            gv(self.pl(p).pos)
+        }
     }
     fn player_movement(&self, p: usize) -> Vector3 {
-        gv(self.pl(p).vel)
+        if self.is_player(p) {
+            self.m.gmov(p)
+        } else {
+            gv(self.pl(p).vel)
+        }
     }
     fn player_direction_vec(&self, p: usize) -> Vector3 {
+        if self.is_player(p) {
+            return self.m.gdir(p);
+        }
         let pl = self.pl(p);
         let d = if pl.vel.length() > 0.5 { pl.vel.normalize() } else { pl.facing_dir() };
         gv(d)
     }
     fn player_body_direction_vec(&self, p: usize) -> Vector3 {
+        if self.is_player(p) {
+            if let Some(h) = self.m.hum(p) {
+                return h.body_direction_vec();
+            }
+        }
         gv(self.pl(p).facing_dir())
     }
     fn stats(&self, p: usize) -> PlayerStats {
-        stats_of(self.pl(p))
+        if !self.is_player(p) {
+            return stats_of(self.pl(p));
+        }
+        // Player::GetStat: Grundwert · Schwierigkeit · Ermüdung
+        let mut st = stats_of(self.pl(p));
+        let mut mult = 0.3 + 0.7 * self.m.difficulty_for(self.m.players[p].team);
+        mult *= 0.7 + 0.3 * self.m.gfm.pl.get(p).map(|x| x.fatigue_inv).unwrap_or(1.0);
+        st.scale(mult);
+        st
     }
     fn max_velocity(&self, p: usize) -> f32 {
-        let pl = self.pl(p);
-        let own = self.m.ball.owner == Some(p);
-        // Sprint aus der Spielerwertung (Ausdauer, Verletzung), mindestens das GF-Lauftempo
-        let mut s = pl.clone();
-        s.sprint = true;
-        s.top_speed(own).clamp(WALK_SPRINT_SWITCH + 0.5, 10.0)
+        if self.is_player(p) {
+            return self.m.gmax_vel(p);
+        }
+        let pace = stats_of(self.pl(p)).velocity;
+        SPRINT_VELOCITY * (0.9 + pace * 0.1)
     }
     fn height(&self, p: usize) -> f32 {
         self.pl(p).height
     }
     fn has_possession(&self, p: usize) -> bool {
-        if p >= OFFICIAL_BASE {
-            return false;
-        }
-        if self.m.ball.owner == Some(p) {
-            return true;
-        }
-        self.m.gf.designated == Some(p) && self.pl(p).pos.distance(self.m.ball.xy()) < 1.2 && self.m.ball.pos.z < 1.0
+        self.is_player(p) && self.m.gfm.pl.get(p).map(|x| x.has_possession).unwrap_or(false)
     }
     fn is_goalkeeper(&self, p: usize) -> bool {
-        self.pl(p).is_gk
+        self.is_player(p) && self.m.gf_role(p) == crate::sim::gfm::GfRole::Gk
     }
-    /// IController::GetReactionTime_ms (+ PlayerController: KI-Stärke, hier mittel)
     fn reaction_time_ms(&self, p: usize) -> i32 {
-        let st = stats_of(self.pl(p));
-        (80.0 - st.reaction * 40.0).round() as i32 + 50
+        if self.is_player(p) {
+            self.m.controller_reaction_time_ms(p)
+        } else {
+            60
+        }
     }
     fn controller_float_velocity(&self, p: usize) -> f32 {
-        self.pl(p).want_vel.length()
+        if !self.is_player(p) {
+            return self.pl(p).want_vel.length();
+        }
+        self.m.controller_float_velocity(p)
     }
-    fn allow_last_ditch(&self, _p: usize, _include_pre_touch: bool) -> bool {
-        false
+    fn allow_last_ditch(&self, p: usize, include_pre_touch: bool) -> bool {
+        self.is_player(p) && self.m.allow_last_ditch(p, include_pre_touch)
     }
     fn last_touch_bias(&self, p: usize, decay_ms: i32, time_ms: Option<i64>) -> f32 {
-        if p >= OFFICIAL_BASE || decay_ms <= 0 {
+        if !self.is_player(p) {
             return 0.0;
         }
-        let b = &self.m.body;
-        let lt = b.last_touch_ms.get(p).copied().unwrap_or(-100_000);
-        if lt <= -100_000 {
-            return 0.0;
-        }
-        let t = time_ms.unwrap_or(b.time_ms);
-        let d = (t - lt).max(0) as f32;
-        1.0 - (d / decay_ms as f32).clamp(0.0, 1.0)
+        self.m.player_last_touch_bias(p, decay_ms, time_ms)
     }
     fn last_touch_time_ms(&self, p: usize) -> i64 {
         self.m.body.last_touch_ms.get(p).copied().unwrap_or(-100_000)
@@ -383,28 +352,32 @@ impl World for MatchWorld<'_> {
         self.m.body.last_touch_type.get(p).copied().unwrap_or(TouchType::None)
     }
     fn closest_opponent_distance(&self, p: usize) -> f32 {
-        if p >= OFFICIAL_BASE {
+        if !self.is_player(p) {
             return 100.0;
         }
-        let me = self.pl(p);
-        self.m
-            .players
-            .iter()
-            .filter(|o| o.on_pitch && o.team != me.team)
-            .map(|o| o.pos.distance(me.pos))
-            .fold(100.0, f32::min)
+        let team = self.m.players[p].team;
+        let me = self.m.gpos(p);
+        self.m.active(1 - team).into_iter().map(|o| (self.m.gpos(o) - me).length()).fold(100.0, f32::min)
     }
     fn time_needed_to_get_to_ball_ms(&self, p: usize) -> i32 {
-        if p >= OFFICIAL_BASE {
+        if !self.is_player(p) {
             return 100_000;
         }
-        (self.m.gf.ttb.get(p).copied().unwrap_or(10.0) * 1000.0) as i32
+        self.m.gfm.pl.get(p).map(|x| x.ttb_ms).unwrap_or(1000)
     }
-    fn desired_time_to_ball_ms(&self, _p: usize) -> i32 {
-        0
+    fn desired_time_to_ball_ms(&self, p: usize) -> i32 {
+        if !self.is_player(p) {
+            return 0;
+        }
+        self.m.gfm.pl.get(p).map(|x| x.desired_ttb_ms).unwrap_or(0)
     }
-    fn external_controller_direction(&self, _p: usize) -> Option<Vector3> {
-        None
+    /// HumanController::GetDirection
+    fn external_controller_direction(&self, p: usize) -> Option<Vector3> {
+        if !self.is_player(p) || !self.m.is_human(p) {
+            return None;
+        }
+        let d = self.m.gfm.pl[p].input_dir;
+        Some(d.normalized_or(self.m.gdir(p)))
     }
     fn request_command(&mut self, p: usize, queue: &mut PlayerCommandQueue) {
         if p >= EXTRA_BASE {
@@ -422,163 +395,60 @@ impl World for MatchWorld<'_> {
             }
             queue.push(self.m.movement_command(&person, true));
         } else if p >= OFFICIAL_BASE {
-            self.m.official_commands(p - OFFICIAL_BASE, queue);
+            self.m.referee_commands(p - OFFICIAL_BASE, queue);
+        } else if !self.m.is_active(p) || self.m.hold > 0.0 {
+            // geht vom Platz / kommt herein: Weg aus mod.rs (Wechsel, Platzverweis)
+            let person = self.m.players[p].clone();
+            queue.push(self.m.movement_command(&person, false));
+        } else if self.m.is_human(p) {
+            self.m.human_request_command(p, queue);
         } else {
-            self.m.player_commands(p, queue);
+            self.m.eliza_request_command(p, queue);
         }
     }
-    fn ai_get_pass(&mut self, _p: usize, _ft: FunctionType, d: Vector3, pw: f32, _a: f32, _b: f32, t: Option<usize>) -> (Vector3, f32, Option<usize>) {
-        (d, pw, t)
+    fn ai_get_pass(&mut self, p: usize, ft: FunctionType, d: Vector3, pw: f32, a: f32, b: f32, t: Option<usize>) -> (Vector3, f32, Option<usize>) {
+        if !self.is_player(p) {
+            return (d, pw, t);
+        }
+        crate::sim::gfm::aif::get_pass(self.m, p, ft, &d, pw, a, b, t)
     }
-    fn ai_get_shot_direction(&mut self, _p: usize, d: Vector3, _a: f32) -> Vector3 {
-        d
+    fn ai_get_shot_direction(&mut self, p: usize, d: Vector3, a: f32) -> Vector3 {
+        if !self.is_player(p) {
+            return d;
+        }
+        crate::sim::gfm::aif::shot_direction(self.m, p, &d, a)
     }
     fn random(&mut self, min: f32, max: f32) -> f32 {
         if self.official {
             self.m.officials_rng.range(min, max)
         } else {
-            self.m.rng.range(min, max)
+            self.m.gfm.rng.range(min, max)
         }
     }
-    fn trigger_controlled_ball_collision(&mut self, _p: usize) {}
-    fn take_controlled_ball_collision(&mut self, _p: usize) -> bool {
-        false
+    fn trigger_controlled_ball_collision(&mut self, p: usize) {
+        if self.is_player(p) {
+            self.m.gfm.pl[p].trigger_controlled = true;
+        }
     }
+    fn take_controlled_ball_collision(&mut self, p: usize) -> bool {
+        if !self.is_player(p) {
+            return false;
+        }
+        std::mem::take(&mut self.m.gfm.pl[p].trigger_controlled)
+    }
+    /// Ballkontakt im Trefferbild: GF führt ihn aus; WKick meldet Pass/Schuss für Kommentar/Statistik
     fn on_touch(&mut self, p: usize, ft: FunctionType, cmd: &PlayerCommand) -> bool {
-        if p >= OFFICIAL_BASE {
+        if !self.is_player(p) {
             return true;
         }
-        self.m.gf_touch(p, ft, cmd);
-        true
+        self.m.note_kick(p, ft, cmd);
+        false
     }
 }
 
 impl Match {
-    /// GF-Befehlsliste für einen Spieler (ElizaController::RequestCommand, mit den Entscheidungen
-    /// der Spiel-KI als Eingabe)
-    fn player_commands(&mut self, i: usize, q: &mut PlayerCommandQueue) {
-        let p = self.players[i].clone();
-        let pos = gv(p.pos);
-        let in_play = matches!(self.phase, Phase::Play) && self.hold <= 0.0;
-        // nach dem Tor: GF-Jubel (ElizaController::_AddCelebration)
-        if let Phase::Goal { team, .. } = self.phase {
-            self.celebration_commands(i, team, q);
-            return;
-        }
-        if in_play {
-            let ball = self.ball.pos;
-            let near = p.pos.distance(ball.truncate()) < 12.0;
-            // Grätsche (rules::start_slide)
-            if let PState::Slide { dir, .. } = p.state {
-                q.push(PlayerCommand {
-                    desired_function_type: FunctionType::Sliding,
-                    use_desired_movement: true,
-                    desired_direction: gv(dir),
-                    desired_velocity_float: SPRINT_VELOCITY,
-                    use_desired_look_at: true,
-                    desired_look_at: pos + gv(p.vel) * 0.1 + gv(dir) * 10.0,
-                    ..Default::default()
-                });
-            }
-            // Torwartparade (rules: Dive) – _KeeperDeflectCommand
-            if p.is_gk && (matches!(p.state, PState::Dive { .. }) || self.gk_must_save(i)) && !self.ball.held {
-                q.push(PlayerCommand {
-                    desired_function_type: FunctionType::Deflect,
-                    use_desired_movement: false,
-                    use_desired_look_at: false,
-                    ..Default::default()
-                });
-            }
-            // Pass/Schuss/Flanke (ElizaController::_AddPass / Schuss)
-            if let Some((req, _)) = p.pending {
-                if near {
-                    let ft = match req.kind {
-                        super::kick::KickKind::Pass | super::kick::KickKind::Through => FunctionType::ShortPass,
-                        super::kick::KickKind::Lob | super::kick::KickKind::Clear => FunctionType::HighPass,
-                        super::kick::KickKind::Shot => FunctionType::Shot,
-                        _ => FunctionType::ShortPass,
-                    };
-                    let dir = (req.target - ball.truncate()).normalize_or(p.facing_dir());
-                    let mut c = PlayerCommand {
-                        desired_function_type: ft,
-                        use_desired_movement: false,
-                        use_desired_look_at: false,
-                        ..Default::default()
-                    };
-                    c.touch_info.input_direction = gv(dir);
-                    c.touch_info.desired_direction = gv(dir);
-                    c.touch_info.input_power = if req.power > 0.0 { req.power } else { 0.5 };
-                    c.touch_info.desired_power = c.touch_info.input_power;
-                    c.touch_info.auto_direction_bias = 1.0;
-                    c.touch_info.auto_power_bias = 1.0;
-                    c.touch_info.forced_target_player = req.receiver;
-                    c.touch_info.target_player = req.receiver;
-                    q.push(c);
-                }
-            }
-            let designated = self.gf.designated == Some(i);
-            let owner = self.ball.owner == Some(i);
-            if !self.ball.held && (designated || owner) && near {
-                let (dir, v) = match p.intent {
-                    Intent::Dribble(d, _) => (d, p.want_vel.length().max(if p.want_vel.length() > 0.3 { DRIBBLE_VELOCITY } else { 0.0 })),
-                    _ => (p.want_vel.normalize_or(p.facing_dir()), p.want_vel.length()),
-                };
-                let v = v.min(p.top_speed(true));
-                // _BallControlCommand
-                if p.intent != Intent::Leave {
-                    q.push(PlayerCommand {
-                        desired_function_type: FunctionType::BallControl,
-                        use_desired_movement: true,
-                        desired_direction: gv(dir),
-                        desired_velocity_float: v,
-                        use_desired_look_at: true,
-                        desired_look_at: pos + gv(p.vel) * 0.2 + gv(dir) * 10.0,
-                        ..Default::default()
-                    });
-                }
-                // _TrapCommand
-                if !owner && self.ball.vel.truncate().length() >= 2.0 && p.intent != Intent::Leave {
-                    q.push(PlayerCommand {
-                        desired_function_type: FunctionType::Trap,
-                        use_desired_movement: true,
-                        desired_direction: gv(dir),
-                        desired_velocity_float: v,
-                        use_desired_look_at: true,
-                        desired_look_at: pos + gv(p.vel) * 0.3 + gv(dir) * 10.0,
-                        ..Default::default()
-                    });
-                }
-            }
-            // stehendes Tackling (rules::try_tackle) – _InterfereCommand
-            if matches!(p.state, PState::Tackle { t } if t > 0.3) {
-                let to = (ball.truncate() - p.pos).normalize_or(p.facing_dir());
-                q.push(PlayerCommand {
-                    desired_function_type: FunctionType::Interfere,
-                    use_desired_movement: true,
-                    strict_movement: StrictMovement::False,
-                    desired_direction: gv(to),
-                    desired_velocity_float: p.vel.length(),
-                    ..Default::default()
-                });
-            }
-        }
-        q.push(self.movement_command(&p, in_play));
-    }
-
-    /// Torwart muss reagieren: Ball fliegt in den eigenen Strafraum aufs Tor (Torwart-Strategie)
-    fn gk_must_save(&self, k: usize) -> bool {
-        let p = &self.players[k];
-        let own = self.own_goal(p.team);
-        let b = self.ball.pos;
-        let v = self.ball.vel;
-        if v.truncate().length() < 8.0 || (v.x * own.x.signum()) <= 0.0 || self.ball.last_touch_team == p.team {
-            return false;
-        }
-        b.truncate().distance(p.pos) < 14.0 && (b.x - own.x).abs() < 18.0
-    }
-
     /// _MovementCommand: Laufrichtung/Tempo aus der KI, Blick wie in GF (zum Ball, je nach Tempo)
-    fn movement_command(&self, p: &Player, in_play: bool) -> PlayerCommand {
+    pub(crate) fn movement_command(&self, p: &Player, in_play: bool) -> PlayerCommand {
         let pos = gv(p.pos);
         let own = self.ball.owner.map(|o| std::ptr::eq(&self.players[o], p)).unwrap_or(false);
         let mut want = p.want_vel;
@@ -623,7 +493,7 @@ impl Match {
 
     /// Außerhalb des Spiels nicht durch andere hindurchlaufen: um Mitspieler/Gegner herumgehen
     /// (eigene Ergänzung – in GF stoßen die Figuren nur zusammen)
-    fn steer_around(&self, p: &Player, want: Vec2) -> Vec2 {
+    pub(crate) fn steer_around(&self, p: &Player, want: Vec2) -> Vec2 {
         let sp = want.length();
         if sp < 0.5 {
             return want;
@@ -655,173 +525,6 @@ impl Match {
         rotate(dir, ang) * sp
     }
 
-    /// ElizaController::_AddCelebration
-    fn celebration_commands(&mut self, i: usize, scoring_team: u8, q: &mut PlayerCommandQueue) {
-        let p = self.players[i].clone();
-        let pos = gv(p.pos);
-        let team = p.team;
-        let scorer = self.ball.last_touch.filter(|&s| self.players[s].team == scoring_team);
-        let last_touch_of_team = if team == scoring_team { scorer } else { None };
-        let x_side = if self.ball.pos.x > 0.0 { 1.0 } else { -1.0 };
-        let mut y_side = self.gf_side(team);
-        if let Some(lt) = last_touch_of_team {
-            y_side = if self.players[lt].pos.y > 0.0 { 1.0 } else { -1.0 };
-        }
-        let mut cele_pos = v3(HALF_L * x_side, HALF_W * y_side, 0.0);
-        let mut dir = (cele_pos - pos).normalized_or(gv(p.facing_dir()));
-        let mut vel = clamp_velocity((cele_pos - pos).length() / 4.0);
-        let mut look = pos + gv(p.facing_dir()) * 1000.0;
-        let cele_type;
-        let mut made_goal = 1;
-        if team != scoring_team {
-            cele_type = 2;
-            vel = IDLE_VELOCITY;
-        } else {
-            cele_type = 1;
-            if scorer == Some(i) {
-                made_goal = 2;
-                vel = SPRINT_VELOCITY;
-            } else if let Some(s) = last_touch_of_team {
-                let sp = gv(self.players[s].pos);
-                if (sp - pos).length() < 20.0 {
-                    cele_pos = sp;
-                    dir = ((sp * 0.5 + cele_pos * 0.5) - pos).normalized_or(dir);
-                    vel = clamp_velocity((sp - pos).length() / 2.0);
-                } else {
-                    vel = IDLE_VELOCITY;
-                }
-                look = pos + gv(self.players[s].facing_dir()) * 100.0;
-            }
-        }
-        let since = self.body.time_ms - self.body.goal_ms;
-        if since > 2000 && since < 4000 {
-            q.push(PlayerCommand {
-                desired_function_type: FunctionType::Special,
-                use_special_var1: true,
-                special_var1: cele_type,
-                use_special_var2: true,
-                special_var2: made_goal,
-                use_desired_movement: false,
-                use_desired_look_at: false,
-                ..Default::default()
-            });
-        }
-        // nicht durch Mitspieler hindurch zum Torschützen
-        let mv = self.steer_around(&p, sv(dir) * vel);
-        let (d2, v2) = if mv.length() > 0.01 { (gv(mv.normalize()), vel) } else { (dir, vel) };
-        q.push(PlayerCommand {
-            desired_function_type: FunctionType::Movement,
-            use_desired_movement: true,
-            desired_direction: d2,
-            desired_velocity_float: v2,
-            use_desired_look_at: true,
-            desired_look_at: look,
-            ..Default::default()
-        });
-    }
-
-    /// Schiedsrichter/Linienrichter: Bewegung aus officials.rs, Karte zeigen als GF-Bewegung
-    fn official_commands(&mut self, k: usize, q: &mut PlayerCommandQueue) {
-        let p = self.officials[k].clone();
-        if k == 0 {
-            if let Some(cs) = &self.card_show {
-                if cs.started && !cs.shown_gf {
-                    q.push(PlayerCommand {
-                        desired_function_type: FunctionType::Special,
-                        use_special_var1: true,
-                        special_var1: 3,
-                        use_desired_movement: false,
-                        use_desired_look_at: false,
-                        ..Default::default()
-                    });
-                }
-            }
-        }
-        q.push(self.movement_command(&p, true));
-    }
-
-    /// Ballkontakt im Trefferbild der GF-Bewegung → Ballregeln des Spiels
-    fn gf_touch(&mut self, i: usize, ft: FunctionType, cmd: &PlayerCommand) {
-        self.body.gf_touch_ms[i] = self.body.time_ms;
-        let reach = self.players[i].pos.distance(self.ball.xy()) < 1.6 && self.ball.pos.z < 2.6;
-        if !reach || self.ball.held && ft != FunctionType::Deflect {
-            return;
-        }
-        match ft {
-            FunctionType::Deflect => {
-                if self.players[i].is_gk {
-                    self.keeper_contact(i);
-                } else {
-                    self.deflect(i, 0.6);
-                }
-            }
-            FunctionType::Sliding => {
-                if self.players[i].touch_cd <= 0.0 {
-                    self.contact(i);
-                }
-            }
-            FunctionType::Interfere => {
-                if self.players[i].touch_cd <= 0.0 {
-                    self.contact(i);
-                }
-            }
-            FunctionType::ShortPass | FunctionType::LongPass | FunctionType::HighPass | FunctionType::Shot => {
-                if self.check_offside_touch(i) {
-                    return;
-                }
-                if let Some((mut req, ttl)) = self.players[i].pending.take() {
-                    // seit dem Tastendruck ist der Mitspieler weitergelaufen: Ziel mitführen
-                    if let Some(r) = req.receiver {
-                        use super::kick::KickKind as K;
-                        if matches!(req.kind, K::Pass | K::Through | K::Lob) && r < self.players.len() {
-                            let elapsed = (0.9 - ttl).clamp(0.0, 0.9);
-                            req.target += self.players[r].vel * elapsed;
-                        }
-                    }
-                    if self.ball.pos.z < 1.5 {
-                        self.kick(i, req);
-                    } else {
-                        self.header(i, Some(req));
-                    }
-                } else {
-                    self.contact(i);
-                }
-            }
-            FunctionType::Trap => {
-                if self.check_offside_touch(i) {
-                    return;
-                }
-                self.trap(i, 1.0);
-            }
-            FunctionType::BallControl => {
-                if self.check_offside_touch(i) {
-                    return;
-                }
-                let d = sv(cmd.desired_direction).normalize_or(self.players[i].facing_dir());
-                let push = match self.players[i].intent {
-                    Intent::Dribble(_, push) => push,
-                    _ => normalized(cmd.desired_velocity_float, DRIBBLE_VELOCITY, SPRINT_VELOCITY) * 0.6,
-                };
-                if self.ball.owner == Some(i) || self.ball.vel.truncate().length() < 2.5 {
-                    self.dribble_touch(i, d, push);
-                } else {
-                    self.trap(i, 1.0);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// Sturz einer Figur anfordern (Foul): GF-Sturzart
-    pub(crate) fn request_trip(&mut self, i: usize, kind: i32, push: Vec2) {
-        let n = self.players.len();
-        let no = self.officials.len();
-        self.body.ensure(n, no);
-        self.body.trip_req[i] = kind;
-        self.body.trip_dir[i] = push;
-        self.body.tripped[i] = false;
-    }
-
     /// Zielen (Standard, Torwart mit Ball): Zielrichtung drehen, der Körper folgt über GF-Bewegungen
     pub(crate) fn aim_turn(&mut self, i: usize, pad: &super::control::Pad, rate: f32, dt: f32) {
         let n = self.players.len();
@@ -846,46 +549,76 @@ impl Match {
         self.players[i].look = Some(a);
     }
 
-    /// Ballkontakt durch das Spiel (touch_by) für die GF-Figur merken
-    pub(crate) fn body_note_touch(&mut self, i: usize) {
-        let n = self.players.len();
-        let no = self.officials.len();
+    pub(crate) fn body_ensure(&mut self, n: usize, no: usize) {
         self.body.ensure(n, no);
-        self.body.last_touch_ms[i] = self.body.time_ms;
     }
 
-    /// Figuren weiterlaufen lassen (100 Hz) und Spieler/Offizielle danach setzen
+    /// GF Ball::Touch (+ Lagebild-Ballbahn und Ballbesitz neu)
+    pub(crate) fn gf_ball_touch(&mut self, t: Vector3) {
+        self.ball.touch(Vec3::new(t.c[0], t.c[1], t.c[2]));
+        self.ball.refresh(&self.env);
+        if !self.gfm.images.is_empty() {
+            let ball: Vec<Vector3> = (0..crate::sim::gfm::BALL_PREDICTION_SIZE_MS / 10).map(|k| self.bp(k * 10)).collect();
+            self.gfm.images[0].ball = ball;
+        }
+        self.update_possession_stats(0);
+        self.update_possession_stats(1);
+    }
+
+    /// eine Figur 100 Hz weiter (Player::Process → Humanoid::Process)
+    pub(crate) fn body_process_player(&mut self, i: usize) {
+        let Some(mut h) = self.body.players.get_mut(i).and_then(|h| h.take()) else { return };
+        {
+            let mut w = MatchWorld { m: self, official: false };
+            h.process(&mut w);
+            h.calculate_geom_offsets(&w);
+        }
+        h.fetch_put_buffers();
+        self.sync_from_body(i, &h, false);
+        self.body.players[i] = Some(h);
+    }
+
+    pub(crate) fn body_process_officials(&mut self) {
+        for k in 0..self.officials.len().min(self.body.officials.len()) {
+            let Some(mut h) = self.body.officials[k].take() else { continue };
+            {
+                let mut w = MatchWorld { m: self, official: true };
+                h.process(&mut w);
+                h.calculate_geom_offsets(&w);
+            }
+            h.fetch_put_buffers();
+            if k == 0 {
+                let special = h.current_function_type() == FunctionType::Special;
+                if let Some(cs) = self.card_show.as_mut() {
+                    if special {
+                        cs.started = true;
+                        cs.shown_gf = true;
+                    }
+                }
+            }
+            self.sync_from_body(k, &h, true);
+            self.body.officials[k] = Some(h);
+        }
+    }
+
+    /// Figuren weiterlaufen lassen (100 Hz): je 10 ms ein `Match::Process` (sim/gfm)
     pub fn bodies_step(&mut self, dt: f32) {
         let n = self.players.len();
         let no = self.officials.len();
         self.body.ensure(n, no);
-        if let Phase::Goal { .. } = self.phase {
-            if !self.body.was_goal {
-                self.body.goal_ms = self.body.time_ms;
-                self.body.was_goal = true;
-            }
-        } else {
-            self.body.was_goal = false;
-        }
-        // Zielen nur beim Standard bzw. mit dem Ball in der Hand; Blick dorthin halten
-        let aiming = matches!(self.phase, Phase::SetPiece { .. });
+        self.gfm_ensure();
+        // Zielen nur beim Standard bzw. mit dem Ball in der Hand
         for i in 0..n {
-            if let Some(a) = self.body.aim[i] {
-                let holds = self.ball.held && self.ball.last_touch == Some(i);
-                if aiming || holds {
-                    if self.players[i].look.is_none() {
-                        self.players[i].look = Some(a);
-                    }
-                } else {
+            if self.body.aim[i].is_some() {
+                let taker = self.gfm.in_set_piece && self.gfm.tm[self.players[i].team as usize].taker == Some(i);
+                let prepared = !self.gfm.in_play && self.gfm.referee.buffer.active && self.gfm.referee.buffer.prepare_ms <= self.body.time_ms;
+                if !(taker || prepared || self.gfm.retainer == Some(i)) {
                     self.body.aim[i] = None;
                 }
             }
         }
-        // Ballbahn für die Figuren (10-ms-Schritte, 3 s)
-        self.body.path = self.ball.predict(&self.env, 3.0, 0.01).into_iter().map(gv3).collect();
-        self.body.path_off_ms = 0;
         let anims = crate::gf::anims();
-        // neue Figuren, Versetzungen von außen (Anstoß, Standards, Einwechslung)
+        // neue Figuren; Versetzungen von außen (Szenen, Einwechslung an der Linie)
         for i in 0..n {
             let p = &self.players[i];
             let show = p.on_pitch || p.leaving || p.entering;
@@ -915,28 +648,6 @@ impl Match {
                     self.body.players[i] = Some(h);
                 }
             }
-            // Foul/Stolpern: Figur fällt (Humanoid::TripMe) – anfordern, bis die GF-Sturzbewegung läuft
-            let fallen = matches!(self.players[i].state, PState::Fallen { .. });
-            let (ft, sliding) = self.body.players[i].as_ref().map(|h| (h.current_function_type(), h.current_function_type() == FunctionType::Sliding)).unwrap_or((FunctionType::None, false));
-            if !fallen {
-                self.body.tripped[i] = false;
-                self.body.trip_req[i] = 0;
-                self.body.trip_dir[i] = Vec2::ZERO;
-            } else if ft == FunctionType::Trip {
-                self.body.tripped[i] = true;
-            } else if !self.body.tripped[i] && !sliding && ft != FunctionType::Deflect {
-                let p = &self.players[i];
-                let push = self.body.trip_dir[i];
-                let dir = if push.length() > 0.1 { push.normalize() } else if p.vel.length() > 0.5 { p.vel.normalize() } else { p.facing_dir() };
-                let req = self.body.trip_req[i];
-                let tt = if req > 0 { req } else if p.vel.length() > 4.0 { 3 } else { 2 };
-                let mut h = self.body.players[i].take().unwrap();
-                {
-                    let w = MatchWorld { m: self, official: false };
-                    h.trip_me(gv(dir), tt, &w);
-                }
-                self.body.players[i] = Some(h);
-            }
         }
         for k in 0..no {
             let p = &self.officials[k];
@@ -950,14 +661,7 @@ impl Match {
                     };
                     self.body.officials[k] = Some(h);
                 }
-                Some(mut h) => {
-                    let d = (pos - h.position()).get_2d();
-                    if d.length() > 1.5 {
-                        let mut w = MatchWorld { m: self, official: true };
-                        h.reset_position(pos, focus, &mut w);
-                    } else if d.length() > 0.0005 {
-                        h.offset_position(d);
-                    }
+                Some(h) => {
                     self.body.officials[k] = Some(h);
                 }
             }
@@ -1008,41 +712,15 @@ impl Match {
         self.body.acc += dt;
         while self.body.acc >= 0.01 - 1e-6 {
             self.body.acc -= 0.01;
-            self.body.time_ms += 10;
-            // Match::Process: alle 100 ms ein neues Bild für die KI
-            if self.body.images.is_empty() || self.body.time_ms % 100 == 0 {
-                let off = (self.body.path_off_ms / 10) as usize;
-                let mut pred: Vec<Vector3> = vec![gv3(self.ball.pos)];
-                pred.extend(self.body.path.iter().skip(off).copied());
-                self.body.images.insert(0, (self.body.time_ms, pred));
-                self.body.images.truncate(3);
-            }
+            self.hid_tick();
+            // Match::Process
+            self.gf_process();
+            // nicht aktive, sichtbare Spieler (gehen vom Platz / kommen herein)
             for i in 0..n {
-                let Some(mut h) = self.body.players[i].take() else { continue };
-                {
-                    let mut w = MatchWorld { m: self, official: false };
-                    h.process(&mut w);
-                    h.calculate_geom_offsets(&w);
+                let p = &self.players[i];
+                if (p.leaving || p.entering) && !self.is_active(i) {
+                    self.body_process_player(i);
                 }
-                h.fetch_put_buffers();
-                self.sync_from_body(i, &h, false);
-                self.body.players[i] = Some(h);
-            }
-            for k in 0..no {
-                let Some(mut h) = self.body.officials[k].take() else { continue };
-                {
-                    let mut w = MatchWorld { m: self, official: true };
-                    h.process(&mut w);
-                    h.calculate_geom_offsets(&w);
-                }
-                h.fetch_put_buffers();
-                if let Some(cs) = self.card_show.as_mut() {
-                    if k == 0 && cs.started && h.current_function_type() == FunctionType::Special {
-                        cs.shown_gf = true;
-                    }
-                }
-                self.sync_from_body(k, &h, true);
-                self.body.officials[k] = Some(h);
             }
             for k in 0..ne {
                 let Some(mut h) = self.body.extras[k].take() else { continue };
@@ -1062,7 +740,7 @@ impl Match {
                 set_pose(&mut ex.pose, j, root, facing, &h);
                 self.body.extras[k] = Some(h);
             }
-            self.body.path_off_ms += 10;
+            self.body.time_ms += 10;
         }
         let alpha = (self.body.acc / 0.01).clamp(0.0, 1.0);
         for p in self.players.iter_mut().chain(self.officials.iter_mut()) {

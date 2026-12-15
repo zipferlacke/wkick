@@ -4,8 +4,8 @@
 export const ACTIONS = ['pass', 'shoot', 'lob', 'through', 'sprint', 'switch', 'finesse', 'skill'];
 export const ACTION_LABELS = {
   up: 'Hoch', down: 'Runter', left: 'Links', right: 'Rechts',
-  pass: 'Pass', shoot: 'Schuss / Grätsche', lob: 'Flanke / Tackling', through: 'Steilpass / Pressing',
-  sprint: 'Sprint', switch: 'Spielerwechsel', finesse: 'Effet', skill: 'Trick (zurückziehen / hochhalten)', pause: 'Pause',
+  pass: 'Pass / Druck machen', shoot: 'Schuss / Grätsche', lob: 'Hoher Ball / Druck machen', through: 'Langer Ball / Torwart raus',
+  sprint: 'Sprint', switch: 'Spielerwechsel', finesse: 'Mitspieler presst', skill: 'Dribbeln (Ball eng)', pause: 'Pause',
 };
 
 const DEFAULT_KEYS = {

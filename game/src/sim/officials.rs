@@ -4,10 +4,8 @@
 //! laufen auf ihrer Seite die Abseitslinie ihrer Hälfte mit. Bei Gelb/Rot geht der Schiri zum
 //! Spieler und zeigt die Karte (GF-Bewegung „special/000_showcard“).
 use super::env::*;
-use super::gf::*;
 use super::player::*;
-use super::util::*;
-use super::{Match, Phase};
+use super::Match;
 use glam::Vec2;
 
 /// Index der Offiziellen in der Darstellung (Spieler 0…, Offizielle ab hier)
@@ -65,6 +63,8 @@ impl Match {
         self.card_show = Some(CardShow { offender, color, t: 0.0, started: false, shown_gf: false });
     }
 
+    /// Offizielle anlegen; Karten-Anzeige: läuft, solange der Schiedsrichter sie zeigt
+    /// (Bewegung und Karte macht der GF-RefereeController, sim/gfm/referee.rs)
     pub fn officials_step(&mut self, dt: f32) {
         if self.officials.is_empty() {
             if self.players.is_empty() {
@@ -72,103 +72,13 @@ impl Match {
             }
             self.officials_init();
         }
-        if matches!(self.phase, Phase::FullTime) {
-            return;
-        }
-        let ball = self.ball.xy();
-        let ball_avg = self.gf_ball_avg_pub(2.0);
-        let ball_pred = self.gf_ball_pred(0.2);
-        let look_ball = self.gf_ball_pred(0.6);
-        // --- Schiedsrichter
-        {
-            let mut want = Vec2::ZERO;
-            let mut look = Some(angle_of(look_ball - self.officials[0].pos));
-            let mut card_act = false;
-            if let Some(cs) = self.card_show.clone() {
-                let off = self.players[cs.offender].pos;
-                let me = self.officials[0].pos;
-                let target = off + (me - off).normalize_or(Vec2::X) * 2.0;
-                look = Some(angle_of(off - me));
-                let d = target.distance(me);
-                if !cs.started && d > 1.2 {
-                    want = (target - me).normalize_or_zero() * range_velocity(d * 1.6).max(WALK_V);
-                } else if !cs.started {
-                    // Karte zeigen: GF-Sonderbewegung 3 (sim/body.rs)
-                    if let Some(c) = self.card_show.as_mut() {
-                        c.started = true;
-                    }
-                    card_act = true;
-                } else {
-                    // läuft, bis die GF-Kartenbewegung gezeigt wurde und zu Ende ist
-                    let shown = self.card_show.as_ref().map(|c| c.shown_gf).unwrap_or(false);
-                    let special = self.body.officials.first().and_then(|b| b.as_ref()).map(|h| h.current_function_type() == crate::gf::defines::FunctionType::Special).unwrap_or(false);
-                    card_act = !shown || special;
-                }
-                if let Some(c) = self.card_show.as_mut() {
-                    c.t += dt;
-                    if (c.started && !card_act) || c.t > 14.0 {
-                        self.card_show = None;
-                    }
-                }
-            } else {
-                // Kraftfeld wie RefereeController::GetForceField
-                let me = self.officials[0].pos;
-                let mut field: Vec<(Vec2, bool, f32, f32)> = vec![(ball_avg * 0.6, false, 0.5, 0.0), (ball_pred, true, 0.5, 10.0)];
-                for p in &self.players {
-                    if p.on_pitch {
-                        field.push((p.pos + p.vel * 0.4, true, 0.5, 10.0));
-                    }
-                }
-                let mut cum = Vec2::ZERO;
-                let mut cf = 0.0;
-                for (o, repel, pw, scale) in field {
-                    let dist = o.distance(me);
-                    let inten = if scale == 0.0 { 1.0 } else { (1.0 - dist / scale).clamp(0.0, 1.0) };
-                    if inten > 0.0 {
-                        let mut dir = (o - me).normalize_or_zero();
-                        if repel {
-                            dir = -dir;
-                        } else if dist < 7.0 {
-                            dir *= dist / 7.0;
-                        }
-                        cum += dir * pw * inten;
-                        cf += pw * inten;
-                    }
-                }
-                let mv = if cf > 0.0 { cum / cf * SPRINT_V } else { Vec2::ZERO };
-                // „wir sind der Schiri, ganz ruhig“: halbes Tempo
-                let v = (mv.length() * DIST_TO_VEL * 0.5).clamp(IDLE_V, SPRINT_V);
-                want = mv.normalize_or_zero() * if v < 0.6 { 0.0 } else { v };
+        let special = self.body.officials.first().and_then(|b| b.as_ref()).map(|h| h.current_function_type() == crate::gf::defines::FunctionType::Special).unwrap_or(false);
+        let prepared = self.gfm.referee.buffer.prepare_ms <= self.body.time_ms;
+        if let Some(c) = self.card_show.as_mut() {
+            c.t += dt;
+            if (c.shown_gf && !special) || c.t > 14.0 || (prepared && c.t > 1.0) {
+                self.card_show = None;
             }
-            let p = &mut self.officials[0];
-            p.want_vel = want;
-            p.sprint = want.length() > WALK_SPRINT_SWITCH;
-            p.look = if want.length() < 2.5 { look } else { None };
-        }
-        // --- Linienrichter: Abseitslinie ihrer Hälfte, außerhalb der Seitenlinie
-        for k in 1..3usize {
-            let y = if k == 1 { -(HALF_W + 0.8) } else { HALF_W + 0.8 };
-            // Linienrichter 1 beobachtet die Hälfte mit dem Tor bei +x, 2 die bei -x
-            let team = (0..2u8).find(|&t| (self.teams[t as usize].dir < 0.0) == (k == 1)).unwrap_or(0);
-            let line = self.gf_offside_line(team, 0.0);
-            let target = Vec2::new(line, y);
-            let me = self.officials[k].pos;
-            let d = target.distance(me);
-            let v = range_velocity(d * DIST_TO_VEL);
-            let p = &mut self.officials[k];
-            p.want_vel = (target - me).normalize_or_zero() * v;
-            p.sprint = v > WALK_SPRINT_SWITCH;
-            // seitlich laufen, Blick aufs Feld
-            p.look = Some(angle_of(Vec2::new(target.x, 0.0) - me));
-        }
-        let _ = ball;
-        // Bewegung (eigener Zufall, damit das Spiel selbst gleich bleibt)
-        let Match { officials, env, officials_rng, .. } = self;
-        for p in officials.iter_mut() {
-            p.act = None;
-            let _ = p.update(env, dt, dt, false, officials_rng);
-            p.pos.x = p.pos.x.clamp(-HALF_L - 3.0, HALF_L + 3.0);
-            p.pos.y = p.pos.y.clamp(-HALF_W - 2.0, HALF_W + 2.0);
         }
     }
 }

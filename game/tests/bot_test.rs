@@ -196,9 +196,14 @@ fn play(keyboard: bool, seed: u64) -> (TeamStats, TeamStats, [u8; 2], f32, u32) 
         }
         if matches!(m.phase, Phase::SetPiece { .. }) {
             sp_t += DT;
+            if std::env::var("SPLOG").is_ok() && (sp_t * 100.0) as i32 % 100 == 0 {
+                let a = m.controllers[0].active;
+                let tk = match m.phase { Phase::SetPiece { taker, .. } => taker, _ => None }; if let Some(t) = tk { println!("  tk anim {} tp {} lt {:?} bv {:.1}", m.touch_anim(t), m.touch_pending(t), m.ball.last_touch, m.ball.vel.length()); }
+                println!("SP t{:.0} play {} setp {} active {:?} taker {:?} desig {:?} ball {:?} hc {:?} gt {}", sp_t, m.gfm.in_play, m.gfm.in_set_piece, a, match m.phase { Phase::SetPiece { taker, .. } => taker, _ => None }, m.gfm.designated, m.ball.pos, a.map(|a| (m.gfm.pl[a].hc.action_mode, m.gfm.pl[a].hc.gauge_ms, m.gfm.pl[a].hc.held)), m.body.time_ms);
+            }
             // echte Standards (Wechsel, Anstoß nach Tor) dauern; „hängt“ erst ab 35 s
             if sp_t > 35.0 {
-                println!("Standard hängt: {:?}, gezielt {}, fehlen {:?}", m.phase, m.sp_aimed, m.setpiece_unready());
+                println!("Standard hängt: {:?}", m.phase);
                 sp_long += 1;
                 sp_t = 0.0;
             }
@@ -217,7 +222,7 @@ fn play(keyboard: bool, seed: u64) -> (TeamStats, TeamStats, [u8; 2], f32, u32) 
 #[test]
 fn bot_plays_a_half() {
     let (mut shots, mut ok) = (0, 0);
-    for (kb, name) in [(true, "Tastatur"), (false, "Controller")] {
+    for (kb, name) in [(true, "Tastatur"), (false, "Controller")].into_iter().skip(if std::env::var("SPLOG").is_ok() {1} else {0}) {
         for seed in [1u64, 2].into_iter().take(if std::env::var("BOTLOG").is_ok() {1} else {2}) {
             let (a, b, sc, t, wob) = play(kb, seed);
             let poss = a.possession_ticks as f32 / (a.possession_ticks + b.possession_ticks).max(1) as f32;

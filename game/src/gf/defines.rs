@@ -206,6 +206,19 @@ pub struct PlayerStats {
     pub offensivepositioning: f32,
     pub vision: f32,
 }
+impl PlayerStats {
+    /// alle Werte mit einem Faktor (Player::GetStat: Schwierigkeit · Ermüdung)
+    pub fn scale(&mut self, f: f32) {
+        for v in [
+            &mut self.balance, &mut self.reaction, &mut self.acceleration, &mut self.velocity, &mut self.stamina, &mut self.agility,
+            &mut self.shotpower, &mut self.standingtackle, &mut self.slidingtackle, &mut self.ballcontrol, &mut self.dribble,
+            &mut self.shortpass, &mut self.highpass, &mut self.header, &mut self.shot, &mut self.volley, &mut self.calmness,
+            &mut self.workrate, &mut self.resilience, &mut self.defensivepositioning, &mut self.offensivepositioning, &mut self.vision,
+        ] {
+            *v *= f;
+        }
+    }
+}
 impl Default for PlayerStats {
     fn default() -> Self {
         let v = 0.7;

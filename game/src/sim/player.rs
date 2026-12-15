@@ -1,6 +1,5 @@
 //! Spielerzustand: Bewegung, Ausdauer, Verletzungen, Karten.
 use super::env::*;
-use super::kick::KickReq;
 use super::util::*;
 use crate::data::{Attr, PlayerDef};
 
@@ -150,7 +149,7 @@ pub enum ActKind {
     /// mit Ball am Fuß: Drehung/Mitnahme mit Kontakt
     Carry,
     /// Pass/Schuss/Flanke: beim Kontakt wird geschossen
-    Kick(super::kick::KickReq),
+    Kick,
     /// Ballannahme
     Trap,
     /// nur Darstellung (Zweikampf, Grätsche, Stolpern, Jubel) – Simulation läuft wie gehabt
@@ -235,7 +234,6 @@ pub struct Player {
     pub hold_spot: Vec2,
     pub hold_t: f32,
     /// vorgemerkter Schuss/Pass, wird beim nächsten Ballkontakt ausgeführt (mit Restzeit)
-    pub pending: Option<(KickReq, f32)>,
     pub intent: Intent,
     /// laufende Bewegung aus der Bewegungsdatenbank (PES-artig)
     pub act: Option<Act>,
@@ -304,7 +302,6 @@ impl Player {
             hold_plan: 0,
             hold_spot: Vec2::ZERO,
             hold_t: 0.0,
-            pending: None,
             intent: Intent::Trap,
             act: None,
             look: None,
@@ -372,12 +369,6 @@ impl Player {
         let surface = env.surface_at(self.pos);
         self.touch_cd = (self.touch_cd - dt).max(0.0);
         self.act_cd = (self.act_cd - dt).max(0.0);
-        if let Some((_, ttl)) = &mut self.pending {
-            *ttl -= dt;
-            if *ttl <= 0.0 {
-                self.pending = None;
-            }
-        }
 
         // Zustandsmaschine
         match &mut self.state {

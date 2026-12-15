@@ -29,12 +29,22 @@ export function mount(teams) {
     <div class="hud-ctl" id="hud-ctl"></div>
     <div class="hud-ctl-panel" id="hud-ctl-panel"></div>
     <div class="hud-quicksub" id="hud-quicksub"></div>
-    <div class="hud-interrupt" id="hud-interrupt" hidden></div>`;
+    <div class="hud-interrupt" id="hud-interrupt" hidden></div>
+    <div class="hud-cut" id="hud-cut"></div>`;
   el.hidden = false;
   radar = document.getElementById('hud-radar');
   radar.hidden = settings.radar === 'off';
   ctlhelp.mount();
   ticker = document.getElementById('hud-ticker');
+}
+
+/** Kameraschnitt (GF stellt bei Standards per Teleport auf): kurz schwarz, dann aufblenden */
+export function cameraCut() {
+  const c = document.getElementById('hud-cut');
+  if (!c) return;
+  c.classList.remove('on');
+  void c.offsetWidth;
+  c.classList.add('on');
 }
 
 export function unmount() {

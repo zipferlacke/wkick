@@ -1,4 +1,4 @@
-// Steuerung je Gerät: Profil, eigene Belegung, Passhilfe, Ball-Modus.
+// Steuerung je Gerät: Profil, eigene Belegung, Passhilfe (Ball-Modus gibt es mit der GF-Steuerung nicht mehr).
 // Wird im Hauptmenü (Einstellungen → Steuerung) und im Pausenmenü genutzt.
 import { html, raw } from '../ui.js';
 import { input, ACTIONS, ACTION_LABELS, PAD_PROFILES, deviceName } from '../input.js';
@@ -27,7 +27,6 @@ const isPad = (id) => id?.startsWith('gp');
 const devName = (id) => input.list().find((d) => d.id === id)?.name || deviceName(id || 'kb1');
 
 export function actionLabel(a, device) {
-  if (a === 'skill') return { hold: 'Ball-Taste (halten = am Ball)', leave: 'Ball liegen lassen / Finten (halten)', standard: 'Trick / Finten (halten)' }[ballModeOf(device)];
   return ACTION_LABELS[a];
 }
 
@@ -53,7 +52,6 @@ export function controlsHtml(device, keyPrefix = 'c') {
     <h4><span class="msr">${pad ? 'sports_esports' : 'keyboard'}</span> ${devName(device)}</h4>
     ${pad ? raw(stepper('profile', 'Profil', PAD_PROFILES[prof.profile].name, `${keyPrefix}-profile`)) : ''}
     ${raw(stepper('assist', 'Passhilfe', ASSIST[settings.assist?.[device] || 'semi'], `${keyPrefix}-assist`))}
-    ${raw(stepper('ballmode', 'Ball-Modus', BALL_MODE[ballModeOf(device)], `${keyPrefix}-ballmode`))}
     ${raw(stepper('helppanel', 'Tastenhilfe', HELP_PANEL[helpCfg(device).panel], `${keyPrefix}-helppanel`))}
     ${raw(stepper('helpabove', 'Tastenhilfe am Spieler', HELP_ABOVE[helpCfg(device).above], `${keyPrefix}-helpabove`))}
     <div class="ctl-table">${rows}</div>

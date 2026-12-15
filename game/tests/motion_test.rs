@@ -1,5 +1,6 @@
 //! Plausibilität der Bewegungen (GF-Engine): jeder Spieler hat eine GF-Figur, der Standfuß rutscht
-//! nicht über den Rasen, niemand kippt beim Laufen/Stehen weg, keine Sprünge.
+//! nicht über den Rasen, niemand kippt beim Laufen/Stehen weg, keine Sprünge (außer beim GF-Teleport
+//! zur Standardaufstellung, den ein Kameraschnitt verdeckt).
 use wkick::sim::scenes::{check_step, MotionStats};
 use wkick::sim::*;
 
@@ -8,9 +9,13 @@ fn players_move_like_their_animation() {
     let mut m = wkick::sim::scenes::new_match(3, false);
     let mut st = MotionStats::default();
     let mut before: Vec<glam::Vec2> = m.players.iter().map(|p| p.pos).collect();
+    let mut cut = m.cut_seq();
     for _ in 0..60 * 90 {
         m.step(DT);
-        if matches!(m.phase, Phase::Play | Phase::SetPiece { .. }) && m.hold <= 0.0 {
+        // GF stellt bei Standards per Teleport auf – dann schneidet die Kamera; nur sonst ist ein Sprung ein Fehler
+        let was_cut = m.cut_seq() != cut;
+        cut = m.cut_seq();
+        if matches!(m.phase, Phase::Play | Phase::SetPiece { .. }) && m.hold <= 0.0 && !was_cut {
             check_step(&m, &before, &mut st);
         }
         before = m.players.iter().map(|p| p.pos).collect();

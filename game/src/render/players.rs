@@ -505,7 +505,8 @@ fn animate_ball(
     let b = &m.ball;
     if let Ok(mut tf) = ball.single_mut() {
         // in den Händen (Einwurf, Torwart): genau dorthin, wo die Hände sind
-        let target = hold.pos.unwrap_or_else(|| w(b.pos.x, b.pos.y, b.pos.z));
+        let vp = b.visual_pos();
+        let target = hold.pos.unwrap_or_else(|| w(vp.x, vp.y, vp.z));
         let k = if game.smooth() && hold.pos.is_none() {
             1.0 - (-dt * 25.0).exp()
         } else {

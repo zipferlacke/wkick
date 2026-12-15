@@ -327,3 +327,43 @@ fn own_special_moves_are_selected_like_gf_specials() {
         assert!(drift < 0.3, "{name}: bleibt stehen ({drift})");
     }
 }
+
+/// Platzverweis-Gang: lange gerade gehen – jeder neue Gehschritt mit dem anderen Fuß, der Körper
+/// pendelt nicht (früher derselbe Schritt bis zu 3× hintereinander → Bein springt, „wackelt“)
+#[test]
+fn walking_alternates_feet_and_does_not_wobble() {
+    let anims = wkick::gf::anims();
+    let mut w = world();
+    let mut h = Humanoid::new(anims.clone(), 0, 1.85, &mut w, Vector3::ZERO, v3(0.0, -10.0, 0.0));
+    w.pos = h.position();
+    run(&mut h, &mut w, 100);
+    w.target = v3(0.0, -40.0, 0.0);
+    w.speed = 1.4;
+    let mut last_id = usize::MAX;
+    let mut feet = vec![];
+    let mut angles = vec![];
+    for k in 0..2000 {
+        run(&mut h, &mut w, 1);
+        let id = h.current_anim.id;
+        if id != last_id {
+            let a = anims.anim(id);
+            if a.is_wkick_walk() && k > 200 {
+                feet.push((a.name.clone(), a.current_foot));
+            }
+            last_id = id;
+        }
+        if k > 400 && k < 1800 {
+            let bd = h.body_direction_vec();
+            angles.push(bd.c[1].atan2(bd.c[0]));
+        }
+    }
+    let repeats = feet.windows(2).filter(|p| p[0].1 == p[1].1).count();
+    let (lo, hi) = angles.iter().fold((f32::MAX, f32::MIN), |(a, b), &x| (a.min(x), b.max(x)));
+    eprintln!("Schritte {} gleicher Fuß hintereinander {repeats}, Blick {:.3}..{:.3}", feet.len(), lo, hi);
+    for f in feet.iter().take(12) {
+        eprintln!("  {} {:?}", f.0, f.1);
+    }
+    assert!(feet.len() >= 6, "geht mit eigenen Schritten");
+    assert_eq!(repeats, 0, "Füße wechseln sich ab");
+    assert!(hi - lo < 0.12, "Körper pendelt nicht ({:.3} rad)", hi - lo);
+}

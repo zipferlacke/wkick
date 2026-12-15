@@ -128,6 +128,7 @@ function handleEvents(evs) {
   for (const e of evs) {
     switch (e.t) {
       case 'whistle': audio.whistle(e.kind); break;
+      case 'camera_cut': hud.cameraCut(); break;
       case 'kick':
         audio.kick(e.power);
         if ((e.kind === 'shot' || e.kind === 'header_shot') && e.goal_dist < 30) audio.ooh(e.goal_dist < 16 ? 1.2 : 0.7, true);

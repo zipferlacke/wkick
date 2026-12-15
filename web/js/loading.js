@@ -12,11 +12,11 @@ const TIPS = [
   'Drückst du zu früh, wird der Ball in der Luft genommen: Volley oder verunglückt.',
   'Auf nassem Rasen rutscht der Ball flach weiter, in Pfützen bleibt er liegen.',
   'Bei Schnee springt der Ball kaum – flache Pässe werden langsam.',
-  'Sprinten legt den Ball weiter vor. Gegner können dazwischen gehen.',
+  'Sprint + Dribbel-Taste legt den Ball weit vor. Gegner können dazwischen gehen.',
   'Grätsche von hinten = fast immer Foul. Erst den Ball spielen!',
   'Müde Spieler werden langsamer und ungenauer. Rechtzeitig wechseln.',
-  'Effet-Taste + Schuss = Schlenzer. Wind lenkt hohe Bälle ab.',
-  'Mit der Trick-Taste und Stick zurück ziehst du den Ball mit der Sohle zurück.',
+  'Wind lenkt hohe Bälle ab.',
+  'Mit der Dribbel-Taste führst du den Ball eng und langsam – im Stand drehst du dich zum Tor.',
 ];
 
 const overlay = () => document.getElementById('overlay');

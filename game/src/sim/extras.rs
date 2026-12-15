@@ -520,7 +520,6 @@ impl Match {
     /// manche holen sich an der Seitenlinie etwas zu trinken, Torhüter gehen zu ihrer Flasche am
     /// Tor. Wer in der Nähe des Flitzers ist, schaut zu und weicht aus.
     pub(crate) fn hold_players_step(&mut self, dt: f32) {
-        self.show_step(dt);
         let focus = self.extras.iter().find(|e| e.role == 0 && !e.gone).map(|e| e.pos);
         let movers: Vec<(Vec2, Vec2)> = self.extras.iter().filter(|e| !e.gone && !behind_boards(e.pos)).map(|e| (e.pos, e.vel)).collect();
         let on = self.all_on_pitch();

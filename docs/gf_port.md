@@ -22,18 +22,49 @@ selbe Set, über dieselbe Auswahl aufgerufen.
 - Versetzungen von außen (Anstoß, Standards, Kollisionen) → OffsetPosition/ResetPosition.
 
 ## Abweichungen (bewusst, markiert)
-- Ballkontakt im Trefferbild über die Spielregeln (`World::on_touch`), bis ball.cpp portiert ist.
-- Gehen unter 1,8 m/s: eigene Bewegungen `wkick_walk` + Zusatzsortierung in SelectAnim.
-- Außerhalb des Spiels: um andere herumgehen (GF stößt nur zusammen).
+- Gehen unter 1,8 m/s: eigene Bewegungen `wkick_walk` + Zusatzsortierung in SelectAnim;
+  feste Links/Rechts-Abfolge, Hüftdrehung auf 25 % gedämpft (kein Wackeln).
 - Spielfeld 105×68 statt GF 110×72.
+(Weitere Abweichungen der Spiel-Engine: siehe Etappe 2.)
 
-## Unterbrechungen (sim/rules.rs, sim/body.rs)
-- Pfiff aus dem Spiel: GF-„stand still“ (Tempo ×0,95 − Zufall 0…3,2 je Entscheidung, Blick zum Ball),
-  bei Karte Blick zum Schiedsrichter (GF ab 1 s), Vorbereitung frühestens nach 2 s bzw. nach der Karte.
-- Fouls: TripMe mit Stoßrichtung Foulender→Gefoulter, Grätsche = Typ 3. WKick-Ergänzung: bei Typ 3
-  Stürze mit Liegen bevorzugt (GF hat für Steh-/Dribbeltempo nur Typ-2-Stürze).
-- Noch eigen: Laufen auf die Standard-Plätze (GF stellt die Spieler dort hin).
+# Etappe 2: komplette GF-Spiel-Engine (Florian, 15.12. abends)
 
-## Offen
-- ball.cpp (Ballphysik), referee.cpp vollständig (Vorteil, Fouls aus Körperkontakt), match.cpp-Kollisionen
-  der Figuren, Einwurf als eigene .anim (noch Arm-Überlagerung).
+Auftrag: „alles übernehmen“ – Spielablauf, Schiedsrichter, Ball, Mannschafts- und Spieler-KI,
+Mensch-Steuerung, Kollisionen aus GF; unsere Extras (Wechsel, Flitzer/Ordner, Wetter, Regeln-
+Schalter, Karten-/Kommentar-Ereignisse, Netzwerk, Szenen, Bot) auf die neuen Strukturen umstellen.
+UI/Menüs/Lobby bleiben. Standards: GF-Teleport nach 2 s, verdeckt durch Kameraschnitt/Blende.
+Lieferung: EIN großer Patch (0029). Gehschritte: feste Links/Rechts-Abfolge (Wackeln beim Abgang).
+
+Vorgehen: sim::Match bleibt Fassade (Render/UI/Netz lesen players/ball/phase/teams/events), die
+Logik darunter wird durch GF ersetzt:
+1. ball.rs  ← ball.cpp (CalculatePrediction: Schwerkraft, Luftwiderstand, Rasen, Pfosten/Latte,
+   Netz, Drall/Effet, Vorhersage 3 s; Touch/SetRotation) + Wetter als Faktor
+2. Ballkontakte direkt aus humanoid (on_touch-Hook raus), AIfunctions: AI_GetPass,
+   AI_GetShotDirection, Odds, Tactical ratings
+3. match.cpp: Ballbesitz (Zeit zum Ball, designated), MentalImage, Humanoid-Kollisionen
+   (CheckHumanoidCollisions → Stoßen, TripNotice), Ball im Tor/aus, Spielphasen
+4. referee.cpp: Aus/Tor/Abseits/Foul(+Vorteil)/Karten, Puffer stop/prepare/start,
+   PrepareSetPiece (Teleport + Kameraschnitt), Anstoß, Halbzeit
+5. team.cpp + teamAIcontroller.cpp: Formation, Abseitsfalle, Standardpositionen, Schützenwahl,
+   Ballbesitz-Statistik
+6. elizacontroller + playercontroller + strategies + humancontroller: Befehlslisten
+7. Umstellen: Wechsel, Flitzer, Wetter, Karten-UI, Ereignisse/Kommentar, Szenen, Tests, Snapshot
+
+## Stand nach Patch 0029: umgesetzt
+Alle Schritte 1–7 sind drin: `sim/ball.rs` (ball.cpp), `sim/gfm/` (mod = match/team/player,
+aif = AIfunctions, team_ai, eliza + Strategien, referee + refereecontroller, collide =
+Humanoid-/Ballkollisionen, human = HumanController + HIDevice), `sim/flow.rs` (Brücke zu
+WKick: Wechsel, Ereignisse, Statistik, Phasen, Ermüdung, Kameraschnitt). Entfernt: act.rs,
+ai.rs, kick.rs, rules.rs, touch.rs und die eigene Mensch-Steuerung.
+
+Bewusste Abweichungen (alle im Code markiert):
+- Notbremse: Foul von hinten an einem allein aufs Tor Laufenden = Rot (GF-Schwere reicht nie für Rot).
+- Rot: Spieler geht schon nach dem Zeigen der Karte, nicht erst beim Standard.
+- Schiedsrichter/Linienrichter unter 1,8 m/s: stehen und zum Ball schauen (GF dreht sonst hin und her).
+- Torjubel: Vorbereitung 6,5 s statt 2 s, damit der Jubel sichtbar bleibt.
+- Abstoß von der Fünfmeterlinie (GF: 0,92 · Halbfeld).
+- Wetter als Faktor auf Reibung, Aufsprung, Luftwiderstand, Wind.
+- Taktikregler von WKick wirken auf die GF-Taktikwerte; Passhilfe skaliert die GF-Automatik.
+- Torwart mit Ball in der Hand und Abstoß: immer KI (wie GF ohne menschlichen Torwart).
+- Standard-Ende zusätzlich, wenn der Ball >1 m vom Punkt weg ist (Schutz gegen Hänger).
+- Unterbrechung (Flitzer/Fackel): Schiedsrichter hält das Spiel an (`referee_hold`), danach Freistoß.
