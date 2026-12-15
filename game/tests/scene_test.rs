@@ -368,3 +368,108 @@ fn streaker_takes_a_phone_picture() {
     println!("  Flitzer zückt das Handy: {seen:?}");
     assert!(seen.is_some(), "Selfie/Foto auf dem Platz");
 }
+
+#[test]
+#[ignore]
+fn trace_foul() {
+    let name = std::env::var("SCENE").unwrap_or("duel_red".into());
+    let mut m = scene_match(&name);
+    let mut d = Director::new(&name);
+    d.start(&mut m);
+    let mut foul_t: Option<f32> = None;
+    for k in 0..(16.0 / DT) as usize {
+        for (slot, pad) in d.tick(&mut m, DT) {
+            m.set_pad(slot, pad);
+        }
+        m.step(DT);
+        let t = k as f32 * DT;
+        let o = d.cast[0];
+        let df = d.cast[1];
+        if foul_t.is_none() && matches!(m.players[o].state, wkick::sim::player::PState::Fallen { .. }) {
+            foul_t = Some(t);
+        }
+        if foul_t.map(|f| t >= f - 0.5).unwrap_or(false) && k % 6 == 0 {
+            let an = |i: usize| m.body.body(i).map(|h| h.current_anim_name().rsplit('/').next().unwrap_or("").to_string()).unwrap_or_default();
+            let fast = m.all_on_pitch().iter().filter(|&&j| m.players[j].vel.length() > 4.0).count();
+            if let Some(&j) = m.all_on_pitch().iter().find(|&&j| m.players[j].vel.length() > 4.0) {
+                let bp = m.body.body(j).map(|h| h.position()).unwrap();
+                let h = m.body.body(j).unwrap();
+                println!("   frame {}/{} am {:.1} pm {:.1} t {t:.2}", h.frame_num(), h.frame_count(), h.spatial.anim_movement.length(), h.spatial.physics_movement.length());
+                println!("   bsp {j} cast {:?} gk {} want {:.1} vel {:.1} {} pos {:.2},{:.2} body {:.2},{:.2} ctl {:?}", d.cast, m.players[j].is_gk, m.players[j].want_vel.length(), m.players[j].vel.length(), an(j), m.players[j].pos.x, m.players[j].pos.y, bp.c[0], bp.c[1], m.controllers.iter().map(|c| c.active).collect::<Vec<_>>());
+            }
+            println!("{t:.2}s stop {} {:.1} card {} {:?} hold {:.1} | opfer {:?} {} v{:.1} | täter {:?} {} | schnell {fast} | ball v{:.1}", m.sp_stopping, m.sp_stop_t, m.card_show.is_some(), m.phase.code(), m.hold, m.players[o].state, an(o), m.players[o].vel.length(), m.players[df].state, an(df), m.ball.vel.length());
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn trace_taker() {
+    let name = std::env::var("SCENE").unwrap_or("throwin_free".into());
+    let mut m = scene_match(&name);
+    let mut d = Director::new(&name);
+    d.start(&mut m);
+    for k in 0..(12.0 / DT) as usize {
+        for (slot, pad) in d.tick(&mut m, DT) {
+            m.set_pad(slot, pad);
+        }
+        m.step(DT);
+        if k % 15 == 0 {
+            if let Phase::SetPiece { taker: Some(tk), spot, t, .. } = m.phase {
+                let p = &m.players[tk];
+                let an = m.body.body(tk).map(|h| h.current_anim_name().rsplit('/').next().unwrap_or("").to_string()).unwrap_or_default();
+                println!("{:.2}s t{t:.1} taker {tk} d {:.2} want {:.2} vel {:.2} aimed {} {an}", k as f32 * DT, p.pos.distance(spot), p.want_vel.length(), p.vel.length(), m.sp_aimed);
+            } else {
+                println!("{:.2}s phase {}", k as f32 * DT, m.phase.code());
+            }
+        }
+    }
+}
+
+/// Rote Karte wie in GF: der Gefoulte fällt (Sturz bis zum Liegen), nach dem Pfiff laufen alle aus
+/// und bleiben stehen, während der Karte schauen sie zum Schiedsrichter, erst danach geht es weiter.
+#[test]
+fn foul_stops_play_like_gf() {
+    let mut m = scene_match("duel_red");
+    let mut d = Director::new("duel_red");
+    d.start(&mut m);
+    let o = d.cast[0];
+    let (mut foul_t, mut lay, mut fast_late, mut look_ok, mut look_n) = (None, false, 0, 0, 0);
+    for k in 0..(16.0 / DT) as usize {
+        for (slot, pad) in d.tick(&mut m, DT) {
+            m.set_pad(slot, pad);
+        }
+        m.step(DT);
+        let t = k as f32 * DT;
+        if foul_t.is_none() && matches!(m.players[o].state, wkick::sim::player::PState::Fallen { .. }) {
+            foul_t = Some(t);
+        }
+        let Some(ft) = foul_t else { continue };
+        if let Some(h) = m.body.body(o) {
+            let a = h.current_anim_name();
+            if a.contains("trip") && (a.contains("000_090") || a.contains("000_180") || a.contains("lay") || a.contains("trip_t3")) {
+                lay = true;
+            }
+        }
+        if m.sp_stopping {
+            if t > ft + 2.0 {
+                fast_late += m.all_on_pitch().iter().filter(|&&j| m.players[j].vel.length() > 3.0).count();
+            }
+            if m.card_show.is_some() && m.sp_stop_t > 1.5 {
+                if let Some(r) = m.officials.first() {
+                    for j in m.all_on_pitch() {
+                        let p = &m.players[j];
+                        look_n += 1;
+                        if p.facing_dir().dot((r.pos - p.pos).normalize_or_zero()) > 0.5 {
+                            look_ok += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("  Foul bei {foul_t:?}, liegt {lay}, schnell nach 2 s {fast_late}, Blick zum Schiri {look_ok}/{look_n}");
+    assert!(lay, "Gefoulter fällt und liegt");
+    assert_eq!(fast_late, 0, "nach dem Pfiff läuft niemand weiter");
+    assert!(look_n > 0 && look_ok as f32 > look_n as f32 * 0.7, "während der Karte schauen alle zum Schiedsrichter");
+}

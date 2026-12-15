@@ -296,6 +296,8 @@ pub struct Humanoid {
     pub requeue_delay_frames: i32,
     pub trip_type: i32,
     pub trip_direction: Vector3,
+    /// WKick: schweres Foul (Typ 3) – Sturz, der im Liegen endet, bevorzugen
+    pub trip_hard: bool,
     pub decaying_position_offset: Vector3,
     pub decaying_difficulty_factor: f32,
     pub apply: AnimApplyBuffer,
@@ -335,6 +337,7 @@ impl Humanoid {
             requeue_delay_frames: 0,
             trip_type: 0,
             trip_direction: Vector3::ZERO,
+            trip_hard: false,
             decaying_position_offset: Vector3::ZERO,
             decaying_difficulty_factor: 0.0,
             apply: AnimApplyBuffer::default(),
@@ -538,6 +541,7 @@ impl Humanoid {
             self.interrupt_anim = InterruptAnim::Trip;
             self.trip_direction = trip_vector;
             self.trip_type = trip_type;
+            self.trip_hard = trip_type >= 3;
         }
     }
 
@@ -1921,6 +1925,11 @@ impl Humanoid {
         if command.use_desired_trip_direction {
             self.p_rel_desired_trip_direction = command.desired_trip_direction.rotated2d(-self.spatial.angle);
             stable_sort(&mut ds, |a, b| self.compare_trip_direction_similarity(a, b));
+            // WKick: nach einer Grätsche liegt man (GF hat für langsames Tempo nur Typ-2-Stürze)
+            if self.trip_hard {
+                let lies = |i: usize| !self.anim(i).vars.outgoing_special_state().is_empty();
+                stable_sort(&mut ds, |a, b| lies(a) && !lies(b));
+            }
         }
         if ft != FunctionType::Movement {
             stable_sort(&mut ds, |a, b| self.compare_baseanim_similarity(a, b));

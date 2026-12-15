@@ -168,7 +168,7 @@ fn interruption_freezes_and_can_be_skipped() {
 #[test]
 fn set_piece_players_offer_and_can_be_called() {
     let (mut m, _, _) = setup();
-    m.set_piece(SetPieceKind::ThrowIn, 0, Vec2::new(-10.0, 34.0));
+    m.set_piece_direct(SetPieceKind::ThrowIn, 0, Vec2::new(-10.0, 34.0));
     let Phase::SetPiece { taker: Some(tk), .. } = m.phase.clone() else { panic!("kein Einwurf") };
     for _ in 0..60 { m.step(DT); }
     let mates: Vec<usize> = m.on_pitch(0).into_iter().filter(|&j| j != tk && !m.players[j].is_gk).collect();

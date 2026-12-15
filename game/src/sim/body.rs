@@ -92,6 +92,10 @@ pub struct Bodies {
     pub last_touch_type: Vec<TouchType>,
     /// Stolpern schon an die Figur gegeben (je Spieler)
     tripped: Vec<bool>,
+    /// gewünschte Sturzart (GF TripMe: 2 stolpern/fallen, 3 umgegrätscht), 0 = nach Tempo
+    trip_req: Vec<i32>,
+    /// Stoßrichtung (vom Foulenden zum Gefoulten), GF: TripMe(tripVector)
+    trip_dir: Vec<Vec2>,
     /// Zeitpunkt des Tors (GF-Zeit) für den Jubel
     pub goal_ms: i64,
     pub was_goal: bool,
@@ -120,6 +124,8 @@ impl Bodies {
             self.last_touch_ms.resize(n, -100_000);
             self.last_touch_type.resize(n, TouchType::None);
             self.tripped.resize(n, false);
+            self.trip_req.resize(n, 0);
+            self.trip_dir.resize(n, Vec2::ZERO);
             self.gf_touch_ms.resize(n, -100_000);
             self.aim.resize(n, None);
         }
@@ -806,6 +812,16 @@ impl Match {
         }
     }
 
+    /// Sturz einer Figur anfordern (Foul): GF-Sturzart
+    pub(crate) fn request_trip(&mut self, i: usize, kind: i32, push: Vec2) {
+        let n = self.players.len();
+        let no = self.officials.len();
+        self.body.ensure(n, no);
+        self.body.trip_req[i] = kind;
+        self.body.trip_dir[i] = push;
+        self.body.tripped[i] = false;
+    }
+
     /// Zielen (Standard, Torwart mit Ball): Zielrichtung drehen, der Körper folgt über GF-Bewegungen
     pub(crate) fn aim_turn(&mut self, i: usize, pad: &super::control::Pad, rate: f32, dt: f32) {
         let n = self.players.len();
@@ -899,15 +915,21 @@ impl Match {
                     self.body.players[i] = Some(h);
                 }
             }
-            // Foul/Stolpern: Figur fällt (Humanoid::TripMe)
+            // Foul/Stolpern: Figur fällt (Humanoid::TripMe) – anfordern, bis die GF-Sturzbewegung läuft
             let fallen = matches!(self.players[i].state, PState::Fallen { .. });
-            let busy = self.body.players[i].as_ref().map(|h| {
-                matches!(h.current_function_type(), FunctionType::Sliding | FunctionType::Deflect | FunctionType::Trip | FunctionType::Special)
-            }).unwrap_or(true);
-            if fallen && !self.body.tripped[i] && !busy {
+            let (ft, sliding) = self.body.players[i].as_ref().map(|h| (h.current_function_type(), h.current_function_type() == FunctionType::Sliding)).unwrap_or((FunctionType::None, false));
+            if !fallen {
+                self.body.tripped[i] = false;
+                self.body.trip_req[i] = 0;
+                self.body.trip_dir[i] = Vec2::ZERO;
+            } else if ft == FunctionType::Trip {
+                self.body.tripped[i] = true;
+            } else if !self.body.tripped[i] && !sliding && ft != FunctionType::Deflect {
                 let p = &self.players[i];
-                let dir = if p.vel.length() > 0.5 { p.vel.normalize() } else { p.facing_dir() };
-                let tt = if p.vel.length() > 4.0 { 3 } else { 2 };
+                let push = self.body.trip_dir[i];
+                let dir = if push.length() > 0.1 { push.normalize() } else if p.vel.length() > 0.5 { p.vel.normalize() } else { p.facing_dir() };
+                let req = self.body.trip_req[i];
+                let tt = if req > 0 { req } else if p.vel.length() > 4.0 { 3 } else { 2 };
                 let mut h = self.body.players[i].take().unwrap();
                 {
                     let w = MatchWorld { m: self, official: false };
@@ -915,7 +937,6 @@ impl Match {
                 }
                 self.body.players[i] = Some(h);
             }
-            self.body.tripped[i] = fallen;
         }
         for k in 0..no {
             let p = &self.officials[k];

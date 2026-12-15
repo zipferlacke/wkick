@@ -236,6 +236,10 @@ pub struct Match {
     pub gk_side: f32,
     /// Rückweg nach dem Tor: Jubeltraube (Spieler, Versatz zur Mitte), Ziel der Traube, Zeit
     pub traube: Option<(Vec<(usize, Vec2)>, Vec2, f32)>,
+    /// GF Referee-Puffer: Zeit seit dem Pfiff; bis zur Vorbereitung (2 s, mit Karte bis sie
+    /// gezeigt ist) laufen alle aus und bleiben stehen
+    pub sp_stop_t: f32,
+    pub sp_stopping: bool,
     /// Flitzer/Ordner auf dem Platz (extras.rs)
     pub extras: Vec<extras::Extra>,
     /// Standard: vom Menschen gerufener Mitspieler und sein Ziel
@@ -354,6 +358,8 @@ impl Match {
             extras: Vec::new(),
             gk_side: 0.0,
             traube: None,
+            sp_stop_t: 0.0,
+            sp_stopping: false,
             director: None,
             sp_call: None,
             skip_votes: 0,

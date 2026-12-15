@@ -68,7 +68,7 @@ fn ang(v: Vec2) -> f32 {
 fn throw_in_can_be_turned_with_keys_and_reaches_mate() {
     let mut t = T::new();
     // Einwurf an der oberen Linie, Mannschaft 0 spielt nach +x?
-    t.m.set_piece(SetPieceKind::ThrowIn, 0, Vec2::new(-5.0, 34.0));
+    t.m.set_piece_direct(SetPieceKind::ThrowIn, 0, Vec2::new(-5.0, 34.0));
     let tk = t.taker();
     t.wait_ready();
     assert_eq!(t.m.controllers[0].active, Some(tk), "Mensch steuert den Einwerfer");
@@ -127,7 +127,7 @@ fn throw_in_can_be_turned_with_keys_and_reaches_mate() {
 fn goal_kick_human_aims_and_kicks() {
     let mut t = T::new();
     let own_goal_x = -t.m.teams[0].dir * HALF_L;
-    t.m.set_piece(SetPieceKind::GoalKick, 0, Vec2::new(own_goal_x + t.m.teams[0].dir * 5.5, 6.0));
+    t.m.set_piece_direct(SetPieceKind::GoalKick, 0, Vec2::new(own_goal_x + t.m.teams[0].dir * 5.5, 6.0));
     let tk = t.taker();
     assert!(t.m.players[tk].is_gk);
     t.wait_ready();
@@ -280,7 +280,7 @@ fn _unused(_: PState) {}
 #[ignore]
 fn trace_throw_in() {
     let mut t = T::new();
-    t.m.set_piece(SetPieceKind::ThrowIn, 0, Vec2::new(-5.0, 34.0));
+    t.m.set_piece_direct(SetPieceKind::ThrowIn, 0, Vec2::new(-5.0, 34.0));
     let tk = t.taker();
     for k in 0..300 {
         let mv = if k > 200 { Vec2::new(-1.0, 0.0) } else { Vec2::ZERO };

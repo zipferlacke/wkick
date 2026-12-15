@@ -101,23 +101,23 @@ pub fn setup(m: &mut Match, scene: &str) -> bool {
     match scene {
         "throwin" => {
             m.phase = Phase::Play;
-            m.set_piece(SetPieceKind::ThrowIn, 0, Vec2::new(-8.0 * dir, 34.0));
+            m.set_piece_direct(SetPieceKind::ThrowIn, 0, Vec2::new(-8.0 * dir, 34.0));
         }
         "goalkick" => {
             m.phase = Phase::Play;
-            m.set_piece(SetPieceKind::GoalKick, 0, Vec2::new(-dir * 47.0, 6.0));
+            m.set_piece_direct(SetPieceKind::GoalKick, 0, Vec2::new(-dir * 47.0, 6.0));
         }
         "freekick" => {
             m.phase = Phase::Play;
-            m.set_piece(SetPieceKind::FreeKick, 0, Vec2::new(dir * 30.0, -4.0));
+            m.set_piece_direct(SetPieceKind::FreeKick, 0, Vec2::new(dir * 30.0, -4.0));
         }
         "freekick_far" => {
             m.phase = Phase::Play;
-            m.set_piece(SetPieceKind::FreeKick, 0, Vec2::new(-dir * 5.0, 12.0));
+            m.set_piece_direct(SetPieceKind::FreeKick, 0, Vec2::new(-dir * 5.0, 12.0));
         }
         "corner" => {
             m.phase = Phase::Play;
-            m.set_piece(SetPieceKind::Corner, 0, Vec2::new(dir * 52.5, 34.0));
+            m.set_piece_direct(SetPieceKind::Corner, 0, Vec2::new(dir * 52.5, 34.0));
         }
         "keeper" => {
             m.phase = Phase::Play;
@@ -235,7 +235,7 @@ impl Director {
         match self.scene.as_str() {
             "goalkick_side" => {
                 m.phase = Phase::Play;
-                m.set_piece(SetPieceKind::GoalKick, 0, Vec2::new(-dir * 47.0, 6.0));
+                m.set_piece_direct(SetPieceKind::GoalKick, 0, Vec2::new(-dir * 47.0, 6.0));
             }
             "buildup" => {
                 m.phase = Phase::Play;
@@ -249,11 +249,11 @@ impl Director {
             }
             "throwin_free" => {
                 m.phase = Phase::Play;
-                m.set_piece(SetPieceKind::ThrowIn, 0, Vec2::new(dir * 8.0, 34.0));
+                m.set_piece_direct(SetPieceKind::ThrowIn, 0, Vec2::new(dir * 8.0, 34.0));
             }
             "substitution" => {
                 m.phase = Phase::Play;
-                m.set_piece(SetPieceKind::ThrowIn, 1, Vec2::new(-dir * 20.0, -34.0));
+                m.set_piece_direct(SetPieceKind::ThrowIn, 1, Vec2::new(-dir * 20.0, -34.0));
                 let off1 = m.teams[0].lineup[9].unwrap();
                 let off2 = m.teams[0].lineup[5].unwrap();
                 let on1 = m.teams[0].bench[3];
@@ -264,7 +264,7 @@ impl Director {
             }
             "streaker" => {
                 m.phase = Phase::Play;
-                m.set_piece(SetPieceKind::FreeKick, 0, Vec2::new(-dir * 12.0, 8.0));
+                m.set_piece_direct(SetPieceKind::FreeKick, 0, Vec2::new(-dir * 12.0, 8.0));
             }
             "attack_goal" | "attack_save" => {
                 m.phase = Phase::Play;

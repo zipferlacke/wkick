@@ -27,5 +27,13 @@ selbe Set, über dieselbe Auswahl aufgerufen.
 - Außerhalb des Spiels: um andere herumgehen (GF stößt nur zusammen).
 - Spielfeld 105×68 statt GF 110×72.
 
+## Unterbrechungen (sim/rules.rs, sim/body.rs)
+- Pfiff aus dem Spiel: GF-„stand still“ (Tempo ×0,95 − Zufall 0…3,2 je Entscheidung, Blick zum Ball),
+  bei Karte Blick zum Schiedsrichter (GF ab 1 s), Vorbereitung frühestens nach 2 s bzw. nach der Karte.
+- Fouls: TripMe mit Stoßrichtung Foulender→Gefoulter, Grätsche = Typ 3. WKick-Ergänzung: bei Typ 3
+  Stürze mit Liegen bevorzugt (GF hat für Steh-/Dribbeltempo nur Typ-2-Stürze).
+- Noch eigen: Laufen auf die Standard-Plätze (GF stellt die Spieler dort hin).
+
 ## Offen
-- ball.cpp (Ballphysik), match.cpp-Kollisionen der Figuren, Einwurf als eigene .anim (noch Arm-Überlagerung).
+- ball.cpp (Ballphysik), referee.cpp vollständig (Vorteil, Fouls aus Körperkontakt), match.cpp-Kollisionen
+  der Figuren, Einwurf als eigene .anim (noch Arm-Überlagerung).

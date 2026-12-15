@@ -60,6 +60,8 @@ Was GF anders macht, gilt jetzt auch hier: zwischen Tastendruck und Ballkontakt 
 Eigenes ist geblieben, wo es mehr kann: Verzögern/Stellen des Ballführenden, Grätschen und Fouls, Standards, Wechsel, Flitzer, Mensch-Steuerung.
 
 **Verhalten außerhalb des Spiels:**
+- Nach jedem Pfiff aus dem laufenden Spiel wie in GF (`Referee`-Puffer, `ElizaController` „stand still“): alle laufen aus und bleiben stehen und schauen zum Ball; bei Gelb/Rot schauen sie zum Schiedsrichter, bis er die Karte gezeigt hat. Erst danach (frühestens nach 2 s) gehen bzw. traben sie zu ihren Plätzen, der Schütze läuft zum Ball – niemand sprintet mehr, als ginge das Spiel weiter.
+- Fouls: der Gefoulte fällt mit einer GF-Sturzbewegung in Stoßrichtung (vom Foulenden weg); nach einer Grätsche oder einem schweren Foul endet der Sturz im Liegen, danach steht er mit der GF-Aufstehbewegung auf.
 - Jubel wie in GF (`_AddCelebration`): der Torschütze sprintet zur Ecke, Mitspieler in der Nähe laufen zu ihm, nach 2 s die GF-Jubel- bzw. Enttäuschungsbewegung. Dabei und auf dem Rückweg geht niemand durch andere hindurch, sondern um sie herum.
 - Rückweg zum Anstoß: die Jubeltraube geht erst gemeinsam zurück (erst gehen, dann traben) und schwärmt nahe der eigenen Positionen aus.
 - Flitzer: die Spieler bleiben, wo sie waren, und verfolgen ihn mit dem Blick, einige gehen ein paar Schritte Richtung Geschehen (keine Gruppen mehr), Torhüter gehen ins Tor, einer trinkt an der Linie.

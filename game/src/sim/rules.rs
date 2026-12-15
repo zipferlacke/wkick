@@ -318,7 +318,11 @@ impl Match {
         let ot = self.players[offender].team;
         let vt = self.players[victim].team;
         self.players[victim].state = PState::Fallen { t: 1.0 + severity };
-        self.show_act(victim, vec!["trip"], Some(if severity > 0.55 { "3" } else { "2" }));
+        // GF: nach einer Grätsche fällt der Gefoulte richtig (TripMe Typ 3), sonst Stolpern/Fallen (2)
+        let slide = matches!(self.players[offender].state, PState::Slide { .. });
+        // Stoß: vom Foulenden zum Gefoulten, dazu sein eigener Schwung
+        let push = (self.players[victim].pos - self.players[offender].pos).normalize_or_zero() + self.players[victim].vel * 0.1;
+        self.request_trip(victim, if slide || severity > 0.55 { 3 } else { 2 }, push);
         let was_carrier = self.ball.owner == Some(victim);
         if was_carrier {
             self.ball.owner = None;
@@ -608,6 +612,12 @@ impl Match {
 
     // ------------------------------------------------- Standardsituationen
 
+    /// Standard ohne vorherigen Abpfiff (Szenen, Tests, Menü): keine Auslauf-Pause
+    pub fn set_piece_direct(&mut self, kind: SetPieceKind, team: u8, spot: Vec2) {
+        self.set_piece(kind, team, spot);
+        self.sp_stopping = false;
+    }
+
     pub fn set_piece(&mut self, kind: SetPieceKind, team: u8, spot: Vec2) {
         self.traube = None;
         self.ball.place(spot);
@@ -628,6 +638,10 @@ impl Match {
         }
         let taker = self.choose_taker(kind, team, spot);
         let delay = self.rng.range(1.2, 2.4);
+        // GF: nach dem Pfiff erst auslaufen und stehen (Referee: prepareTime = Pfiff + 2 s)
+        // nur wenn wirklich aus dem laufenden Spiel abgepfiffen wird
+        self.sp_stop_t = 0.0;
+        self.sp_stopping = kind != SetPieceKind::KickOff && matches!(self.phase, Phase::Play);
         self.sp_call = None;
         self.sp_aimed = false;
         self.sp_view_alt = false;
@@ -974,6 +988,18 @@ impl Match {
         else {
             return;
         };
+        // GF: nach dem Pfiff laufen alle aus (ElizaController „stand still“), bei Gelb/Rot schauen sie
+        // ab 1 s zum Schiedsrichter; erst danach wird der Standard vorbereitet
+        if self.sp_stopping {
+            self.sp_stop_t += dt;
+            // GF: bei Gelb/Rot +10 s – hier bis die Karte gezeigt und weggesteckt ist
+            let card = self.card_show.is_some();
+            if self.sp_stop_t < 2.0 || (card && self.sp_stop_t < 12.0) {
+                self.stoppage_step(dt, game_dt, card);
+                return;
+            }
+            self.sp_stopping = false;
+        }
         let nt = t + dt;
         self.phase = Phase::SetPiece {
             kind,
@@ -1025,6 +1051,14 @@ impl Match {
                 // zum Anstoß zurück: traben, nicht sprinten
                 let vmax = match traube {
                     Some((_, v)) => v,
+                    // der Schütze läuft zum Ball (zügig, ohne Sprint), auf den letzten Metern trabt er
+                    None if Some(i) == taker && kind != SetPieceKind::KickOff => {
+                        if d > 8.0 {
+                            6.5
+                        } else {
+                            crate::gf::defines::DRIBBLE_VELOCITY + 0.1
+                        }
+                    }
                     // weit weg: GF-Lauftempo (5 m/s), sonst traben
                     None if kind == SetPieceKind::KickOff => {
                         if d > 12.0 {
@@ -1033,7 +1067,15 @@ impl Match {
                             4.2
                         }
                     }
-                    None => 7.5,
+                    // zum Standard trabt/läuft man, man sprintet nicht (sieht sonst aus wie weiterspielen)
+                    None => {
+                        // weit weg traben, sonst gehen (eigene Gehbewegung)
+                        if d > 8.0 {
+                            crate::gf::defines::DRIBBLE_VELOCITY + 0.1
+                        } else {
+                            1.5
+                        }
+                    }
                 };
                 // unter Dribbeltempo kennt GF nur Stehen: auf den letzten Metern mit Dribbelschritten
                 // hin (GF-Abbremsbewegung), sonst bleibt man einen Meter vor dem Platz stehen
@@ -1408,5 +1450,42 @@ impl Match {
             .map(|i| (i, self.players[i].pos.distance(self.setpiece_target(i)), self.players[i].pos, self.players[i].want_vel))
             .filter(|x| x.1 > 2.0)
             .collect()
+    }
+}
+
+impl Match {
+    /// Zwischen Pfiff und Standard (GF: !IsInPlay): auslaufen, stehen bleiben, zum Ball bzw. bei
+    /// einer Karte zum Schiedsrichter schauen. Gefoulte bleiben liegen (Zustand „gefallen“).
+    fn stoppage_step(&mut self, dt: f32, game_dt: f32, card: bool) {
+        let ball = self.ball.xy();
+        let referee = self.officials.first().map(|r| r.pos);
+        for i in self.all_on_pitch() {
+            if self.players[i].leaving {
+                continue;
+            }
+            // eigener Zufall (wie die Schiedsrichter), damit das Spiel selbst gleich bleibt
+            let roll = self.officials_rng.range(0.0, 3.2);
+            let p = &mut self.players[i];
+            // Ausgang ist das bisherige Wunschtempo (fällt stetig), nicht das Tempo des Körpers
+            let speed = p.want_vel.length().min(p.vel.length().max(0.5));
+            let dir = if p.vel.length() > 0.3 { p.vel.normalize() } else { p.facing_dir() };
+            // desiredDirection = Laufrichtung·0,6 + zur Mitte·0,4; Tempo = ClampVelocity(v·0,95 − rnd(0..3,2))
+            let to_mid = (-p.pos).normalize_or(dir);
+            let d = (dir * 0.6 + to_mid * 0.4).normalize_or(dir);
+            // GF entscheidet das je Bewegung (~0,3 s); hier je Bild anteilig
+            let k = dt / 0.3;
+            let v = (speed * 0.95f32.powf(k) - roll * k).max(0.0);
+            p.want_vel = d * v;
+            p.sprint = false;
+            let focus = match referee {
+                Some(r) if card && self.sp_stop_t > 1.0 => r,
+                _ => ball,
+            };
+            p.look = Some(angle_of(focus - p.pos));
+        }
+        for i in self.all_on_pitch() {
+            let _ = self.players[i].update(&self.env, dt, game_dt, false, &mut self.rng);
+        }
+        let _ = super::player::resolve_collisions(&mut self.players);
     }
 }

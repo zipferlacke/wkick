@@ -293,8 +293,9 @@ impl Match {
                         want = dir * RUN * (1.12 - (e.t / 12.0).min(0.32));
                         z_set = Some(0.0);
                         // einmal stehen bleiben und ein Selfie machen, wenn kein Ordner in der Nähe ist
-                        let free = chasers.iter().all(|s| s.distance(e.pos) > 3.5);
-                        if e.special == 0 && e.special_cd <= 0.0 && e.t > 0.4 && free {
+                        // gleich nach dem Sprung aufs Feld, solange kein Ordner direkt dran ist
+                        let free = chasers.iter().all(|s| s.distance(e.pos) > 2.0);
+                        if e.special == 0 && e.special_cd <= 0.0 && e.t > 0.3 && free {
                             // Selfie oder Foto von den Fans (abwechselnd nach Lage auf dem Platz)
                             e.special = if e.pos.x > 0.0 { 10 } else { 12 };
                             e.special_t = 2.6;
