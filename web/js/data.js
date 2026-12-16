@@ -81,6 +81,11 @@ export async function loadPacks() {
   packs = [];
   try {
     const idx = await (await fetch('data/index.json')).json();
+    // eigene, nicht im Repo liegende Pakete (z. B. echte Ligen aus scripts/data/build_leagues.py)
+    try {
+      const r = await fetch('data/index.local.json');
+      if (r.ok) idx.packs = [...(idx.packs || []), ...((await r.json()).packs || [])];
+    } catch { /* keine lokalen Pakete */ }
     for (const f of idx.packs || []) {
       try {
         const p = await (await fetch(`data/${f}`)).json();

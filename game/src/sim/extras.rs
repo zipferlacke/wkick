@@ -12,7 +12,7 @@ use super::util::*;
 use super::Match;
 use glam::Vec2;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Extra {
     /// 0 = Flitzer, 1.. = Ordner
     pub role: u8,
@@ -109,6 +109,13 @@ fn board_hop(p: Vec2) -> f32 {
 
 fn behind_boards(p: Vec2) -> bool {
     p.y.abs() > HALF_W + BOARD + 0.3 || p.x.abs() > HALF_L + BOARD_END + 0.3
+}
+
+impl Extra {
+    /// Gast: Figur, deren Zustand nur aus dem Netzwerk kommt
+    pub(crate) fn remote(role: u8) -> Extra {
+        Extra { role, escort_side: 1.0, ..Default::default() }
+    }
 }
 
 impl Match {

@@ -31,7 +31,7 @@ impl Match {
         }
     }
 
-    fn officials_init(&mut self) {
+    pub(crate) fn officials_init(&mut self) {
         let Some(def) = self.cfg.home.players.first().cloned() else { return };
         for k in 0..3 {
             let mut d = def.clone();

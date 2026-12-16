@@ -1,0 +1,8 @@
+{
+  "name": "wkick-online-test",
+  "private": true,
+  "type": "module",
+  "description": "Online-Test: PHP-Lobby + echte WebRTC-Verbindung zwischen zwei Node-Clients",
+  "scripts": { "test": "node online_test.mjs" },
+  "devDependencies": { "@roamhq/wrtc": "^0.8.0" }
+}

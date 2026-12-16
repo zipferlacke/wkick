@@ -86,7 +86,8 @@ Was GF anders macht, gilt jetzt auch hier: zwischen Tastendruck und Ballkontakt 
    - **Spiel eröffnen** mit „In der Liste anzeigen“: Jeder sieht es unter *Offene Spiele* und tritt ohne Code bei.
    - **Eigener Code** (z. B. `florian`): Der Gegner gibt ihn unter *Mit Code beitreten* ein.
 4. Danach verbinden sich die Rechner direkt per WebRTC. Der Host simuliert, der Gast schickt nur seine Eingaben.
-5. **Einstellungen ändern:** Ändert einer Wechselanzahl, Wetter oder Halbzeitlänge, muss der andere bestätigen. Das gilt vor dem Spiel und im Pausenmenü. Lokal ändert man sie einfach.
+5. **Testen ohne Browser:** `cd server/test && npm install && npm test` startet die Lobby mit `php -S`, eröffnet ein Spiel mit Code, tritt mit dem Code bei und baut eine echte WebRTC-Verbindung zwischen zwei Clients auf (mit dem Client-Code des Spiels). Geprüft werden Code-Regeln, Befehle, Spielzustände in Spieltempo und die Laufzeit.
+6. **Einstellungen ändern:** Ändert einer Wechselanzahl, Wetter oder Halbzeitlänge, muss der andere bestätigen. Das gilt vor dem Spiel und im Pausenmenü. Lokal ändert man sie einfach.
 
 **Hinter strengen NATs** (z. B. beide im selben Wohnheim) klappt die direkte Verbindung manchmal nicht. Dann einen TURN-Server einrichten, z. B. coturn auf dem NAS, und ihn in `server/config.php` eintragen (siehe `config.example.php`).
 
@@ -185,6 +186,21 @@ Das Profil wird pro Controller-Modell gespeichert.
 - **Fouls:** GF-Schwere (Zeitpunkt, Ballnähe, von hinten), Vorteil, Elfmeter, Gelb, Gelb-Rot, Rot bei Notbremse.
 - **Wechsel:** Die Anzahl ist frei einstellbar. Wechsel werden bei der nächsten Unterbrechung ausgeführt.
 - **Nachspielzeit:** hängt von Toren, Wechseln und Unterbrechungen ab.
+
+## Echte Ligen (Bundesliga, La Liga, Premier League 2015/16–2024/25)
+
+```bash
+pip install pandas numpy pyreadr
+python3 scripts/data/build_leagues.py                       # nur echte Statistik
+python3 scripts/data/build_leagues.py --fifa male_players.csv   # zusätzlich FIFA/EA-FC-Werte (Kaggle)
+```
+
+Das Skript lädt die freien Daten aus [worldfootballR_data](https://github.com/JaseZiv/worldfootballR_data) (FBref-Saisonstatistik jedes Spielers, Transfermarkt-Kader) und baut je Liga ein Paket mit allen Vereinen und Saisons: 94 Vereine, 580 Mannschafts-Saisons, gut 14 800 Spieler-Saisons. Die Pakete landen in `web/data/teams/real/` und werden über `web/data/index.local.json` geladen – beides ist nicht im Repo (echte Namen, nur privat).
+
+- **Stärke:** Marktwert (altersbereinigt, im Vergleich zur Liga und Saison) und Leistung: Spielanteil, Tabellenplatz der Mannschaft, Werte pro 90 Minuten in der Positionsgruppe. Spieler mit wenig Minuten erben einen Teil aus ihren anderen Saisons.
+- **Einzelwerte** aus der Statistik: Schuss (Tore, xG, Schüsse aufs Tor), Pass (Quote, progressive und lange Pässe, Schlüsselpässe), Übersicht (Schlüsselpässe, xA), Dribbeln (erfolgreiche Dribblings, Ballführung), Zweikampf und Deckung (Tacklings, Zweikampfquote, Abfangen, Blocks), Kopfball und Kraft (Kopfballduelle, Größe), Aggressivität (Fouls, Karten), Ausdauer (Spielanteil, Balleroberungen), Torwart (Paradenquote, Zu-null-Spiele). Tempo schätzt das Skript aus Dribblings und Ballführung, Alter und Größe – genauer wird es mit FIFA-Werten.
+- **Mit FIFA-CSV** (z. B. Kaggle „EA Sports FC 24 complete player dataset“, FIFA 15–FC 24): FIFA zählt 55 %, die echte Statistik 45 %. So rücken Spieler, die FIFA unterschätzt hat, nach oben, und Stars, die nachgelassen haben, nach unten.
+- **Dazu:** Rückennummer, Position, Größe, starker Fuß (Transfermarkt), Formation aus den Stammspielern, Taktik (Mentalität aus den Toren, Pressing aus den Balleroberungen), Vereinsfarben (`scripts/data/clubs.py`), Saisonstatistik je Spieler (`stats`).
 
 ## Noch offen / Ideen für die nächsten Schritte
 

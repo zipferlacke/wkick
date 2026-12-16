@@ -7,3 +7,10 @@ server/config.php
 patches/
 .assets-src
 game/data/animations.pack
+# echte Ligen (scripts/data/build_leagues.py) – echte Namen, nur privat
+web/data/teams/real/
+web/data/index.local.json
+scripts/data/cache/
+server/test/node_modules/
+server/test/package-lock.json
+__pycache__/

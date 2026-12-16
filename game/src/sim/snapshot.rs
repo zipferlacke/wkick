@@ -4,13 +4,34 @@ use super::player::*;
 use super::util::*;
 use super::{Match, Phase, SetPieceKind};
 
-const VERSION: f32 = 2.0;
+const VERSION: f32 = 3.0;
 const HEADER: usize = 24;
-const PER_PLAYER: usize = 15;
+const PER_PLAYER: usize = 16;
+/// v3: nach den Spielern – Schiedsrichter/Linienrichter (wie Spieler, Index ab OFFICIAL_BASE),
+/// Kameraschnitt, Standard-Ansicht, Unterbrechung, Karte, Flitzer/Ordner
+const PER_EXTRA: usize = 12;
+use super::officials::{CardShow, OFFICIAL_BASE};
+
+fn pose_vals(p: &Option<Box<super::body::GfPose>>) -> [f32; 3] {
+    p.as_ref().map(|q| [q.anim as f32, q.frame as f32, q.orient]).unwrap_or([-1.0, 0.0, 0.0])
+}
+
+fn hold_code(k: Option<&'static str>) -> f32 {
+    match k {
+        Some("streaker") => 1.0,
+        Some("pyro") => 2.0,
+        Some(_) => 3.0,
+        None => 0.0,
+    }
+}
 
 impl Match {
     pub fn snapshot(&self) -> Vec<f32> {
-        let on = self.all_on_pitch();
+        // auf dem Platz + wer gerade vom Platz geht oder hereinkommt, dann die Offiziellen
+        let mut on = self.all_on_pitch();
+        let walking: Vec<usize> = (0..self.players.len()).filter(|&i| (self.players[i].leaving || self.players[i].entering) && !on.contains(&i)).collect();
+        on.extend(walking);
+        on.extend((0..self.officials.len()).map(|k| OFFICIAL_BASE + k));
         let mut v =
             Vec::with_capacity(HEADER + on.len() * PER_PLAYER + 1 + self.controllers.len() * 4);
         let (sp_kind, sp_team) = match &self.phase {
@@ -46,7 +67,7 @@ impl Match {
             on.len() as f32,
         ]);
         for i in on {
-            let p = &self.players[i];
+            let p = if i >= OFFICIAL_BASE { &self.officials[i - OFFICIAL_BASE] } else { &self.players[i] };
             let inj = match p.injury {
                 Injury::None => 0.0,
                 Injury::Knock { .. } => 1.0,
@@ -75,6 +96,7 @@ impl Match {
                 p.pose.as_ref().map(|q| q.anim as f32).unwrap_or(-1.0),
                 p.pose.as_ref().map(|q| q.frame as f32).unwrap_or(0.0),
                 p.pose.as_ref().map(|q| q.orient).unwrap_or(0.0),
+                (p.leaving as u8 + 2 * p.entering as u8 + 4 * p.red as u8 + 8 * p.on_pitch as u8) as f32,
             ]);
         }
         v.push(self.controllers.len() as f32);
@@ -85,6 +107,21 @@ impl Match {
                 c.active.map(|a| a as f32).unwrap_or(-1.0),
                 c.charge_display(),
             ]);
+        }
+        // v3-Anhang
+        let cs = self.card_show.as_ref();
+        v.extend_from_slice(&[
+            self.cut_seq() as f32,
+            self.sp_view_alt as u8 as f32,
+            hold_code(self.hold_kind),
+            cs.map(|c| c.offender as f32).unwrap_or(-1.0),
+            cs.map(|c| if c.color == "red" { 2.0 } else { 1.0 }).unwrap_or(0.0),
+            cs.map(|c| c.t).unwrap_or(0.0),
+            self.extras.len() as f32,
+        ]);
+        for e in &self.extras {
+            let [a, f, o] = pose_vals(&e.pose);
+            v.extend_from_slice(&[e.role as f32, e.pos.x, e.pos.y, e.z, e.vel.x, e.vel.y, e.facing, e.gone as u8 as f32, a, f, o, e.special as f32]);
         }
         v
     }
@@ -137,6 +174,11 @@ impl Match {
         let n = v[23] as usize;
         for p in &mut self.players {
             p.on_pitch = false;
+            p.leaving = false;
+            p.entering = false;
+        }
+        if self.officials.is_empty() {
+            self.officials_init();
         }
         self.ball.owner = None;
         let mut o = HEADER;
@@ -145,9 +187,15 @@ impl Match {
                 return false;
             }
             let i = v[o] as usize;
-            if i < self.players.len() {
-                let p = &mut self.players[i];
-                p.on_pitch = true;
+            let nofs = self.officials.len();
+            let np = self.players.len();
+            let slot = if i >= OFFICIAL_BASE { (i - OFFICIAL_BASE < nofs).then(|| &mut self.officials[i - OFFICIAL_BASE]) } else { (i < np).then(|| &mut self.players[i]) };
+            let flags = v[o + PER_PLAYER - 1] as u32;
+            if let Some(p) = slot {
+                p.on_pitch = flags & 8 != 0 || i >= OFFICIAL_BASE;
+                p.leaving = flags & 1 != 0;
+                p.entering = flags & 2 != 0;
+                p.red = flags & 4 != 0;
                 p.pos = Vec2::new(v[o + 1], v[o + 2]);
                 p.vel = Vec2::new(v[o + 3], v[o + 4]);
                 p.facing = v[o + 5];
@@ -179,20 +227,17 @@ impl Match {
                     _ => Injury::None,
                 };
                 p.yellow = ((f / 10) % 10) as u8;
-                if f >= 100 {
-                    self.ball.owner = Some(i);
-                }
                 p.anim = v[o + 11];
-            }
-            if i < self.players.len() {
-                let anim = v[o + PER_PLAYER - 3];
-                let p = &mut self.players[i];
+                let anim = v[o + PER_PLAYER - 4];
                 p.act = None;
                 p.pose = if anim < 0.0 {
                     None
                 } else {
-                    super::body::pose_from_anim(anim as u32, v[o + PER_PLAYER - 2] as i32, v[o + PER_PLAYER - 1], p.pos, true).map(Box::new)
+                    super::body::pose_from_anim(anim as u32, v[o + PER_PLAYER - 3] as i32, v[o + PER_PLAYER - 2], p.pos, true).map(Box::new)
                 };
+                if f >= 100 && i < OFFICIAL_BASE {
+                    self.ball.owner = Some(i);
+                }
             }
             o += PER_PLAYER;
         }
@@ -220,6 +265,44 @@ impl Match {
                     self.controllers.push(c);
                 }
                 o += 4;
+            }
+        }
+        // v3-Anhang
+        if o + 7 <= v.len() {
+            self.gfm.cut_seq = v[o] as u32;
+            self.sp_view_alt = v[o + 1] != 0.0;
+            self.hold_kind = match v[o + 2] as u8 {
+                1 => Some("streaker"),
+                2 => Some("pyro"),
+                3 => Some("other"),
+                _ => None,
+            };
+            self.card_show = if v[o + 3] >= 0.0 {
+                Some(CardShow { offender: v[o + 3] as usize, color: if v[o + 4] >= 2.0 { "red" } else { "yellow" }, t: v[o + 5], started: true, shown_gf: false })
+            } else {
+                None
+            };
+            let ne = v[o + 6] as usize;
+            o += 7;
+            self.extras.truncate(ne);
+            for k in 0..ne {
+                if o + PER_EXTRA > v.len() {
+                    return false;
+                }
+                let x = &v[o..o + PER_EXTRA];
+                if k >= self.extras.len() {
+                    self.extras.push(super::extras::Extra::remote(x[0] as u8));
+                }
+                let e = &mut self.extras[k];
+                e.role = x[0] as u8;
+                e.pos = Vec2::new(x[1], x[2]);
+                e.z = x[3];
+                e.vel = Vec2::new(x[4], x[5]);
+                e.facing = x[6];
+                e.gone = x[7] != 0.0;
+                e.special = x[11] as u8;
+                e.pose = if x[8] < 0.0 { None } else { super::body::pose_from_anim(x[8] as u32, x[9] as i32, x[10], e.pos, true).map(Box::new) };
+                o += PER_EXTRA;
             }
         }
         true

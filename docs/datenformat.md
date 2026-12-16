@@ -160,3 +160,8 @@ Fehlende Felder leitet das Spiel aus dem Namen ab – jeder Spieler sieht ohne A
 **Spieler-Editor** (Hauptmenü): Team, Saison und Spieler wählen, Werte mit links/rechts ändern, die Figur dreht
 sich mit LB/RB (Tastatur Q/E), Y (Tastatur I) zoomt aufs Gesicht. „Aussehen ab Saison“ wählt den Eintrag in der
 Zeitleiste. Gespeichert wird im Browser; „Eigene Änderungen exportieren“ lädt den `people`-Block als JSON herunter.
+
+
+### Zusätzliche Felder (echte Ligen)
+
+Pakete aus `scripts/data/build_leagues.py` haben je Spieler noch `age` und `stats` (Spiele, Minuten, Tore, Vorlagen, Karten, Fouls, gewonnene Kopfballduelle und Tacklings der Saison), je Saison `record.ppg` (Punkte pro Spiel). Das Spiel ignoriert sie; sie dienen zum Nachvollziehen der Werte.

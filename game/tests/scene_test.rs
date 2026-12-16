@@ -648,3 +648,59 @@ fn red_card_walk_off_no_upper_body_snap() {
     assert!(n > 60, "Spieler geht vom Platz");
     assert!(worst < 4.0, "Oberkörper schnappt beim Schrittwechsel: {worst:.1}°");
 }
+
+/// Online: der Gast sieht dasselbe wie der Host – Schiedsrichter/Linienrichter, wer vom Platz geht,
+/// Karte, Kameraschnitt, Flitzer und Ordner (Snapshot v3)
+#[test]
+fn guest_sees_officials_walk_off_cut_and_extras() {
+    for name in ["duel_red", "streaker", "substitution"] {
+        let mut m = scene_match(name);
+        let mut d = Director::new(name);
+        d.start(&mut m);
+        let mut g = Match::new(m.cfg.clone());
+        let (mut leave_seen, mut card_seen, mut cuts, mut extras_ok, mut n) = (0, 0, 0, 0, 0);
+        let mut worst_off = 0.0f32;
+        let mut last_cut = g.cut_seq();
+        for _ in 0..(14.0 / DT) as usize {
+            for (slot, pad) in d.tick(&mut m, DT) {
+                m.set_pad(slot, pad);
+            }
+            m.step(DT);
+            assert!(g.apply_snapshot(&m.snapshot()), "Snapshot passt");
+            n += 1;
+            assert_eq!(g.officials.len(), m.officials.len(), "Offizielle beim Gast");
+            for (a, b) in m.officials.iter().zip(&g.officials) {
+                worst_off = worst_off.max(a.pos.distance(b.pos));
+                assert_eq!(a.pose.is_some(), b.pose.is_some(), "Figur des Schiedsrichters");
+            }
+            for i in 0..m.players.len() {
+                let (a, b) = (&m.players[i], &g.players[i]);
+                assert_eq!((a.on_pitch, a.leaving, a.entering), (b.on_pitch, b.leaving, b.entering), "Spieler {i} sichtbar wie beim Host");
+                if a.leaving {
+                    assert!(a.pos.distance(b.pos) < 1e-3);
+                    leave_seen += 1;
+                }
+            }
+            assert_eq!(m.card_show.is_some(), g.card_show.is_some(), "Karte");
+            card_seen += g.card_show.is_some() as u32;
+            assert_eq!(g.cut_seq(), m.cut_seq(), "Kameraschnitt");
+            if g.cut_seq() != last_cut {
+                cuts += 1;
+                last_cut = g.cut_seq();
+            }
+            assert_eq!(g.hold_kind.is_some(), m.hold_kind.is_some(), "Unterbrechung");
+            assert_eq!(g.extras.len(), m.extras.len(), "Flitzer/Ordner");
+            if m.extras.iter().zip(&g.extras).all(|(a, b)| a.pos.distance(b.pos) < 1e-3 && a.gone == b.gone && a.pose.is_some() == b.pose.is_some()) {
+                extras_ok += 1;
+            }
+        }
+        println!("  [{name}] Offizielle Abweichung {worst_off:.4} m, Abgang {leave_seen} Bilder, Karte {card_seen}, Schnitte {cuts}, Ordner/Flitzer gleich {extras_ok}/{n}");
+        assert!(worst_off < 1e-3);
+        assert_eq!(extras_ok, n);
+        match name {
+            "duel_red" => assert!(leave_seen > 60 && card_seen > 10 && cuts >= 1),
+            "substitution" => assert!(leave_seen > 60),
+            _ => {}
+        }
+    }
+}
