@@ -62,8 +62,8 @@ Was GF anders macht, gilt jetzt auch hier: zwischen Tastendruck und Ballkontakt 
 **Verhalten außerhalb des Spiels:**
 - Nach jedem Pfiff (GF-Schiedsrichterpuffer): alle laufen aus und bleiben stehen, schauen zum Ball; bei Gelb/Rot geht der Schiedsrichter zum Spieler und zeigt die Karte, alle schauen zu ihm.
 - **Standards wie in GF:** 2 s nach dem Pfiff (mit Karte: nach dem Zeigen) stehen alle per Teleport auf ihren Plätzen – verdeckt durch einen kurzen Kameraschnitt (Abblende); nach weiteren 2 s führt der Schütze aus. Kein Hinlaufen, kein Warten mehr.
-- Fouls: der Gefoulte fällt mit der GF-Sturzbewegung; wer Rot sieht, geht nach dem Zeigen der Karte zu Fuß zur nächsten Ecke in die Katakomben.
-- Tor: GF-Jubel (Torschütze zur Ecke, Mitspieler zu ihm, Jubelbewegung), nach gut 6 s Schnitt zur Anstoßaufstellung.
+- Fouls: der Gefoulte fällt mit der GF-Sturzbewegung; wer Rot sieht, geht nach dem Zeigen der Karte ein paar Schritte Richtung Katakomben – nach 3 s Schnitt, er ist weg, und der Freistoß steht.
+- Tor: GF-Jubel (Torschütze zur Ecke, Mitspieler zu ihm, Jubelbewegung), nach gut 6 s Schnitt zur Anstoßaufstellung. **Überspringen:** ab 1 s nach dem Tor Pass/Schuss/Flanke/langer Ball drücken – sofort Schnitt zum Anstoß.
 - Wechsel werden bei der nächsten Unterbrechung ausgeführt: der Ausgewechselte geht vom Platz, der Neue steht nach dem Schnitt auf seinem Platz.
 - Flitzer: das Spiel ruht, die Spieler bleiben, verfolgen ihn mit dem Blick, einige gehen ein paar Schritte; danach geht es mit einem Freistoß für die Mannschaft am Ball weiter.
 - Kein Schattenfleck unter Spielern und Ball: nur der echte Schatten der Pose.

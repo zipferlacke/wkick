@@ -1087,6 +1087,7 @@ impl Match {
         if b.active && (ft == 2 || ft == 3) && b.stop_ms < self.body.time_ms - 1000 && b.prepare_ms > self.body.time_ms {
             if let Some(h) = self.body.officials.first().and_then(|h| h.as_ref()) {
                 if h.current_function_type() == FunctionType::Special {
+                    // (bei Rot verlängert subs_walk_step: Schnitt erst 3 s nach Beginn des Abgangs)
                     self.alter_set_piece_prepare_time(self.body.time_ms + 1000);
                     // WKick: wer Rot sieht, geht, sobald die Karte gezeigt ist (nicht erst nach der Aufstellung)
                     if let Some(fp) = self.gfm.referee.foul.foul_player {

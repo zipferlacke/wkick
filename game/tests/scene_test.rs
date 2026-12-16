@@ -218,14 +218,10 @@ fn duel_red() {
     // echte Spielsituation: alle 22 waren dabei, der Stürmer war durch
     let on: usize = (0..2u8).map(|t| r.m.active(t).len()).sum();
     assert_eq!(on, 21, "einer weniger nach dem Platzverweis");
-    // der Schiedsrichter hat die Karte gezeigt, der Spieler geht (sichtbar) Richtung Ecke
+    // der Schiedsrichter hat die Karte gezeigt, der Spieler ist gegangen und nach dem Schnitt weg
     assert!(r.m.card_show.is_none(), "Karte gezeigt");
     let d = r.m.players.iter().find(|p| p.red).expect("Platzverweis");
-    assert!(d.leaving, "geht noch vom Platz");
-    let tun = wkick::sim::extras::tunnels();
-    let near = tun.iter().map(|t| t.distance(d.pos)).fold(f32::MAX, f32::min);
-    println!("  Rot: {:?}, Abstand zur Ecke {near:.1} m", d.pos);
-    assert!(near < 40.0);
+    assert!(!d.leaving && !d.on_pitch, "nach dem Schnitt nicht mehr zu sehen");
 }
 
 #[test]
@@ -615,6 +611,7 @@ fn red_card_walk_off_no_upper_body_snap() {
     let df = d.cast[1];
     let mut prev: Option<f32> = None;
     let mut prev_an = String::new();
+    let mut walked = 0.0f32;
     let (mut worst, mut n) = (0.0f32, 0);
     for _ in 0..(14.0 / DT) as usize {
         for (slot, pad) in d.tick(&mut m, DT) {
@@ -626,6 +623,9 @@ fn red_card_walk_off_no_upper_body_snap() {
         let an = m.body.body(df).map(|h| h.current_anim_name().to_string()).unwrap_or_default();
         let walking = p.leaving && p.vel.length() > 1.0 && an.contains("walk/000.anim") && prev_an.contains("walk/000.anim");
         prev_an = an;
+        if p.leaving {
+            walked += p.vel.length() * DT;
+        }
         let yaw = m.body.body(df).filter(|_| walking).map(|h| {
             let (ls, _) = h.joint(B::LeftShoulder);
             let (rs, _) = h.joint(B::RightShoulder);
@@ -642,7 +642,9 @@ fn red_card_walk_off_no_upper_body_snap() {
         }
         prev = yaw;
     }
-    println!("Abgang: {n} Bilder, größter Sprung der Schulterlinie {worst:.1}°/Bild");
+    println!("Abgang: {n} Bilder, {walked:.1} m gegangen, größter Sprung der Schulterlinie {worst:.1}°/Bild");
+    assert!(walked > 2.5, "geht sichtbar ein Stück, bevor geschnitten wird");
+    assert!(!m.players[df].leaving && !m.players[df].on_pitch, "nach dem Schnitt weg");
     assert!(n > 60, "Spieler geht vom Platz");
     assert!(worst < 4.0, "Oberkörper schnappt beim Schrittwechsel: {worst:.1}°");
 }

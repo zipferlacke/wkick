@@ -58,11 +58,13 @@ impl Match {
     /// Tastenzustand der Geräte für diesen 10-ms-Schritt (gehalten = gehalten oder seit dem
     /// letzten Schritt gedrückt; so geht kein kurzer Tastendruck verloren)
     pub(crate) fn hid_tick(&mut self) {
+        let mut skip = false;
         for c in self.controllers.iter_mut() {
             c.gf_prev = c.gf_held;
             let mut held = 0u16;
             for b in 0..N_BTN {
                 let pressed = c.pad.presses[b] != c.gf_presses[b];
+                skip |= pressed && matches!(b, B_PASS | B_SHOOT | B_LOB | B_THROUGH);
                 if c.pad.is_held(b) || pressed {
                     for &g in gf_buttons(b) {
                         held |= 1 << g;
@@ -72,6 +74,19 @@ impl Match {
             }
             // ein reiner Tastendruck (ohne Halten) zählt einen Schritt als gehalten, dann losgelassen
             c.gf_held = held;
+        }
+        if skip {
+            self.skip_celebration();
+        }
+    }
+
+    /// WKick: Torjubel mit Pass/Schuss/Flanke/langem Ball überspringen – sofort Schnitt zum Anstoß.
+    /// Erst 1 s nach dem Tor, damit ein noch gedrückter Schuss nicht gleich alles wegschneidet.
+    fn skip_celebration(&mut self) {
+        let b = &self.gfm.referee.buffer;
+        let now = self.body.time_ms;
+        if b.active && b.desired == GameMode::KickOff && !self.gfm.in_play && now > b.stop_ms + 1000 && b.prepare_ms > now + 50 {
+            self.alter_set_piece_prepare_time(now);
         }
     }
 

@@ -263,3 +263,35 @@ fn landing_point_is_stable_during_flight() {
     assert!(first.is_some(), "hoher Ball hat Landepunkt");
     assert!(maxdev < 1.5, "Markierung springt nicht");
 }
+
+/// Torjubel überspringen: nach 1 s drückt der Mensch Pass → sofort Schnitt zur Anstoßaufstellung,
+/// der Druck zählt nicht als Anstoß
+#[test]
+fn celebration_can_be_skipped() {
+    let (mut t, _me, _) = T::new();
+    let dir = t.m.teams[0].dir;
+    if let Some(k) = t.m.keeper(1) {
+        t.m.players[k].pos = Vec2::new(dir * 40.0, 20.0);
+    }
+    t.m.ball.place(Vec2::new(dir * 48.0, 0.0));
+    t.m.ball.touch(glam::Vec3::new(dir * 12.0, 0.0, 0.0));
+    let mut goal_t = None;
+    for k in 0..300 {
+        t.step(Vec2::ZERO, 0);
+        if t.m.teams[0].score > 0 {
+            goal_t = Some(k);
+            break;
+        }
+    }
+    assert!(goal_t.is_some(), "Tor");
+    t.run(1.2, Vec2::ZERO, 0);
+    let cut0 = t.m.cut_seq();
+    t.press(B_PASS, 0.1, Vec2::ZERO);
+    t.run(0.2, Vec2::ZERO, 0);
+    println!("Schnitt nach Druck: {} → {}", cut0, t.m.cut_seq());
+    assert!(t.m.cut_seq() > cut0, "Jubel übersprungen (Schnitt)");
+    let b = t.m.ball.xy();
+    assert!(b.length() < 0.5, "Ball am Anstoßpunkt: {b:?}");
+    t.run(1.4, Vec2::ZERO, 0);
+    assert!(t.m.ball.xy().length() < 0.5, "Druck zum Überspringen hat nicht angestoßen");
+}

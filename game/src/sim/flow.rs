@@ -39,9 +39,17 @@ impl Match {
         }
     }
 
-    /// Bei der Standard-Vorbereitung (Teleport): Eingewechselte stehen schon auf dem Platz
+    /// Bei der Standard-Vorbereitung (Teleport hinter dem Kameraschnitt): wer Rot gesehen hat und
+    /// vom Platz geht, ist weg; Eingewechselte stehen schon auf dem Platz
     pub(crate) fn finish_walk_offs(&mut self) {
+        self.red_walk_ms = None;
         for i in 0..self.players.len() {
+            // Rot: ist schon ein Stück gegangen – nach dem Schnitt weg (Ausgewechselte gehen danach
+            // weiter vom Platz, der Wechsel passiert ja erst in diesem Schnitt)
+            if self.players[i].leaving && self.players[i].red {
+                self.players[i].leaving = false;
+                self.players[i].want_vel = Vec2::ZERO;
+            }
             if self.players[i].entering {
                 self.players[i].entering = false;
                 self.gfm.pl[i] = GfPl { dyn_entry: i, ..Default::default() };

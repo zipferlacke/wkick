@@ -252,6 +252,8 @@ pub struct Match {
     pub penalty_shootout: bool,
     /// Szenen: Spielerauswahl der Menschen festhalten (kein automatisches Wechseln)
     pub lock_selection: bool,
+    /// Rot: seit wann (Spielzeit ms) der Spieler vom Platz geht – der Schnitt kommt frühestens 3 s danach
+    pub red_walk_ms: Option<i64>,
     /// Grätschen, die in diesem Tick den Ball zuerst gespielt haben
     pub slide_won: Vec<usize>,
 }
@@ -369,6 +371,7 @@ impl Match {
             penalty_shootout: false,
             slide_won: vec![],
             lock_selection: false,
+            red_walk_ms: None,
             cfg,
         };
         for t in 0..2 {
@@ -899,6 +902,16 @@ impl Match {
                     pm.look = Some(angle_of(rp - pm.pos));
                 }
             }
+            if red && !waiting && self.red_walk_ms.is_none() {
+                self.red_walk_ms = Some(self.body.time_ms);
+            }
+            if let (true, Some(t0)) = (red && !waiting, self.red_walk_ms) {
+                let b = &self.gfm.referee.buffer;
+                if b.active && !self.gfm.in_play && b.prepare_ms > self.body.time_ms && b.prepare_ms < t0 + 3000 {
+                    self.alter_set_piece_prepare_time(t0 + 3000);
+                }
+            }
+            let pm = &mut self.players[i];
             let arrived = if red { d.length() < 0.5 && pm.pos.distance(exit) < 0.5 && (pm.pos.x.abs() > HALF_L + 5.0) } else { d.length() < 0.4 };
             if arrived {
                 pm.leaving = false;

@@ -59,7 +59,8 @@ ai.rs, kick.rs, rules.rs, touch.rs und die eigene Mensch-Steuerung.
 
 Bewusste Abweichungen (alle im Code markiert):
 - Notbremse: Foul von hinten an einem allein aufs Tor Laufenden = Rot (GF-Schwere reicht nie für Rot).
-- Rot: Spieler geht schon nach dem Zeigen der Karte, nicht erst beim Standard.
+- Rot: Spieler geht nach dem Zeigen der Karte 3 s Richtung Katakomben, dann Schnitt (Standard-Aufstellung), er ist weg (GF: verschwindet sofort).
+- Torjubel per Taste überspringbar (ab 1 s nach dem Tor).
 - Schiedsrichter/Linienrichter unter 1,8 m/s: stehen und zum Ball schauen (GF dreht sonst hin und her).
 - Torjubel: Vorbereitung 6,5 s statt 2 s, damit der Jubel sichtbar bleibt.
 - Abstoß von der Fünfmeterlinie (GF: 0,92 · Halbfeld).
