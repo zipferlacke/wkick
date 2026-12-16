@@ -239,6 +239,10 @@ pub trait World {
     fn height(&self, p: usize) -> f32;
     fn has_possession(&self, p: usize) -> bool;
     fn is_goalkeeper(&self, p: usize) -> bool;
+    /// WKick: Spieler nimmt am Spiel teil (nicht vom Platz gestellt, nicht beim Wechsel)
+    fn takes_part(&self, _p: usize) -> bool {
+        true
+    }
     fn reaction_time_ms(&self, p: usize) -> i32;
     fn controller_float_velocity(&self, p: usize) -> f32;
     fn allow_last_ditch(&self, p: usize, include_pre_touch: bool) -> bool;
@@ -1555,6 +1559,11 @@ impl Humanoid {
         let p = self.player;
         let team = w.team_of(p);
         if !(w.is_in_play() && w.ball_retainer() != Some(p)) {
+            return;
+        }
+        // WKick: wer vom Platz geht (Rot, Wechsel), dreht den Oberkörper nicht mehr zum Ball –
+        // sonst ruckt er beim Wiederanpfiff mitten im Schritt herum (GF nimmt ihn sofort heraus)
+        if !w.takes_part(p) {
             return;
         }
         if self.current_anim.function_type != FunctionType::Movement {

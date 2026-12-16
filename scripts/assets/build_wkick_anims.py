@@ -179,6 +179,9 @@ def build():
 
     def pose_at(s, v_in, v_out):
         r, hip = sample(clip, t0 + s * half)
+        # Schulterdrehung der Aufnahme (±17°) auf die Hälfte: beim ruhigen Gehen sonst zu viel Pendeln
+        for k in ('middle', 'neck'):
+            r[k] = rotz(-0.5 * yaw_of(r[k])) @ r[k]
         blend = 0.0
         if v_in == 0.0:
             blend = 1 - smooth(min(1.0, s * 1.6))
@@ -192,6 +195,47 @@ def build():
                 qq = qa * (1 - blend) + qb * blend
                 r[k] = q2m(qq / np.linalg.norm(qq))
         return r, hip, blend
+
+    MIR = np.diag([-1.0, 1.0, 1.0])
+
+    def mir_name(k):
+        return 'right' + k[4:] if k.startswith('left') else ('left' + k[5:] if k.startswith('right') else k)
+
+    def rot_frac(C, a):
+        # Anteil a einer Drehung (über die Drehachse)
+        q = m2q(C)
+        if q[3] < 0:
+            q = -q
+        ang = 2 * np.arccos(min(1.0, q[3]))
+        if ang < 1e-6:
+            return np.eye(3)
+        axis = q[:3] / np.linalg.norm(q[:3])
+        h = ang * a / 2
+        return q2m(np.concatenate([axis * np.sin(h), [np.cos(h)]]))
+
+    def straight(s):
+        # Geh-Haltung geradeaus mit herausgenommener Hüftdrehung (wie in make)
+        r, _, _ = pose_at(s, speed, speed)
+        y0 = yaw_of(pose_at(0.0, speed, speed)[0]['body'])
+        y1 = yaw_of(pose_at(1.0, speed, speed)[0]['body'])
+        lin = y0 * (1 - s) + y1 * s
+        dy = (yaw_of(r['body']) - lin + np.pi) % (2 * np.pi) - np.pi
+        rr = dict(r)
+        rr['body'] = rotz(-(lin + 0.75 * dy)) @ r['body']
+        return rr
+
+    # Schrittwechsel ohne Sprung: GF hängt an diesen Schritt den gespiegelten an. Die Aufnahme ist
+    # nicht ganz symmetrisch – am Schrittende stehen Schultern/Oberkörper anders als am Anfang des
+    # gespiegelten Schritts (bis 17°, sieht wie Hin-und-her-Wackeln aus). Darum wird jede Gelenk-
+    # drehung über den Schritt so nachgeführt, dass das Ende genau der Spiegelung des Anfangs ist.
+    p0, p1 = straight(0.0), straight(1.0)
+    CORR = {}
+    for k in p0:
+        target = MIR @ p0[mir_name(k)] @ MIR
+        C = p1[k].T @ target
+        CORR[k] = C
+        q = m2q(C)
+        print(f'  Schrittende {k:15s} {np.degrees(2 * np.arccos(min(1.0, abs(q[3])))):5.1f}°')
 
     def make(name, turn, v_in, v_out):
         # Hüftdrehung am Anfang und Ende herausnehmen: GF liest die Richtung am Schrittende aus der
@@ -213,7 +257,10 @@ def build():
             lin = y0 * (1 - s) + y1 * s
             y = yaw_of(r['body'])
             dy = (y - lin + np.pi) % (2 * np.pi) - np.pi
-            rr['body'] = R @ rotz(-(lin + 0.75 * dy)) @ r['body']
+            rr['body'] = rotz(-(lin + 0.75 * dy)) @ r['body']
+            for k in rr:
+                rr[k] = rr[k] @ rot_frac(CORR[k], smooth(s) * (1 - blend))
+            rr['body'] = R @ rr['body']
             # Tempo über den Schritt
             vin = v_in
             vout = v_out

@@ -323,6 +323,9 @@ impl World for MatchWorld<'_> {
     fn is_goalkeeper(&self, p: usize) -> bool {
         self.is_player(p) && self.m.gf_role(p) == crate::sim::gfm::GfRole::Gk
     }
+    fn takes_part(&self, p: usize) -> bool {
+        !self.is_player(p) || self.m.is_active(p)
+    }
     fn reaction_time_ms(&self, p: usize) -> i32 {
         if self.is_player(p) {
             self.m.controller_reaction_time_ms(p)

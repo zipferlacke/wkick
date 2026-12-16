@@ -577,9 +577,23 @@ fn trace_card() {
             m.set_pad(slot, pad);
         }
         m.step(DT);
-        if k % 6 == 0 && m.players[df].leaving {
+        if std::env::var("SHOULDER").is_ok() && m.players[df].leaving {
+            if let Some(h) = m.body.body(df) {
+                use wkick::gf::animation::BodyPart as B;
+                let (ls, _) = h.joint(B::LeftShoulder); let (rs, _) = h.joint(B::RightShoulder);
+                let (lt, _) = h.joint(B::LeftThigh); let (rt, _) = h.joint(B::RightThigh);
+                let (le, _) = h.joint(B::LeftElbow); let (re, _) = h.joint(B::RightElbow);
+                let (nk, _) = h.joint(B::Neck); let (md, _) = h.joint(B::Middle);
+                let f = m.players[df].facing;
+                let yaw = |a: wkick::gf::math::Vector3, b: wkick::gf::math::Vector3| { let d = b - a; let y = d.c[1].atan2(d.c[0]) - f - std::f32::consts::FRAC_PI_2; (y + 3.0 * std::f32::consts::PI).rem_euclid(2.0 * std::f32::consts::PI) - std::f32::consts::PI };
+                let side = |e: wkick::gf::math::Vector3, c: wkick::gf::math::Vector3| { let d = e - c; -d.c[0] * f.sin() + d.c[1] * f.cos() };
+                let fwd = |e: wkick::gf::math::Vector3, c: wkick::gf::math::Vector3| { let d = e - c; d.c[0] * f.cos() + d.c[1] * f.sin() };
+                println!("SH {:.2} sh {:+5.1}° hip {:+5.1}° neckside {:+.3} neckfwd {:+.3} lel side {:+.3} rel side {:+.3} {}", k as f32 * DT, yaw(rs, ls).to_degrees(), yaw(rt, lt).to_degrees(), side(nk, md), fwd(nk, md), side(le, md), side(re, md), h.current_anim_name().rsplit('/').next().unwrap_or(""));
+            }
+        }
+        if k % 2 == 0 && m.players[df].leaving {
             let p = &m.players[df];
-            println!("   leave want {:?} ({:.2}) facing {:.2} vel {:.2} anim {}", p.want_vel, p.want_vel.y.atan2(p.want_vel.x), p.facing, p.vel.length(), m.body.body(df).map(|h| h.current_anim_name().rsplit('/').next().unwrap_or("").to_string()).unwrap_or_default());
+            println!("{:.2} leave pos ({:.2},{:.2}) want ({:.2}) facing {:.2} veldir {:.2} vel {:.2} anim {}", k as f32 * DT, p.pos.x, p.pos.y, p.want_vel.y.atan2(p.want_vel.x), p.facing, p.vel.y.atan2(p.vel.x), p.vel.length(), m.body.body(df).map(|h| h.current_anim_name().rsplit('/').next().unwrap_or("").to_string()).unwrap_or_default());
         }
         if k % 15 == 0 && std::env::var("FULL").is_ok() {
             let r = m.body.officials.first().and_then(|h| h.as_ref()).map(|h| format!("{:?} {}", h.current_function_type(), h.current_anim_name().rsplit('/').next().unwrap_or(""))).unwrap_or_default();
@@ -587,4 +601,48 @@ fn trace_card() {
             println!("{:.2}s t_ms {} stop {} prep {} start {} foul {} ref {r} refdist {:.1} card {:?} d leaving {} red {} pos {:?} ph {}", k as f32 * DT, m.body.time_ms, b.stop_ms, b.prepare_ms, b.start_ms, m.gfm.referee.foul.foul_type, m.officials[0].pos.distance(m.players[df].pos), m.card_show.as_ref().map(|c| (c.started, c.shown_gf)), m.players[df].leaving, m.players[df].red, m.players[df].pos, m.phase.code());
         }
     }
+}
+
+/// Rot: der Spieler geht ruhig vom Platz – Oberkörper springt beim Schrittwechsel nicht
+/// (früher: Schulterlinie pro Schritt um bis zu 17° hin und her geschnappt)
+#[test]
+fn red_card_walk_off_no_upper_body_snap() {
+    use wkick::gf::animation::BodyPart as B;
+    let name = "duel_red";
+    let mut m = scene_match(name);
+    let mut d = Director::new(name);
+    d.start(&mut m);
+    let df = d.cast[1];
+    let mut prev: Option<f32> = None;
+    let mut prev_an = String::new();
+    let (mut worst, mut n) = (0.0f32, 0);
+    for _ in 0..(14.0 / DT) as usize {
+        for (slot, pad) in d.tick(&mut m, DT) {
+            m.set_pad(slot, pad);
+        }
+        m.step(DT);
+        let p = &m.players[df];
+        // geradeaus (000/000_mirror); der eine Übergang aus der Drehung zu Beginn zählt nicht
+        let an = m.body.body(df).map(|h| h.current_anim_name().to_string()).unwrap_or_default();
+        let walking = p.leaving && p.vel.length() > 1.0 && an.contains("walk/000.anim") && prev_an.contains("walk/000.anim");
+        prev_an = an;
+        let yaw = m.body.body(df).filter(|_| walking).map(|h| {
+            let (ls, _) = h.joint(B::LeftShoulder);
+            let (rs, _) = h.joint(B::RightShoulder);
+            let dd = ls - rs;
+            dd.c[1].atan2(dd.c[0]) - p.facing
+        });
+        if let (Some(a), Some(b)) = (yaw, prev) {
+            let dlt = ((a - b + 3.0 * std::f32::consts::PI).rem_euclid(2.0 * std::f32::consts::PI) - std::f32::consts::PI).abs();
+            if dlt.to_degrees() > worst && std::env::var("SHOULDER").is_ok() {
+                println!("Sprung {:.1}° anim {}", dlt.to_degrees(), m.body.body(df).map(|h| h.current_anim_name().to_string()).unwrap_or_default());
+            }
+            worst = worst.max(dlt.to_degrees());
+            n += 1;
+        }
+        prev = yaw;
+    }
+    println!("Abgang: {n} Bilder, größter Sprung der Schulterlinie {worst:.1}°/Bild");
+    assert!(n > 60, "Spieler geht vom Platz");
+    assert!(worst < 4.0, "Oberkörper schnappt beim Schrittwechsel: {worst:.1}°");
 }
