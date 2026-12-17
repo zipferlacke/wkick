@@ -212,7 +212,7 @@ export class Input extends EventTarget {
       if (!gp) continue;
       const id = `gp${gp.index}`;
       let d = this.devices.get(id);
-      if (!d) { d = new Device(id); d.name = gp.id; this.devices.set(id, d); }
+      if (!d) { d = new Device(id); d.name = gp.id; this.devices.set(id, d); this.emit('device', { id, name: gp.id, connected: true, listed: true }); }
       const btn = (i) => gp.buttons[i] && (gp.buttons[i].pressed || gp.buttons[i].value > 0.5);
       // eigene Belegung: Knopf abfangen
       if (this.padCapture && this.padCapture.id === id) {

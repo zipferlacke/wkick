@@ -149,9 +149,9 @@ impl Match {
         let distance = (p1p - p2p).length();
         let (p1m, p2m) = (self.gmov(p1), self.gmov(p2));
         let mut out = (None, None);
-        let mut bounce_vec = Vector3::ZERO;
-        let mut p1bf = 0.5;
-        let mut p2bf = 0.5;
+        let bounce_vec;
+        let p1bf;
+        let p2bf;
         let des = self.designated();
         let b10 = self.bp(10).get_2d();
         let bal = |m: &Match, p: usize| m.gstat(p, |s| s.balance);

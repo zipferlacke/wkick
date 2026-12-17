@@ -232,11 +232,15 @@ function nextFromSides() {
   flow.confirmed = [false, false];
   flow.cpuTouched = false;
   // Startauswahl: letzte Auswahl behalten, sonst erstes Team; Computer-Seite: Vorschlag
+  // erste Liga (echte Ligen zuerst), die beiden stärksten Teams der letzten Saison
+  const c = data.countries()[0];
+  const top = data.teamsIn(c, data.leagues(c)[0])
+    .map((t) => ({ teamId: t.id, pack: t.pack, season: t.seasons[t.seasons.length - 1].season, kit: 'home' }))
+    .sort((a, b) => data.teamStrength(b) - data.teamStrength(a));
   for (const s of [0, 1]) {
     if (!selection[s]) {
-      const c = data.countries()[0];
-      const t = data.teamsIn(c, data.leagues(c)[0])[s] || data.allTeams()[s];
-      if (t) selection[s] = { teamId: t.id, pack: t.pack, season: t.seasons[t.seasons.length - 1].season, kit: 'home' };
+      const t = data.allTeams()[s];
+      selection[s] = top[s] || (t && { teamId: t.id, pack: t.pack, season: t.seasons[t.seasons.length - 1].season, kit: 'home' });
     }
   }
   suggestCpu();

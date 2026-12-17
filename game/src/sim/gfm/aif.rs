@@ -229,7 +229,7 @@ pub fn time_needed_for_distance_ms(player_pos: &Vector3, player_mov: &Vector3, t
     let change = 700i32;
     let mut r_usual = 0.28f32;
     let mut r_opt = 0.9f32;
-    let mut res_r_usual = r_usual;
+    let res_r_usual;
     let mut found_opt = false;
     let amv = max_vel * 0.94;
     loop {

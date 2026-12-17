@@ -696,7 +696,7 @@ impl Match {
         let start = if passing { 500 } else { 0 };
         let precise = self.gfm.tm[team as usize].designated == Some(i);
         let mut refine = false;
-        let mut step = 10i32;
+        let mut step;
         let mut previous = 0i32;
         let mut ms = start;
         while ms < BALL_PREDICTION_SIZE_MS {
@@ -709,7 +709,6 @@ impl Match {
                 if r.usual_ms <= ms {
                     if !refine {
                         ms = previous;
-                        step = 10;
                         refine = true;
                     } else {
                         ttb = ms;

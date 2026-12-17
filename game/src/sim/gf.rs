@@ -1,8 +1,6 @@
 //! Gemeinsame Hilfen aus Gameplay Football (Tempostufen, Kraftfeld, Kurven, Ungarische Methode).
 //! Das Spiel selbst steht in sim/gfm.
-use super::env::*;
 use super::tactics::Role;
-use super::util::*;
 
 pub const IDLE_V: f32 = 0.0;
 pub const DRIBBLE_V: f32 = 3.5;
@@ -13,55 +11,6 @@ pub const DRIBBLE_WALK_SWITCH: f32 = 4.2;
 pub const WALK_SPRINT_SWITCH: f32 = 6.0;
 /// 4 m bis zum Ziel → 4 · 2,6 m/s
 pub const DIST_TO_VEL: f32 = 2.6;
-
-/// Kraftfeld-Punkt (anziehend/abstoßend)
-#[derive(Clone, Copy)]
-struct Spot {
-    origin: Vec2,
-    repel: bool,
-    constant: bool,
-    power: f32,
-    scale: f32,
-    exp: f32,
-}
-
-impl Spot {
-    fn attract(origin: Vec2, power: f32) -> Self {
-        Spot { origin, repel: false, constant: true, power, scale: 1.0, exp: 1.0 }
-    }
-    fn var(origin: Vec2, repel: bool, power: f32, scale: f32, exp: f32) -> Self {
-        Spot { origin, repel, constant: false, power, scale, exp }
-    }
-}
-
-/// AI_GetForceFieldMovement
-fn force_field(field: &[Spot], cur: Vec2, damping: f32) -> Vec2 {
-    let mut cum = Vec2::ZERO;
-    let mut cum_f = 0.0;
-    for s in field {
-        let dist = s.origin.distance(cur);
-        let mut intensity = if s.constant { 1.0 } else { (1.0 - dist / s.scale).clamp(0.0, 1.0) };
-        if !s.constant && s.exp != 1.0 {
-            intensity = intensity.powf(s.exp);
-        }
-        if intensity > 0.0 {
-            let mut rel = (s.origin - cur).normalize_or_zero();
-            if s.repel {
-                rel = -rel;
-            } else if dist < damping {
-                rel *= dist / damping;
-            }
-            let f = s.power * intensity;
-            cum += rel * f;
-            cum_f += f;
-        }
-    }
-    if cum_f == 0.0 {
-        Vec2::ZERO
-    } else {
-        cum / cum_f * SPRINT_V
-    }
-}
 
 pub fn norm_clamp(v: f32, lo: f32, hi: f32) -> f32 {
     if hi <= lo {
@@ -91,25 +40,6 @@ pub fn mindset(role: Role, code: &str) -> f32 {
         Role::Mid | Role::Wing => 0.5,
         Role::Am => 0.75,
         Role::Fwd => 1.0,
-    }
-}
-
-/// mixup(): rollenabhängige Verschiebung der Taktikwerte
-fn mixup(base: f32, var: &str, role: Role, code: &str) -> f32 {
-    let lb_rb = matches!(code, "LV" | "RV") || role == Role::Wb;
-    let v = match (role, var) {
-        (Role::Def, "offense_width") if code == "IV" => Some(0.2),
-        (_, "defense_ownhalf") if lb_rb => Some(-0.075),
-        (_, "offense_width") if lb_rb => Some(0.2),
-        (_, "offense_ownhalf") if lb_rb => Some(-0.1),
-        (Role::Wing, "defense_ownhalf") => Some(-0.05),
-        (Role::Wing, "offense_ownhalf") => Some(-0.1),
-        (Role::Am, "defense_depth") | (Role::Fwd, "defense_depth") => Some(0.125),
-        _ => None,
-    };
-    match v {
-        Some(v) => (base + v).clamp(0.0, 1.0),
-        None => base,
     }
 }
 

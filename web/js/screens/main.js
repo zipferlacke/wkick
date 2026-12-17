@@ -14,6 +14,28 @@ import { splashEnabled, setSplashEnabled } from '../splash.js';
 import * as commentary from '../commentary.js';
 import { banner, confirm, esc } from '../wuefl.js';
 
+// Angemeldete Geräte: Tastaturen sind immer da, Controller erscheinen nach dem ersten Tastendruck
+function deviceBar() {
+  const list = input.list();
+  const pads = list.filter((d) => d.id.startsWith('gp'));
+  const chip = (d) => html`<span class="pill ${d.id.startsWith('gp') ? 'on' : ''}"><span class="msr">${d.id.startsWith('gp') ? 'sports_esports' : 'keyboard'}</span> ${d.name}</span>`;
+  return html`<b>${pads.length ? `${pads.length} Controller angemeldet` : 'Kein Controller angemeldet'}</b>
+    <span class="chips">${list.map(chip)}</span>
+    ${pads.length ? '' : raw('<small>Controller verbinden und eine Taste drücken, dann erscheint er hier.</small>')}`;
+}
+let deviceBarHooked = false;
+function hookDeviceBar() {
+  if (deviceBarHooked) return;
+  deviceBarHooked = true;
+  input.addEventListener('device', () => {
+    // Liste ist erst nach dem Ereignis aktuell
+    setTimeout(() => {
+      const bar = document.querySelector('.menu-main .device-bar');
+      if (bar) bar.innerHTML = deviceBar();
+    }, 0);
+  });
+}
+
 register('main', {
   render: () => html`
     <div class="menu-main">
@@ -32,9 +54,11 @@ register('main', {
         <button class="button" data-shape="full" data-go="editor" data-key="m-editor"><span class="msr">face</span> Spieler-Editor</button>
         <button class="button" data-shape="full" data-go="settings" data-key="m-settings"><span class="msr">settings</span> Einstellungen</button>
       </nav>
+      <div class="device-bar" aria-live="polite">${raw(deviceBar())}</div>
       <p class="hint">Menü: Pfeiltasten / WASD / Stick, Bestätigen = Enter, J, A · Zurück = Esc, L, B. Wer hier bestätigt, ist der <b>erste Controller</b>.</p>
     </div>`,
   mount(el) {
+    hookDeviceBar();
     el.addEventListener('click', (e) => {
       audio.unlock();
       const dev = actor.device && actor.device !== 'mouse' ? actor.device : input.lastKb || 'kb1';

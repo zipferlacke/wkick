@@ -94,6 +94,14 @@
       & span { color: var(--wk-accent); }
     }
     & .warn { text-align: left; }
+    & .device-bar { display: grid; gap: .4rem; justify-items: center; font-size: .9rem; color: var(--wk-muted);
+      & b { color: var(--wk-text); }
+      & .chips { display: flex; flex-wrap: wrap; gap: .4rem; justify-content: center; }
+      & .pill { display: inline-flex; align-items: center; gap: .3em; padding: .15rem .6rem; border-radius: 1rem; background: rgb(255 255 255 / .08); color: var(--wk-text);
+        &.on { background: color-mix(in srgb, var(--wk-accent) 22%, transparent); }
+        & .msr { font-size: 1.1em; }
+      }
+    }
   }
   .menu-list { display: grid; gap: .55rem;
     & .button { justify-content: flex-start; font-size: 1.1rem; padding: .8em 1.1em; }

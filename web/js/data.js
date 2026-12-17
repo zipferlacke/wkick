@@ -191,11 +191,15 @@ export function allTeams() {
 export const teamCountry = (t) => (t.kind === 'national' ? 'INT' : (t.country || '??').toUpperCase());
 export const teamLeague = (t) => (t.kind === 'national' ? 'Nationalteams' : t.league || 'Ohne Liga');
 
+// Beispiel-Ligen (fiktive Teams) nach hinten, echte Ligen zuerst
+const isSample = (league) => /^Beispiel/i.test(league);
+const realFirst = (t) => (allTeams().some((x) => teamCountry(x) === t && !isSample(teamLeague(x))) ? 0 : 1);
+
 export function countries() {
-  return [...new Set(allTeams().map(teamCountry))].sort((a, b) => (a === 'INT') - (b === 'INT') || a.localeCompare(b));
+  return [...new Set(allTeams().map(teamCountry))].sort((a, b) => (a === 'INT') - (b === 'INT') || realFirst(a) - realFirst(b) || a.localeCompare(b));
 }
 export function leagues(country) {
-  return [...new Set(allTeams().filter((t) => teamCountry(t) === country).map(teamLeague))].sort((a, b) => a.localeCompare(b, 'de'));
+  return [...new Set(allTeams().filter((t) => teamCountry(t) === country).map(teamLeague))].sort((a, b) => isSample(a) - isSample(b) || a.localeCompare(b, 'de'));
 }
 export function teamsIn(country, league) {
   return allTeams().filter((t) => teamCountry(t) === country && teamLeague(t) === league).sort((a, b) => a.name.localeCompare(b.name, 'de'));

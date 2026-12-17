@@ -859,7 +859,7 @@ impl Match {
 
     /// Auswechslung zu Fuß: der Ausgewechselte geht zur nächsten Seitenlinie (Gehtempo),
     /// der Eingewechselte betritt den Platz erst, wenn er draußen ist.
-    fn subs_walk_step(&mut self, dt: f32) {
+    fn subs_walk_step(&mut self, _dt: f32) {
         let mut any_leaving = [false, false];
         for i in 0..self.players.len() {
             if !self.players[i].leaving {

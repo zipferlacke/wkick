@@ -4,7 +4,7 @@
 use super::control::*;
 use super::env::{GOAL_HALF_W, HALF_L, HALF_W};
 use super::player::PState;
-use super::{Match, Phase, SetPieceKind};
+use super::{Match, SetPieceKind};
 use crate::data::*;
 use glam::Vec2;
 

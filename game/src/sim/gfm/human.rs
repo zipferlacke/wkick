@@ -522,14 +522,13 @@ impl Match {
             let best = self.best_possession_player(team);
             let des = self.designated_team(team);
             if (!(Some(sel) == best && sel == des) || self.gfm.tm[team as usize].possession_amount < 1.0) && !self.gfm.pl[sel].has_unique {
-                let mut target = None;
-                if !self.is_human(des) && self.gfm.best_team == Some(team) {
-                    target = Some(des);
+                let mut target = if !self.is_human(des) && self.gfm.best_team == Some(team) {
+                    Some(des)
                 } else if best.map(|b| !self.is_human(b)).unwrap_or(false) && self.gfm.best_team == Some(team) {
-                    target = best;
+                    best
                 } else {
-                    target = best_switch_target(self, team).filter(|&t| !self.is_human(t));
-                }
+                    best_switch_target(self, team).filter(|&t| !self.is_human(t))
+                };
                 if target.map(|t| self.gf_role(t) == GfRole::Gk).unwrap_or(false) {
                     target = None;
                 }
