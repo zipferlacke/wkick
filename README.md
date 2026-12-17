@@ -76,7 +76,7 @@ Was GF anders macht, gilt jetzt auch hier: zwischen Tastendruck und Ballkontakt 
 
 **Rasen wie in GF** (`scripts/assets/build_pitch.py` → `web/assets/pitch/`): Grasfoto aus GF mit dem GF-Grundgrün gemischt, großflächige Helligkeitswolken und Abdunklung zum Rand, das Mähmuster (längs und quer) steckt in einer Normal-Map – die Streifen entstehen wie im echten Stadion erst durch das Licht.
 
-**Szenen zum Prüfen** (`game/src/sim/scenes.rs`, Tests in `game/tests/scene_test.rs`, Bewegungsprüfung in `motion_test.rs`): Abstoß (`goalkick_side`), Spielaufbau (`buildup`), Einwurf (`throwin_free`), Doppelwechsel (`substitution`), Flitzer mit Ordnern (`streaker`), Angriff mit Tor bzw. Parade (`attack_goal`, `attack_save`), Zweikämpfe sauber / Grätsche von hinten / Notbremse (`duel_clean`, `duel_yellow`, `duel_red`). Jede Szene läuft deterministisch ab; die Tests prüfen, dass jeder eine GF-Figur hat, der Körper nicht sichtbar anders läuft als seine Bewegung, niemand beim Laufen wegkippt, nichts außerhalb eines Kameraschnitts springt und der Ablauf stimmt (Foul gepfiffen, Gefoulter stürzt, alle bleiben stehen, Blick zum Schiedsrichter, Platzverweis). Die Engine selbst prüft `gf_engine_test.rs` (Laden, Stehen, Sprint, Drehen, Gehen, Sonderbewegungen). Ansehen: `WKICK_SOFTWARE=1 WKICK_REC=/tmp/rec/x:300 WKICK_SCENE=streaker cargo run --release` (Bilder als PNG); `WKICK_FIXCAM=x,y,höhe,zielx,ziely` feste Kamera, `WKICK_FOCUS=x,y,abstand` Kamera auf eine Stelle, `WKICK_CLOSE=4` Nahaufnahme des Ballführenden.
+**Szenen zum Prüfen** (`game/src/sim/scenes.rs`, Tests in `game/tests/scene_test.rs`, Bewegungsprüfung in `motion_test.rs`): Abstoß (`goalkick_side`), Spielaufbau (`buildup`), Einwurf (`throwin_free`), Doppelwechsel (`substitution`), Flitzer mit Ordnern (`streaker`), Angriff mit Tor bzw. Parade (`attack_goal`, `attack_save`), Zweikämpfe sauber / Grätsche von hinten / Notbremse (`duel_clean`, `duel_yellow`, `duel_red`), Schussfinte (`feint_shot`), Torwart selbst steuern (`keeper_out`). Jede Szene läuft deterministisch ab; die Tests prüfen, dass jeder eine GF-Figur hat, der Körper nicht sichtbar anders läuft als seine Bewegung, niemand beim Laufen wegkippt, nichts außerhalb eines Kameraschnitts springt und der Ablauf stimmt (Foul gepfiffen, Gefoulter stürzt, alle bleiben stehen, Blick zum Schiedsrichter, Platzverweis). Die Engine selbst prüft `gf_engine_test.rs` (Laden, Stehen, Sprint, Drehen, Gehen, Sonderbewegungen). Ansehen: `WKICK_SOFTWARE=1 WKICK_REC=/tmp/rec/x:300 WKICK_SCENE=streaker cargo run --release` (Bilder als PNG); `WKICK_FIXCAM=x,y,höhe,zielx,ziely` feste Kamera, `WKICK_FOCUS=x,y,abstand` Kamera auf eine Stelle, `WKICK_CLOSE=4` Nahaufnahme des Ballführenden.
 
 ## Online (PHP-Lobby)
 
@@ -132,11 +132,14 @@ Bei Controllern bewegt der Stick bzw. das Steuerkreuz den Cursor, A bestätigt, 
 | Sprint | RT | Shift | Shift rechts (oder Num 0) |
 | Spielerwechsel (mit Ball: Mitspieler startet in die Tiefe) | LB | Q | , (oder Num 4) |
 | Abwehr: Mitspieler presst | RB | E | Ü (oder Num 6) |
-| Dribbeln (langsam, Ball eng; im Stand zum Tor drehen; mit Sprint: Ball vorlegen) | LT | F | # (oder Num 8) |
+| Trick-Taste: halten = Dribbeln (langsam, Ball eng; im Stand zum Tor drehen; mit Sprint: Ball vorlegen) | LT | F | # (oder Num 8) |
+| Finte: Trick-Taste halten + Schuss bzw. Pass/Flanke/langer Ball (Stick = Richtung) | LT + X / A | F + K / J | |
 | Pause | Start | Esc | Rücktaste |
 
+- **Finten:** Trick-Taste halten und Schuss (oder Pass, Flanke, langer Ball) drücken: Der Spieler holt mit der echten GF-Bewegung aus und bricht kurz vor dem Ballkontakt ab, der Ball bleibt am Fuß. Computer-Verteidiger werfen sich manchmal in die vermeintliche Schuss-/Passbahn (Grätsche) – gute Verteidiger und hohe Schwierigkeit seltener, gegen gute Dribbler öfter.
+- **Torwart selbst steuern:** Ist der Ball in der Nähe des eigenen Tors (30 m), wählt die Wechsel-Taste den Torwart. Dann läufst du mit ihm raus und verkürzt den Winkel; solange der Gegner das Tor bedroht, wechselt das Spiel nicht von selbst weg. Paraden macht der Torwart weiter selbst (wie in GF). Hält er den Ball in der Hand, bekommst du ihn automatisch: Pass = Abwurf, Flanke/langer Ball = Abschlag, Richtung mit dem Stick.
 - **Steuerung wie in GF:** Der Stick wirkt erst ab drei Viertel Ausschlag (sonst stehen); ohne Taste läuft man, mit Sprint sprintet man, mit Dribbeln geht man langsam mit dem Ball. Dieselbe Taste macht je nach Lage Angriff oder Abwehr: Hat die eigene Mannschaft den Ball (eher), spielst du, sonst verteidigst du. Die Auswahl springt wie in GF automatisch auf den Spieler, der am ehesten an den Ball kommt; die Wechsel-Taste wählt selbst.
-- **Standards (Einwurf, Freistoß, Ecke, Elfmeter):** Du bekommst den Schützen; die Kamera springt hinter ihn – tief bei Einwurf, Elfmeter und Freistößen bis 35 m vor dem Tor, sonst hoch mit Überblick; die Dribbel-Taste (LT / F) wechselt die Ansicht. Gedreht wird relativ zur Kamera: Stick bzw. A/D nach links/rechts drehen ihn, solange gehalten wird (beim Einwurf nur ins Feld). Abstoß und Abwurf macht wie in GF der Torwart selbst.
+- **Standards (Einwurf, Freistoß, Ecke, Elfmeter):** Du bekommst den Schützen; die Kamera springt hinter ihn – tief bei Einwurf, Elfmeter und Freistößen bis 35 m vor dem Tor, sonst hoch mit Überblick; die Dribbel-Taste (LT / F) wechselt die Ansicht. Gedreht wird relativ zur Kamera: Stick bzw. A/D nach links/rechts drehen ihn, solange gehalten wird (beim Einwurf nur ins Feld). Abstoß macht wie in GF der Torwart selbst; den Abwurf aus der Hand steuerst du (siehe oben).
 - **Hohe Bälle:** Ein gelber Ring markiert, wo der Ball aufkommt.
 - **Torwart am Fuß:** Ein Rückpass zum Torwart wird vom Menschen weitergespielt; danach springt die Steuerung zurück auf den Feldspieler.
 - **Fouls:** Ein Hinweis nennt den Grund (z. B. „von hinten in die Beine“, „Grätsche – Ball verfehlt“, „Rempler“). Ein Tackling, das den Ball erreichen kann, ist nie ein Foul.
@@ -256,7 +259,7 @@ Die fertigen Pakete (.rpm/.deb/AppImage) liegen unter `src-tauri/target/release/
 - **Ablauf wie in GF:** Pfiff → 2 s auslaufen → Schnitt, alle stehen auf ihren Plätzen → 2 s → Ausführung. Die CPU führt sofort aus, du drückst, wann du willst.
 - **Zielen:** Stick seitlich oder A/D bzw. Pfeil links/rechts drehen die Richtung gleichmäßig nach links/rechts.
 - **Kraft:** Pass/Schuss/Flanke halten – wie im Spiel.
-- Abstoß und Abwurf aus der Hand macht der Torwart selbst (wie in GF).
+- Abstoß macht der Torwart selbst (wie in GF), den Abwurf aus der Hand steuerst du.
 
 ## Mitspieler im Spiel
 

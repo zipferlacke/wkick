@@ -151,7 +151,7 @@ impl Match {
     // ------------------------------------------------------------ Befehle
 
     /// _KeeperDeflectCommand
-    fn keeper_deflect_command(&self, i: usize, q: &mut PlayerCommandQueue, only_pickup: bool) {
+    pub(crate) fn keeper_deflect_command(&self, i: usize, q: &mut PlayerCommandQueue, only_pickup: bool) {
         let team = self.players[i].team;
         if self.gf_role(i) != GfRole::Gk {
             return;
@@ -297,6 +297,22 @@ impl Match {
         }
     }
 
+    /// WKick: fällt der Verteidiger auf die Ausholbewegung herein? Zufall (je 0,5 s fest);
+    /// gute Verteidiger und höhere Schwierigkeit seltener, gute Dribbler öfter
+    fn feint_bites(&self, i: usize, opp: usize) -> bool {
+        let team = self.players[i].team;
+        let calm = self.gstat(i, |st| st.defensivepositioning).clamp(0.0, 1.0);
+        let skill = self.gstat(opp, |st| st.dribble).clamp(0.0, 1.0);
+        let p = (1.0 - 0.35 * calm - 0.25 * self.difficulty_for(team) + 0.3 * (skill - 0.5)).clamp(0.15, 0.9);
+        // splitmix64 über (Verteidiger, Angreifer, 0,5-s-Fenster, Spiel-Seed)
+        let mut z = (i as u64) << 40 ^ (opp as u64) << 20 ^ (self.body.time_ms as u64 / 500) ^ self.cfg.seed.wrapping_mul(0x9E37_79B9);
+        z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        ((z % 1000) as f32 / 1000.0) < p
+    }
+
     /// _SlidingCommand
     pub(crate) fn sliding_command(&self, i: usize, s: &Situation, q: &mut PlayerCommandQueue) {
         let team = self.players[i].team;
@@ -312,12 +328,33 @@ impl Match {
         if self.could_win_duel(i) < 0.7 {
             return;
         }
+        // WKick: Ballführender holt zum Pass/Schuss aus (oder täuscht es an) → auch der direkte
+        // Gegenspieler kann sich in den Ball werfen (Block), sonst nur die GF-Regel unten
+        {
+            let opp = s.opp_player;
+            let windup = matches!(self.gft(opp), FunctionType::Shot | FunctionType::ShortPass | FunctionType::HighPass | FunctionType::LongPass) && self.touch_pending(opp);
+            let ball = self.bp(0);
+            let pp = self.gpos(i) + self.gmov(i) * 0.2;
+            let bd = (pp - ball).length();
+            if windup && self.players[opp].team != team && bd > 0.6 && bd < 3.0 && self.feint_bites(i, opp) {
+                let mut c = cmd(FunctionType::Sliding);
+                c.use_desired_movement = true;
+                c.desired_direction = ((ball.get_2d() + self.gmov(opp) * 0.2) - pp).normalized_or(v3(-self.side(team), 0.0, 0.0));
+                c.desired_velocity_float = SPRINT_VELOCITY;
+                c.use_desired_look_at = true;
+                c.desired_look_at = self.gpos(i) + self.gmov(i) * 0.1 + c.desired_direction * 10.0;
+                q.push(c);
+                return;
+            }
+        }
         if !s.team_has_best && s.possession_amount < 0.6 && self.designated() != i && s.opp_team_has_possession {
             let opp = s.opp_player;
             let ball = self.mi_ball(self.image_index(20), 200);
             let pp = self.gpos(i) + self.gmov(i) * 0.2;
             let bd = (pp - ball).length();
-            if (bd > 0.7 && bd < 1.6 && s.opp_ttb > 260) || (bd > 0.6 && bd < 1.8 && self.gft(opp) == FunctionType::Shot && self.touch_pending(opp)) {
+            // WKick: auch gegen eine Pass-Ausholbewegung blocken
+            let windup = matches!(self.gft(opp), FunctionType::Shot | FunctionType::ShortPass | FunctionType::HighPass | FunctionType::LongPass) && self.touch_pending(opp);
+            if (bd > 0.7 && bd < 1.6 && s.opp_ttb > 260) || (bd > 0.6 && bd < 1.8 && windup) {
                 let mut c = cmd(FunctionType::Sliding);
                 c.use_desired_movement = true;
                 c.desired_direction = ((ball.get_2d() + self.gmov(opp) * 0.2) - pp).normalized_or(v3(-self.side(team), 0.0, 0.0));

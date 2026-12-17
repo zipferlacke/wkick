@@ -91,6 +91,8 @@ pub const SCENES: &[(&str, &str)] = &[
     ("attack_goal", "Dribbling vor dem Strafraum, Doppelpass, Schuss ins Tor"),
     ("attack_save", "Dribbling vor dem Strafraum, Pass, Schuss – Torwart hält"),
     ("duel_clean", "Zweikampf: sauberes Tackling, Ball geht an den Gegner"),
+    ("feint_shot", "Schussfinte (Trick-Taste + Schuss): Verteidiger grätscht ins Leere, dann Schuss aufs Tor"),
+    ("keeper_out", "Torwart selbst steuern: Wechsel-Taste bei Gefahr, rauslaufen und Winkel verkürzen"),
     ("duel_yellow", "Zweikampf: Grätsche von hinten in die Beine – Foul, Freistoß (Gelb nur bei harter Grätsche)"),
     ("duel_red", "Zweikampf: Notbremse – Stürmer allein aufs Tor, von hinten umgegrätscht: Rot, Gang in die Kabine"),
 ];
@@ -123,12 +125,7 @@ pub fn setup(m: &mut Match, scene: &str) -> bool {
             m.gf_play_now();
             let k = m.keeper(0).unwrap();
             m.players[k].pos = Vec2::new(-dir * 48.0, 2.0);
-            m.ball.place(m.players[k].pos);
-            m.ball.held = true;
-            m.gfm.retainer = Some(k);
-            m.ball.last_touch = Some(k);
-            m.ball.last_touch_team = 0;
-            m.gk_hold_t = 0.0;
+            m.give_keeper_ball(k);
         }
         "defend" => {
             m.gf_play_now();
@@ -163,7 +160,7 @@ pub struct Director {
 /// Wie viele gesteuerte Plätze die Szene braucht (0 = nur Computer)
 pub fn humans_for(scene: &str) -> u8 {
     match scene {
-        "attack_goal" | "attack_save" => 1,
+        "attack_goal" | "attack_save" | "feint_shot" | "keeper_out" => 1,
         "duel_clean" | "duel_yellow" | "duel_red" => 2,
         "throwin" | "goalkick" | "freekick" | "freekick_far" | "corner" | "keeper" | "defend" | "play" => 1,
         _ => 0,
@@ -311,6 +308,58 @@ impl Director {
                 self.cast = vec![a, b];
             }
 
+            "feint_shot" => {
+                m.gf_play_now();
+                let a = m.teams[0].lineup[9].unwrap();
+                let d = m.teams[1].lineup[2].unwrap();
+                let gx = dir * HALF_L;
+                place_rest_far(m, &[a, d]);
+                m.players[a].pos = Vec2::new(gx - dir * 30.0, 1.0);
+                m.players[a].facing = if dir > 0.0 { 0.0 } else { std::f32::consts::PI };
+                m.players[d].pos = Vec2::new(gx - dir * 22.0, 0.5);
+                m.players[d].facing = m.players[a].facing + std::f32::consts::PI;
+                let bxy = m.players[a].pos;
+                for i in m.all_on_pitch() {
+                    if i != a && i != d && m.players[i].pos.distance(bxy) < 16.0 {
+                        let away = (m.players[i].pos - bxy).normalize_or(Vec2::Y);
+                        m.players[i].pos = bxy + away * 18.0;
+                        m.players[i].pos.y = m.players[i].pos.y.clamp(-HALF_W + 1.0, HALF_W - 1.0);
+                    }
+                }
+                if let Some(k) = m.keeper(1) {
+                    m.players[k].pos = Vec2::new(gx - dir * 1.5, 0.0);
+                }
+                m.ball.place(m.players[a].foot_point());
+                m.ball.last_touch = Some(a);
+                m.ball.last_touch_team = 0;
+                m.controllers[0].active = Some(a);
+                m.lock_selection = true;
+                self.cast = vec![a, d];
+            }
+            "keeper_out" => {
+                m.gf_play_now();
+                let o = m.teams[1].lineup[9].unwrap();
+                let og = m.own_goal(0);
+                let me = m.teams[0].lineup[5].unwrap();
+                place_rest_far(m, &[o, me]);
+                // Gegner läuft allein aufs Tor, mein Spieler hinterher
+                m.players[o].pos = og + Vec2::new(dir * 30.0, 6.0);
+                m.players[o].facing = if dir > 0.0 { std::f32::consts::PI } else { 0.0 };
+                m.players[me].pos = og + Vec2::new(dir * 36.0, 2.0);
+                for i in m.all_on_pitch() {
+                    if i != o && i != me && m.players[i].team == 0 && m.gf_role(i) != crate::sim::gfm::GfRole::Gk {
+                        m.players[i].pos.x = og.x + dir * 45.0;
+                    }
+                }
+                if let Some(k) = m.keeper(0) {
+                    m.players[k].pos = og + Vec2::new(dir * 1.0, 0.0);
+                }
+                m.ball.place(m.players[o].foot_point());
+                m.ball.last_touch = Some(o);
+                m.ball.last_touch_team = 1;
+                m.controllers[0].active = Some(me);
+                self.cast = vec![o, me];
+            }
             "duel_clean" | "duel_yellow" | "duel_red" => {
                 m.gf_play_now();
                 let o = m.teams[1].lineup[9].unwrap();
@@ -453,6 +502,71 @@ impl Director {
                 }
             }
 
+            "feint_shot" => {
+                let (a, d) = (self.cast[0], self.cast[1]);
+                let gx = dir * HALF_L;
+                let me = m.players[a].pos;
+                let to_goal = (Vec2::new(gx, 0.0) - me).normalize_or_zero();
+                match self.stage {
+                    0 => {
+                        // aufs Tor zu dribbeln (Trick-Taste gehalten = Ball eng)
+                        out.push((0, self.pad(0, to_goal, 1 << B_SKILL)));
+                        if m.players[d].pos.distance(m.ball.xy()) < 4.2 || self.stage_t > 4.0 {
+                            self.press(0, B_SHOOT);
+                            self.next("Schussfinte");
+                        }
+                    }
+                    1 => {
+                        out.push((0, self.pad(0, to_goal, if self.stage_t < 0.12 { (1 << B_SKILL) | (1 << B_SHOOT) } else { 1 << B_SKILL })));
+                        if self.stage_t > 0.45 {
+                            self.next("am Verteidiger vorbei");
+                        }
+                    }
+                    2 => {
+                        // seitlich vorbei, dann wieder aufs Tor
+                        let side = Vec2::new(-to_goal.y, to_goal.x) * if m.players[d].pos.y > me.y { -1.0 } else { 1.0 };
+                        let mv = if self.stage_t < 0.7 { (side * 0.8 + to_goal * 0.6).normalize() } else { to_goal };
+                        out.push((0, self.pad(0, mv, 1 << B_SPRINT)));
+                        if (Vec2::new(gx, 0.0) - me).length() < 17.0 || self.stage_t > 3.5 {
+                            self.press(0, B_SHOOT);
+                            self.next("Schuss");
+                        }
+                    }
+                    3 => {
+                        let lateral = Vec2::new(-to_goal.y, to_goal.x);
+                        out.push((0, self.pad(0, lateral * 0.3, if self.stage_t < 0.35 { 1 << B_SHOOT } else { 0 })));
+                    }
+                    _ => out.push((0, self.pad(0, Vec2::ZERO, 0))),
+                }
+            }
+            "keeper_out" => {
+                let (o, _me) = (self.cast[0], self.cast[1]);
+                let og = m.own_goal(0);
+                let gk = m.keeper(0).unwrap();
+                match self.stage {
+                    0 => {
+                        // hinterherlaufen, bei Gefahr Wechsel-Taste → Torwart
+                        out.push((0, self.pad(0, (m.players[o].pos - m.players[self.cast[1]].pos).normalize_or_zero(), 1 << B_SPRINT)));
+                        if m.players[o].pos.distance(og) < 22.0 {
+                            self.press(0, B_SWITCH);
+                            self.next("Wechsel auf den Torwart");
+                        }
+                    }
+                    1 => {
+                        out.push((0, self.pad(0, Vec2::ZERO, if self.stage_t < 0.05 { 1 << B_SWITCH } else { 0 })));
+                        if self.stage_t > 0.1 {
+                            self.next(if m.controllers[0].active == Some(gk) { "Torwart läuft raus" } else { "Wechsel nicht geklappt" });
+                        }
+                    }
+                    2 => {
+                        // auf den Ball zu (Winkel verkürzen), nah dran: stehen bleiben
+                        let to = m.ball.xy() - m.players[gk].pos;
+                        let mv = if to.length() > 6.0 { to.normalize_or_zero() } else { Vec2::ZERO };
+                        out.push((0, self.pad(0, mv, if to.length() > 9.0 { 1 << B_SPRINT } else { 0 })));
+                    }
+                    _ => out.push((0, self.pad(0, Vec2::ZERO, 0))),
+                }
+            }
             "duel_clean" | "duel_yellow" | "duel_red" => {
                 let (o, d) = (self.cast[0], self.cast[1]);
                 let og = m.own_goal(0);

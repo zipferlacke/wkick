@@ -295,3 +295,114 @@ fn celebration_can_be_skipped() {
     t.run(1.4, Vec2::ZERO, 0);
     assert!(t.m.ball.xy().length() < 0.5, "Druck zum Überspringen hat nicht angestoßen");
 }
+
+/// Trick-Taste + Schuss = Schussfinte: Ausholen wie beim Schuss, kein Ballkontakt, Ball bleibt am Fuß
+#[test]
+fn shot_feint_keeps_ball() {
+    let (mut t, me, _) = T::new();
+    let f = t.fwd();
+    t.run(0.3, f, 1 << B_SKILL);
+    t.pr[B_SHOOT] = t.pr[B_SHOOT].wrapping_add(1);
+    for _ in 0..10 {
+        t.step(f, (1 << B_SKILL) | (1 << B_SHOOT));
+    }
+    t.run(1.5, f, 0);
+    let feints = t.m.events.iter().filter(|e| matches!(e, GameEvent::Feint { team: 0, .. })).count();
+    let d = t.m.ball.xy().distance(t.m.players[me].pos);
+    println!("Finten {feints}, Schüsse {}, Ball {d:.2} m vom Spieler, Balltempo {:.1}", t.kicks("shot"), t.m.ball.vel.length());
+    assert!(feints >= 1, "Finte ausgeführt");
+    assert_eq!(t.kicks("shot"), 0, "kein Schuss");
+    assert!(d < 2.5, "Ball bleibt beim Spieler");
+}
+
+/// Passfinte gegen einen Verteidiger: der CPU-Verteidiger blockt (grätscht) gegen die Ausholbewegung
+#[test]
+fn pass_feint_baits_defender() {
+    let mut bitten = 0;
+    for dist in [3.0f32, 3.5, 4.0, 4.5] {
+        let (mut t, me, _) = T::new();
+        let dir = t.m.teams[0].dir;
+        let def = t.m.teams[1].lineup[3].unwrap();
+        t.m.players[def].pos = t.m.players[me].pos + Vec2::new(dir * dist, 0.4);
+        t.m.players[def].facing = if dir > 0.0 { std::f32::consts::PI } else { 0.0 };
+        let f = t.fwd();
+        let mut slid = false;
+        let mut pressed = false;
+        for k in 0..150 {
+            let close = t.m.players[def].pos.distance(t.m.ball.xy()) < 2.6;
+            if close && !pressed {
+                pressed = true;
+                t.pr[B_PASS] = t.pr[B_PASS].wrapping_add(1);
+            }
+            let held = if pressed && k % 1000 < 1000 { (1 << B_SKILL) | (1 << B_PASS) } else { 1 << B_SKILL };
+            t.step(f, if slid { 0 } else { held });
+            slid |= t.m.gf_function(def) == "Sliding";
+        }
+        let feints = t.m.events.iter().filter(|e| matches!(e, GameEvent::Feint { .. })).count();
+        println!("Abstand {dist}: Finten {feints}, Verteidiger grätscht: {slid}");
+        bitten += slid as u32;
+    }
+    assert!(bitten >= 1, "Verteidiger fällt auf die Finte herein");
+}
+
+/// Torwart: Gefahr am eigenen Tor → Wechsel-Taste wählt den Torwart, Stick bewegt ihn
+#[test]
+fn switch_to_keeper_in_danger() {
+    let (mut t, me, _) = T::new();
+    t.m.lock_selection = false;
+    let dir = t.m.teams[0].dir;
+    let gk = t.m.keeper(0).unwrap();
+    // Mitspieler weg vom Tor (sonst holen sie sich den Ball)
+    for i in t.m.all_on_pitch() {
+        if t.m.players[i].team == 0 && i != gk && i != me {
+            t.m.players[i].pos.x = dir * 5.0;
+        }
+    }
+    t.m.players[gk].pos = Vec2::new(-dir * 51.0, 0.0);
+    // Gegner mit Ball 18 m vor unserem Tor, ich stehe daneben
+    let opp = t.m.teams[1].lineup[9].unwrap();
+    t.m.players[opp].pos = Vec2::new(-dir * 27.0, 14.0);
+    t.m.players[me].pos = Vec2::new(-dir * 20.0, -8.0);
+    t.m.ball.place(t.m.players[opp].pos + Vec2::new(-dir * 0.5, 0.0));
+    t.m.ball.last_touch = Some(opp);
+    t.m.ball.last_touch_team = 1;
+    t.run(0.3, Vec2::ZERO, 0);
+    println!("Gefahr {} Torwart {:?} aktiv vorher {:?} me {me}", t.m.keeper_danger(0), t.m.keeper_of(0), t.m.controllers[0].active);
+    t.press(B_SWITCH, 0.05, Vec2::ZERO);
+    println!("nach Druck {:?}", t.m.controllers[0].active);
+    t.run(0.1, Vec2::ZERO, 0);
+    println!("aktiv {:?}, Torwart {gk}", t.m.controllers[0].active);
+    assert_eq!(t.m.controllers[0].active, Some(gk), "Torwart gewählt");
+    let p0 = t.m.players[gk].pos;
+    for _ in 0..36 {
+        t.step(Vec2::new(dir, 0.0), 0);
+
+    }
+    let moved = t.m.players[gk].pos.x - p0.x;
+    println!("Torwart läuft raus: {:.1} m", moved * dir);
+    assert!(moved * dir > 1.0, "Torwart folgt dem Stick");
+    assert_eq!(t.m.controllers[0].active, Some(gk), "bleibt gewählt, solange es brennt");
+}
+
+/// Torwart mit Ball in der Hand: Mensch bekommt ihn und wirft selbst ab
+#[test]
+fn human_keeper_distributes() {
+    let (mut t, _, mate) = T::new();
+    t.m.lock_selection = false;
+    let dir = t.m.teams[0].dir;
+    let gk = t.m.keeper(0).unwrap();
+    t.m.players[gk].pos = Vec2::new(-dir * 47.0, 0.0);
+    t.m.players[mate].pos = Vec2::new(-dir * 30.0, 12.0);
+    t.m.give_keeper_ball(gk);
+    t.run(0.5, Vec2::ZERO, 0);
+    assert_eq!(t.m.controllers[0].active, Some(gk), "Mensch hat den Torwart");
+    let to = (t.m.players[mate].pos - t.m.players[gk].pos).normalize();
+    t.press(B_PASS, 0.2, to);
+    let mut thrown = false;
+    for _ in 0..240 {
+        t.step(Vec2::ZERO, 0);
+        thrown |= t.m.keeper_holding().is_none() && t.m.ball.vel.length() > 3.0;
+    }
+    println!("abgeworfen: {thrown}, Ball bei {:?}", t.m.ball.xy());
+    assert!(thrown, "Abwurf");
+}

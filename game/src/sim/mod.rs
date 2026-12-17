@@ -450,6 +450,23 @@ impl Match {
         None
     }
 
+    /// Torwart hält den Ball in der Hand (für Szenen und Tests)
+    pub fn give_keeper_ball(&mut self, k: usize) {
+        self.ball.place(self.players[k].pos);
+        self.ball.held = true;
+        self.gfm.retainer = Some(k);
+        self.ball.last_touch = Some(k);
+        self.ball.last_touch_team = self.players[k].team;
+        self.gk_hold_t = 0.0;
+    }
+    /// wer den Ball in der Hand hält
+    pub fn keeper_holding(&self) -> Option<usize> {
+        self.gfm.retainer
+    }
+    /// aktuelle GF-Bewegungsart einer Figur (z. B. "Sliding", "Shot", "Movement")
+    pub fn gf_function(&self, p: usize) -> String {
+        self.body.body(p).map(|h| format!("{:?}", h.current_function_type())).unwrap_or_default()
+    }
     pub fn keeper(&self, team: u8) -> Option<usize> {
         let t = &self.teams[team as usize];
         t.slots

@@ -37,6 +37,8 @@ const BALL_DISTANCE_OPTIMIZE_THRESHOLD: f32 = 10.0;
 pub const WKICK_WALK_MIN: f32 = 0.6;
 pub const LINE_HALF_W: f32 = 0.06;
 pub const MODIFIER_KNOCK_ON: i32 = 1;
+/// WKick: Finte – Pass-/Schussbewegung wird kurz vor dem Ballkontakt abgebrochen
+pub const MODIFIER_FEINT: i32 = 2;
 
 fn vfwd() -> Vector3 {
     v3(0.0, -1.0, 0.0)
@@ -239,6 +241,8 @@ pub trait World {
     fn height(&self, p: usize) -> f32;
     fn has_possession(&self, p: usize) -> bool;
     fn is_goalkeeper(&self, p: usize) -> bool;
+    /// WKick: Finte ausgeführt (Bewegung vor dem Ballkontakt abgebrochen)
+    fn on_feint(&mut self, _p: usize) {}
     /// WKick: Spieler nimmt am Spiel teil (nicht vom Platz gestellt, nicht beim Wechsel)
     fn takes_part(&self, _p: usize) -> bool {
         true
@@ -1127,6 +1131,21 @@ impl Humanoid {
         self.previous_anim_frame_num += 1;
         if self.current_anim.frame_num == self.cur().frame_count() - 1 && self.interrupt_anim == InterruptAnim::None {
             self.interrupt_anim = InterruptAnim::Switch;
+        }
+        // WKick-Finte: zwei Bilder vor dem Ballkontakt abbrechen – kein Kontakt, nächste Bewegung
+        // wird gewählt (mit der normalen GF-Überblendung)
+        {
+            let ca = &mut self.current_anim;
+            if ca.originating_command.modifier & MODIFIER_FEINT != 0
+                && matches!(ca.function_type, FunctionType::ShortPass | FunctionType::LongPass | FunctionType::HighPass | FunctionType::Shot)
+                && ca.touch_frame > 0
+                && ca.frame_num >= ca.touch_frame - 2
+                && self.interrupt_anim == InterruptAnim::None
+            {
+                ca.touch_frame = -1;
+                self.interrupt_anim = InterruptAnim::Switch;
+                w.on_feint(p);
+            }
         }
         let mut may_requeue = ALLOW_REQUEUE;
         if may_requeue && self.interrupt_anim != InterruptAnim::None {

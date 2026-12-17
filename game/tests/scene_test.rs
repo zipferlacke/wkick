@@ -704,3 +704,28 @@ fn guest_sees_officials_walk_off_cut_and_extras() {
         }
     }
 }
+
+#[test]
+fn feint_shot() {
+    let r = run_scene("feint_shot", 9.0);
+    motion_ok(&r, "Schussfinte");
+    let feints = events(&r.m).filter(|e| matches!(e, GameEvent::Feint { team: 0, .. })).count();
+    let shots = r.m.teams[0].stats.shots;
+    let d = r.d.cast[1];
+    println!("  Finten {feints}, Schüsse {shots}, aufs Tor {}, Tor {}", r.m.teams[0].stats.on_target, r.m.teams[0].score);
+    let _ = d;
+    assert!(feints >= 1, "Finte ausgeführt");
+    assert!(shots >= 1, "danach Schuss");
+}
+
+#[test]
+fn keeper_out() {
+    let r = run_scene("keeper_out", 7.0);
+    motion_ok(&r, "Torwart raus");
+    let gk = r.m.keeper(0).unwrap();
+    let og = r.m.own_goal(0);
+    let out = r.m.players[gk].pos.distance(og);
+    println!("  Torwart {out:.1} m vor dem Tor, gesteuert: {:?}", r.d.log.iter().any(|l| l.contains("Torwart läuft raus")));
+    assert!(r.d.log.iter().any(|l| l.contains("Torwart läuft raus")), "Wechsel auf den Torwart");
+    assert!(out > 3.0, "Torwart ist rausgekommen");
+}

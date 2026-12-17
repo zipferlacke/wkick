@@ -50,6 +50,7 @@ pub fn reset(h: &mut HumanState) {
     h.gauge_ms = 0;
     h.action_button = H_SHORT;
     h.action_buffer_ms = 0;
+    h.feint = false;
     h.steady_direction = v3(0.0, -1.0, 0.0);
     h.previous_direction = v3(0.0, -1.0, 0.0);
 }
@@ -188,6 +189,7 @@ impl Match {
         let h = self.gfm.pl[i].hc.clone();
         let mut am = h.action_mode;
         let mut ab = h.action_button;
+        let mut feint = h.feint;
         if am == 0 && (!self.gfm.in_set_piece || taker) {
             let mut ctx = s.possession_amount - 1.0;
             if self.designated() == i {
@@ -226,11 +228,14 @@ impl Match {
                 }
             } else {
                 let throw_in = taker && self.gfm.tm[team as usize].set_piece == GameMode::ThrowIn;
+                // WKick: Trick-Taste gehalten + Pass/Schuss = Finte (nur im Spiel, nicht beim Standard)
+                let trick = self.hb(i, H_DRIBBLE) && !self.gfm.in_set_piece && self.gfm.retainer != Some(i);
                 for b in [H_SHORT, H_LONG, H_HIGH, H_SHOT] {
                     let allowed = !(throw_in && (b == H_HIGH || b == H_SHOT));
                     if new(self, b) && allowed {
                         am = 2;
                         ab = b;
+                        feint = trick;
                     }
                 }
             }
@@ -239,6 +244,7 @@ impl Match {
         let h = &mut self.gfm.pl[i].hc;
         h.action_mode = am;
         h.action_button = ab;
+        h.feint = feint && am == 2;
         if am == 2 {
             if held {
                 h.gauge_ms = (h.gauge_ms + 10).clamp(10, 1000);
@@ -273,6 +279,7 @@ impl Match {
             h.action_mode = 0;
             h.gauge_ms = 0;
             h.action_buffer_ms = 0;
+            h.feint = false;
         };
         if h.action_mode == 2 && matches!(ft, FunctionType::ShortPass | FunctionType::LongPass | FunctionType::HighPass | FunctionType::Shot) && !tp {
             reset(&mut h);
@@ -283,6 +290,11 @@ impl Match {
         if h.action_mode == 2 && (h.action_button == H_SHOT || h.action_button == H_HIGH) && self.hb(i, H_SHORT) && !in_sp {
             reset(&mut h);
         }
+        // WKick: Mensch steuert den Torwart – Paraden macht er weiter selbst (wie die GF-KI),
+        // laufen, rauskommen, Abwurf und Abschlag steuert der Mensch
+        if self.gf_role(i) == GfRole::Gk && self.gfm.in_play && !in_sp && self.gfm.retainer != Some(i) {
+            self.keeper_deflect_command(i, q, false);
+        }
         let st = self.gfm.pl[i].clone();
         if h.action_mode == 2 && !in_sp && (h.action_buffer_ms > 2000 || st.ttb_ms > st.ttb_prev_ms + 700 || ft == FunctionType::Interfere) {
             reset(&mut h);
@@ -292,7 +304,7 @@ impl Match {
         }
         if h.action_mode == 2 {
             let held = self.hb(i, h.action_button);
-            if !held || h.gauge_ms > 500 || (!st.has_possession && !in_sp && h.action_buffer_ms > 0) {
+            if !held || h.gauge_ms > 500 || h.feint || (!st.has_possession && !in_sp && h.action_buffer_ms > 0) {
                 let base = 60;
                 let gf = ((h.gauge_ms - base) as f32 * (1.0 / (1000 - base) as f32)).clamp(0.0, 1.0);
                 let lvl = self.ctl_of(i).map(|c| self.controllers[c].assist).unwrap_or(1);
@@ -341,6 +353,12 @@ impl Match {
                         c.touch_info.desired_power = p;
                         c.touch_info.target_player = t;
                     }
+                }
+                if push && h.feint {
+                    // Finte: Ausholbewegung wie beim echten Pass/Schuss (mittlere Kraft), Abbruch vor dem Kontakt
+                    c.modifier |= crate::gf::humanoid::MODIFIER_FEINT;
+                    c.touch_info.input_power = 0.6;
+                    c.touch_info.desired_power = c.touch_info.desired_power.max(0.5);
                 }
                 if push {
                     q.push(c);
@@ -496,6 +514,18 @@ impl Match {
                 pr.push_back(my);
             }
         }
+        // WKick: Torwart mit Ball in der Hand → Mensch übernimmt ihn (Abwurf/Abschlag selbst)
+        if let Some(r) = self.gfm.retainer.filter(|&r| self.players[r].team == team && !self.is_human(r)) {
+            self.select_player(team, r);
+            return;
+        }
+        // WKick: Mensch steuert den Torwart, Gegner bedroht das Tor → nicht automatisch wegwechseln
+        if ctls.iter().any(|&c| self.controllers[c].active.map(|p| self.gf_role(p) == GfRole::Gk).unwrap_or(false))
+            && self.keeper_danger(team)
+            && (self.gfm.last_touch_team != Some(team) || self.gfm.best_team != Some(team))
+        {
+            return;
+        }
         let des = self.designated_team(team);
         let human_ttb = ctls.iter().filter_map(|&c| self.controllers[c].active).map(|p| self.gfm.pl[p].ttb_ms).min().unwrap_or(10000);
         if !self.is_human(des) && 3 * self.gfm.pl[des].ttb_ms < human_ttb && self.gf_role(des) != GfRole::Gk {
@@ -519,6 +549,14 @@ impl Match {
                 continue;
             }
             let Some(sel) = c.active else { continue };
+            // WKick: Gefahr am eigenen Tor → Wechsel-Taste nimmt den Torwart
+            if self.gf_role(sel) != GfRole::Gk && self.keeper_danger(team) && self.gfm.retainer.is_none() {
+                if let Some(k) = self.keeper_of(team).filter(|&k| !self.is_human(k)) {
+                    self.gfm.tm[team as usize].main_selected = Some(k);
+                    self.set_selected(ci, Some(k));
+                    continue;
+                }
+            }
             let best = self.best_possession_player(team);
             let des = self.designated_team(team);
             if (!(Some(sel) == best && sel == des) || self.gfm.tm[team as usize].possession_amount < 1.0) && !self.gfm.pl[sel].has_unique {

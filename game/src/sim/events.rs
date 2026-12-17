@@ -21,6 +21,11 @@ pub enum GameEvent {
     Bounce {
         v: f32,
     },
+    /// Finte (Pass-/Schussbewegung abgebrochen)
+    Feint {
+        team: u8,
+        player: String,
+    },
     Post,
     Bar,
     Net,

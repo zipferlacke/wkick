@@ -624,8 +624,20 @@ pub fn shot_direction(m: &Match, i: usize, input_dir: &Vector3, auto_bias: f32) 
 }
 
 impl Match {
-    /// FormationEntry.controllable (Torwart nur, wenn er den Ball hat)
+    /// FormationEntry.controllable (Torwart nur, wenn er den Ball hat).
+    /// WKick: der Torwart ist auch wählbar, wenn es am eigenen Tor brennt (Wechsel-Taste).
     pub fn selectable(&self, p: usize) -> bool {
-        self.gf_role(p) != GfRole::Gk || self.gfm.retainer == Some(p)
+        self.gf_role(p) != GfRole::Gk || self.gfm.retainer == Some(p) || self.keeper_danger(self.players[p].team)
+    }
+
+    /// WKick: Ball (jetzt oder in 0,5 s) im Umkreis von 30 m ums eigene Tor
+    pub fn keeper_danger(&self, team: u8) -> bool {
+        let goal = v3(self.side(team) * ph_w(), 0.0, 0.0);
+        self.bp(0).get_2d().distance(&goal) < 30.0 || self.bp(500).get_2d().distance(&goal) < 30.0
+    }
+
+    /// Torwart der Mannschaft (aktiv auf dem Platz)
+    pub fn keeper_of(&self, team: u8) -> Option<usize> {
+        (0..self.players.len()).find(|&p| self.players[p].team == team && self.is_active(p) && self.gf_role(p) == GfRole::Gk)
     }
 }

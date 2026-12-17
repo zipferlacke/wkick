@@ -194,6 +194,8 @@ pub struct HumanState {
     pub prev_held: u16,
     pub presses: [u8; 16],
     pub dir: Vector3,
+    /// WKick: laufende Aktion ist eine Finte (Trick-Taste + Pass/Schuss)
+    pub feint: bool,
 }
 
 /// Player + PlayerController/ElizaController-Zustand

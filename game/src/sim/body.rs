@@ -440,6 +440,15 @@ impl World for MatchWorld<'_> {
         std::mem::take(&mut self.m.gfm.pl[p].trigger_controlled)
     }
     /// Ballkontakt im Trefferbild: GF führt ihn aus; WKick meldet Pass/Schuss für Kommentar/Statistik
+    fn on_feint(&mut self, p: usize) {
+        if self.is_player(p) {
+            // Aktion ist erledigt (sonst würde der Mensch-Controller sie gleich noch einmal auslösen)
+            crate::sim::gfm::human::reset(&mut self.m.gfm.pl[p].hc);
+            let pl = &self.m.players[p];
+            let ev = super::events::GameEvent::Feint { team: pl.team, player: pl.name.clone() };
+            self.m.event(ev);
+        }
+    }
     fn on_touch(&mut self, p: usize, ft: FunctionType, cmd: &PlayerCommand) -> bool {
         if !self.is_player(p) {
             return true;

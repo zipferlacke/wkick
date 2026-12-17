@@ -66,6 +66,7 @@ Bewusste Abweichungen (alle im Code markiert):
 - Abstoß von der Fünfmeterlinie (GF: 0,92 · Halbfeld).
 - Wetter als Faktor auf Reibung, Aufsprung, Luftwiderstand, Wind.
 - Taktikregler von WKick wirken auf die GF-Taktikwerte; Passhilfe skaliert die GF-Automatik.
-- Torwart mit Ball in der Hand und Abstoß: immer KI (wie GF ohne menschlichen Torwart).
+- Torwart: per Wechsel-Taste wählbar, wenn der Ball nah am eigenen Tor ist; mit Ball in der Hand bekommt ihn der Mensch (Abwurf/Abschlag); Paraden bleiben automatisch (Keeper-Deflect-Befehl wie bei der KI). Abstoß: KI.
+- Finte (MODIFIER_FEINT): Pass-/Schussbewegung wird zwei Bilder vor dem Ballkontakt abgebrochen; KI-Verteidiger blocken gegen Ausholbewegungen auch aus bis zu 3 m (Zufall nach Verteidigung/Dribbling/Schwierigkeit).
 - Standard-Ende zusätzlich, wenn der Ball >1 m vom Punkt weg ist (Schutz gegen Hänger).
 - Unterbrechung (Flitzer/Fackel): Schiedsrichter hält das Spiel an (`referee_hold`), danach Freistoß.
