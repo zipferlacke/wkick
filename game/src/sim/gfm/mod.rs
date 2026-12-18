@@ -196,6 +196,22 @@ pub struct HumanState {
     pub dir: Vector3,
     /// WKick: laufende Aktion ist eine Finte (Trick-Taste + Pass/Schuss)
     pub feint: bool,
+    /// WKick-Tricks: gewünschter Trick (TRICK_*), Seite, seit wann gewünscht
+    pub trick_req: u8,
+    pub trick_mirror: bool,
+    pub trick_req_ms: i64,
+    /// Stick-Ausschlag im letzten Schritt (Antippen erkennen), letzter Druck der Trick-Taste
+    pub stick_prev: f32,
+    /// Stick-Antippen: seit wann gedrückt (-1 = nicht), Richtung, Blickrichtung beim Antippen
+    pub flick_ms: i64,
+    pub flick_dir: Vector3,
+    pub flick_fwd: Vector3,
+    pub trick_tap_ms: i64,
+    /// Übersteiger abwechselnd links/rechts
+    pub trick_alt: bool,
+    /// Hochhalten läuft (Trick-Taste zweimal gedrückt, gehalten), Zahl der Kontakte
+    pub juggling: bool,
+    pub juggle_n: u32,
 }
 
 /// Player + PlayerController/ElizaController-Zustand
@@ -229,6 +245,8 @@ pub struct GfPl {
     pub goalie_bound: bool,
     pub goalie_bound_y: f32,
     pub hc: HumanState,
+    /// WKick: auf einen Trick hereingefallen – bis (ms) in diese Richtung (Welt) ausweichen
+    pub bait: Option<(i64, Vector3)>,
 }
 
 impl Default for GfPl {
@@ -259,7 +277,8 @@ impl Default for GfPl {
             last_switch_dur: 0,
             goalie_bound: false,
             goalie_bound_y: 0.0,
-            hc: HumanState { steady_direction: v3(0.0, -1.0, 0.0), previous_direction: v3(0.0, -1.0, 0.0), ..Default::default() },
+            hc: HumanState { steady_direction: v3(0.0, -1.0, 0.0), previous_direction: v3(0.0, -1.0, 0.0), trick_tap_ms: -10000, flick_ms: -1, ..Default::default() },
+            bait: None,
         }
     }
 }
@@ -353,6 +372,10 @@ pub struct Gfm {
     pub cut_seq: u32,
     /// Schütze des laufenden Standards hat schon eine Kick-Meldung abgegeben
     pub sp_kick_noted: bool,
+    /// WKick: Beinschuss – bis (ms) prallt der Ball nicht an Gegnern dieser Mannschaft ab
+    pub nutmeg: Option<(i64, u8)>,
+    /// Szenen/Training: diese Mannschaft steht nur und schaut zu (keine KI-Aktionen)
+    pub passive: Option<u8>,
 }
 
 impl Default for Gfm {
@@ -380,6 +403,8 @@ impl Default for Gfm {
             rng: Rng::new(0x9f_2026),
             cut_seq: 0,
             sp_kick_noted: false,
+            nutmeg: None,
+            passive: None,
         }
     }
 }

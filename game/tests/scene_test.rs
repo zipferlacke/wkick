@@ -729,3 +729,69 @@ fn keeper_out() {
     assert!(r.d.log.iter().any(|l| l.contains("Torwart läuft raus")), "Wechsel auf den Torwart");
     assert!(out > 3.0, "Torwart ist rausgekommen");
 }
+
+fn tricks_done(m: &Match) -> Vec<String> {
+    events(m).filter_map(|e| if let GameEvent::Trick { team: 0, name, .. } = e { Some(name.clone()) } else { None }).collect()
+}
+
+#[test]
+fn tricks() {
+    let r = run_scene("tricks", 18.0);
+    motion_ok(&r, "Tricks");
+    let t = tricks_done(&r.m);
+    println!("  Tricks: {t:?}");
+    for n in ["stepover", "bodyfeint", "dragback", "roulette", "heel", "chip"] {
+        assert!(t.iter().any(|x| x == n), "Trick {n} ausgeführt");
+    }
+    assert!(t.iter().filter(|x| *x == "stepover").count() >= 2);
+    assert!(t.iter().filter(|x| *x == "bodyfeint").count() >= 2);
+}
+
+#[test]
+fn trick_duel() {
+    let r = run_scene("trick_duel", 4.5);
+    motion_ok(&r, "Trick-Duell");
+    let t = tricks_done(&r.m);
+    let (a, d) = (r.d.cast[0], r.d.cast[1]);
+    // vorbei = auf gleicher Höhe (oder davor) mit mindestens 2,5 m seitlichem Abstand – der Verteidiger
+    // ist auf die falsche Seite gegangen
+    let fwd = r.m.teams[0].dir;
+    let gap = r.track.iter().filter(|p| (p[a].x - p[d].x) * fwd > -0.3).map(|p| (p[a].y - p[d].y).abs()).fold(0.0f32, f32::max);
+    println!("  Tricks: {t:?}, seitlich {gap:.1} m frei am Verteidiger vorbei, letzter Kontakt {:?}", r.m.ball.last_touch);
+    assert!(t.iter().any(|x| x == "stepover"));
+    assert!(gap > 2.5, "am Verteidiger vorbei");
+    assert_eq!(r.m.ball.last_touch.map(|p| r.m.players[p].team), Some(0), "Ball noch beim Angreifer");
+}
+
+/// größter Vorsprung des Angreifers a vor dem Verteidiger d in Angriffsrichtung
+fn max_lead(r: &Run, a: usize, d: usize) -> f32 {
+    let fwd = r.m.teams[0].dir;
+    r.track.iter().map(|p| (p[a].x - p[d].x) * fwd).fold(f32::MIN, f32::max)
+}
+
+#[test]
+fn nutmeg() {
+    let r = run_scene("nutmeg", 4.5);
+    motion_ok(&r, "Beinschuss");
+    let t = tricks_done(&r.m);
+    let (a, d) = (r.d.cast[0], r.d.cast[1]);
+    let fwd = r.m.teams[0].dir;
+    let _ = fwd;
+    let lead = max_lead(&r, a, d);
+    println!("  Tricks: {t:?}, Angreifer bis {lead:.1} m vorbei, letzter Kontakt {:?} (Angreifer {a})", r.m.ball.last_touch);
+    assert!(t.iter().any(|x| x == "nutmeg"));
+    assert!(lead > 0.8, "durch die Beine und vorbei");
+    assert_eq!(r.m.ball.last_touch.map(|p| r.m.players[p].team), Some(0), "Angreifer holt den Ball");
+}
+
+#[test]
+fn juggle() {
+    let r = run_scene("juggle", 7.5);
+    motion_ok(&r, "Hochhalten");
+    let t = tricks_done(&r.m);
+    let n = t.iter().filter(|x| x.starts_with("juggle") || *x == "flickup").count();
+    println!("  Hochhalten: {n} Kontakte {t:?}");
+    assert!(t.iter().any(|x| x == "flickup"));
+    assert!(t.iter().any(|x| x == "juggle") && t.iter().any(|x| x == "jugglewalk"));
+    assert!(n >= 6);
+}

@@ -319,6 +319,12 @@ impl Match {
         let ball = self.bp(0);
         for &p in &players {
             let team = self.players[p].team;
+            // WKick: Beinschuss – flacher Ball geht durch die Beine der Gegner
+            if let Some((until, t)) = self.gfm.nutmeg {
+                if now < until && team == t && ball.c[2] < 0.6 {
+                    continue;
+                }
+            }
             let opp_ltb = self.team_last_touch_bias(1 - team, 200);
             let ltb = self.player_last_touch_bias(p, 200, None);
             if !(ltb <= 0.01 && opp_ltb > 0.01) {

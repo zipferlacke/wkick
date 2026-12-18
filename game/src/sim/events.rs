@@ -21,6 +21,12 @@ pub enum GameEvent {
     Bounce {
         v: f32,
     },
+    /// Trick (Übersteiger, Hackenpass …)
+    Trick {
+        team: u8,
+        player: String,
+        name: String,
+    },
     /// Finte (Pass-/Schussbewegung abgebrochen)
     Feint {
         team: u8,

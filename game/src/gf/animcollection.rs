@@ -346,6 +346,10 @@ impl AnimCollection {
     pub fn crude_selection(&self, data: &mut DataSet, q: &CrudeSelectionQuery) {
         let margin = 0.06 * PI;
         for (i, a) in self.animations.iter().enumerate() {
+            // WKick: Tricks werden nur gezielt gewählt (Humanoid::select_trick)
+            if !a.trick().is_empty() {
+                continue;
+            }
             let at = a.anim_type;
             if q.by_function_type && !Self::check_function_type(at, q.function_type) {
                 continue;

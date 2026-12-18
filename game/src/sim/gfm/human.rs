@@ -7,6 +7,7 @@
 //! mit Sprint: Ball vorlegen).
 use super::aif::*;
 use super::*;
+use super::eliza::cmd;
 use crate::sim::control::*;
 
 pub const H_SHORT: usize = 0;
@@ -230,9 +231,13 @@ impl Match {
                 let throw_in = taker && self.gfm.tm[team as usize].set_piece == GameMode::ThrowIn;
                 // WKick: Trick-Taste gehalten + Pass/Schuss = Finte (nur im Spiel, nicht beim Standard)
                 let trick = self.hb(i, H_DRIBBLE) && !self.gfm.in_set_piece && self.gfm.retainer != Some(i);
+                // Trick-Taste + Flanke = Lupfer, + langer Ball = Beinschuss, + Pass nach hinten = Hackenpass
+                // (human_tricks); Pass sonst und Schuss = Finte
+                let back = self.hdir(i).length() > ANALOG_DEADZONE && self.hdir(i).normalized0().dot(&self.gdir(i)) < -0.5;
                 for b in [H_SHORT, H_LONG, H_HIGH, H_SHOT] {
                     let allowed = !(throw_in && (b == H_HIGH || b == H_SHOT));
-                    if new(self, b) && allowed {
+                    let is_trick = trick && (b == H_HIGH || b == H_LONG || (b == H_SHORT && back));
+                    if new(self, b) && allowed && !is_trick {
                         am = 2;
                         ab = b;
                         feint = trick;
@@ -256,6 +261,111 @@ impl Match {
         if self.hb(i, H_SWITCH) && s.has_possession {
             self.apply_attacking_run(team, None);
         }
+        self.human_tricks(i);
+    }
+
+    /// WKick-Tricks (Eingabe): Trick-Taste halten +
+    /// - Stick antippen: vor = Übersteiger (abwechselnd), seitlich = Körpertäuschung zu der Seite,
+    ///   schräg zurück = Roulette zu der Seite, zurück = Ball zurückziehen
+    /// - Flanke = Lupfer, langer Ball = Beinschuss, Pass mit Stick zurück = Hackenpass
+    /// - Trick-Taste zweimal drücken (und halten) = Hochhalten, mit Stick im Gehen
+    fn human_tricks(&mut self, i: usize) {
+        let now = self.body.time_ms;
+        let held = self.hb(i, H_DRIBBLE) && self.gfm.in_play && !self.gfm.in_set_piece && self.gfm.retainer.is_none();
+        let stick = self.hdir(i);
+        let mag = stick.length();
+        let fwd = self.gdir(i).get_2d().normalized_or(v3(0.0, -1.0, 0.0));
+        let me = self.gpos(i);
+        let ball = self.bp(0);
+        let rel = ball.get_2d() - me;
+        // auch im Zweikampf (der Gegner kann näher am Ball sein)
+        let close = rel.length() < 1.8 && ball.c[2] < 1.2;
+        let ball_left = fwd.c[0] * rel.c[1] - fwd.c[1] * rel.c[0] > 0.0;
+        let new = |m: &Match, b: usize| m.hb(i, b) && !m.hprev(i, b);
+        let tap = new(self, H_DRIBBLE);
+        let (b_high, b_long, b_short) = (new(self, H_HIGH), new(self, H_LONG), new(self, H_SHORT));
+        let slow = self.gmov(i).length() < 2.5;
+        let mut h = self.gfm.pl[i].hc.clone();
+        let prev = h.stick_prev;
+        h.stick_prev = mag;
+        if tap {
+            if now - h.trick_tap_ms < 350 && close && ball.c[2] < 0.3 && slow {
+                h.juggling = true;
+                h.juggle_n = 0;
+            }
+            h.trick_tap_ms = now;
+        }
+        if !held || !(rel.length() < 2.0 && self.designated() == i) {
+            h.juggling = false;
+        }
+        let mut want: Option<(u8, bool)> = None;
+        // Antippen = Stick kurz ganz raus und wieder loslassen (bis 0,35 s); nur Halten ist normales Dribbeln
+        let mut flick = None;
+        if mag >= ANALOG_DEADZONE {
+            if prev < 0.5 {
+                h.flick_ms = now;
+                h.flick_fwd = fwd;
+            }
+            if h.flick_ms >= 0 {
+                h.flick_dir = stick;
+            }
+        }
+        if h.flick_ms >= 0 && now - h.flick_ms > 350 {
+            h.flick_ms = -1;
+        } else if h.flick_ms >= 0 && mag < 0.5 && prev >= 0.5 {
+            flick = Some((h.flick_dir, h.flick_fwd));
+            h.flick_ms = -1;
+        }
+        if held && close && !h.juggling {
+            // gerade per Taste einen Trick gewünscht (z. B. Hackenpass mit Stick zurück): Loslassen zählt nicht
+            let flick = if now - h.trick_req_ms < 450 && h.trick_req_ms > 0 { None } else { flick };
+            if let Some((stick, fwd)) = flick {
+                let sd = stick.get_2d().normalized0();
+                let cross = fwd.c[0] * sd.c[1] - fwd.c[1] * sd.c[0];
+                let left = cross > 0.0;
+                let deg = fwd.dot(&sd).clamp(-1.0, 1.0).acos().to_degrees();
+                want = Some(if deg < 30.0 {
+                    h.trick_alt = !h.trick_alt;
+                    (TRICK_STEPOVER, h.trick_alt)
+                } else if deg < 110.0 {
+                    // Bewegung ist „rechts antäuschen, links weg“; gespiegelt für rechts weg
+                    (TRICK_BODYFEINT, !left)
+                } else if deg < 155.0 {
+                    (TRICK_ROULETTE, !left)
+                } else {
+                    (TRICK_DRAGBACK, ball_left)
+                });
+            }
+            let back = mag >= ANALOG_DEADZONE && stick.normalized0().dot(&fwd) < -0.5;
+            if b_high {
+                want = Some((TRICK_CHIP, ball_left));
+            } else if b_long {
+                want = Some((TRICK_NUTMEG, ball_left));
+            } else if b_short && back {
+                want = Some((TRICK_HEEL, ball_left));
+            }
+        }
+        if h.juggling {
+            // Ball liegt: hochholen; Ball fällt: weiter hochhalten (abwechselnd links/rechts)
+            let vz = (self.bp(10).c[2] - ball.c[2]) * 100.0;
+            if ball.c[2] < 0.2 && self.ball.vel.length() < 2.0 && h.juggle_n == 0 {
+                want = Some((TRICK_FLICKUP, ball_left));
+            } else if ball.c[2] > 0.15 && vz < 0.0 {
+                let walk = mag >= ANALOG_DEADZONE;
+                want = Some((if walk { TRICK_JUGGLEWALK } else { TRICK_JUGGLE }, ball_left));
+            }
+        }
+        if std::env::var("WKICK_TRICK_DEBUG").is_ok() && (tap || b_high || b_long || b_short || flick.is_some()) {
+            eprintln!("{:6} ms trick-eingabe p{i}: want {want:?} held {held} des {} close {close} rel {:.2} z {:.2} jug {}", now, self.designated(), rel.length(), ball.c[2], h.juggling);
+        }
+        if let Some((t, m)) = want {
+            h.trick_req = t;
+            h.trick_mirror = m;
+            h.trick_req_ms = now;
+        } else if h.trick_req != 0 && now - h.trick_req_ms > 700 {
+            h.trick_req = 0;
+        }
+        self.gfm.pl[i].hc = h;
     }
 
     /// HumanController::RequestCommand
@@ -263,7 +373,11 @@ impl Match {
         let team = self.players[i].team;
         let img = self.image_index(self.gfm.pl[i].mental_time);
         self.gfm.pl[i].desired_ttb_ms = 0;
-        let (mut dir, vel) = self.hid_input(i);
+        let (mut dir, mut vel) = self.hid_input(i);
+        // WKick-Trick gewünscht: abbremsen, damit der Ball für die Trickbewegung passend am Fuß liegt
+        if self.gfm.pl[i].hc.trick_req != 0 && vel > IDLE_VELOCITY {
+            vel = vel.min(1.9);
+        }
         if let Some(a) = self.human_aim(i) {
             dir = a;
         }
@@ -289,6 +403,29 @@ impl Match {
         }
         if h.action_mode == 2 && (h.action_button == H_SHOT || h.action_button == H_HIGH) && self.hb(i, H_SHORT) && !in_sp {
             reset(&mut h);
+        }
+        // WKick-Trick gewünscht: zuerst versuchen (die Bewegung startet, sobald der Ball passt)
+        if h.trick_req != 0 && self.gfm.in_play && !in_sp && self.gfm.retainer.is_none() {
+            let mut c = cmd(FunctionType::BallControl);
+            c.trick = h.trick_req;
+            c.trick_mirror = h.trick_mirror;
+            c.use_desired_movement = true;
+            c.desired_direction = self.gdir(i).get_2d().normalized_or(v3(0.0, -1.0, 0.0));
+            c.desired_velocity_float = DRIBBLE_VELOCITY;
+            c.touch_info.input_direction = dir;
+            q.push(c);
+        }
+        if h.juggling && self.gfm.in_play && !in_sp {
+            // beim Hochhalten keine normale Ballannahme – nur stehen/gehen und den Ball im Blick
+            let mut c = cmd(FunctionType::Movement);
+            c.use_desired_movement = true;
+            c.desired_direction = dir;
+            c.desired_velocity_float = if self.hdir(i).length() >= ANALOG_DEADZONE { 1.3 } else { IDLE_VELOCITY };
+            c.use_desired_look_at = true;
+            c.desired_look_at = self.gpos(i) + self.gdir(i) * 10.0;
+            q.push(c);
+            self.gfm.pl[i].hc = h;
+            return;
         }
         // WKick: Mensch steuert den Torwart – Paraden macht er weiter selbst (wie die GF-KI),
         // laufen, rauskommen, Abwurf und Abschlag steuert der Mensch

@@ -440,6 +440,51 @@ impl World for MatchWorld<'_> {
         std::mem::take(&mut self.m.gfm.pl[p].trigger_controlled)
     }
     /// Ballkontakt im Trefferbild: GF führt ihn aus; WKick meldet Pass/Schuss für Kommentar/Statistik
+    fn on_trick_start(&mut self, p: usize, trick: u8, fake: Vector3) {
+        if !self.is_player(p) {
+            return;
+        }
+        {
+            let h = &mut self.m.gfm.pl[p].hc;
+            h.trick_req = 0;
+            if matches!(trick, crate::gf::defines::TRICK_JUGGLE | crate::gf::defines::TRICK_JUGGLEWALK | crate::gf::defines::TRICK_FLICKUP) {
+                h.juggle_n += 1;
+            }
+        }
+        // Gegner in der Nähe fallen auf die Täuschung herein (wie bei der Finte: Zufall nach
+        // Verteidigung, Dribbling, Schwierigkeit) und machen einen Schritt in die falsche Richtung
+        if fake.length() > 0.1 {
+            let me = self.m.gpos(p);
+            let team = self.m.players[p].team;
+            let now = self.m.body.time_ms;
+            for o in self.m.active_all() {
+                let near = self.m.players[o].team != team && self.m.gpos(o).distance(&me) < 4.5 && !self.m.is_human(o);
+                if near && std::env::var("WKICK_TRICK_DEBUG").is_ok() {
+                    eprintln!("trick {trick}: Gegner {o} {:.1} m, fällt rein: {}", self.m.gpos(o).distance(&me), self.m.feint_bites(o, p));
+                }
+                if near && self.m.feint_bites(o, p) {
+                    self.m.gfm.pl[o].bait = Some((now + 700, fake.normalized0()));
+                }
+            }
+        }
+        let pl = &self.m.players[p];
+        let ev = super::events::GameEvent::Trick { team: pl.team, player: pl.name.clone(), name: crate::gf::defines::TRICK_NAMES[trick as usize].to_string() };
+        self.m.event(ev);
+    }
+    fn on_trick_touch(&mut self, p: usize, _trick: u8, through: bool) {
+        if through && self.is_player(p) {
+            let opp = 1 - self.m.players[p].team;
+            let now = self.m.body.time_ms;
+            self.m.gfm.nutmeg = Some((now + 450, opp));
+            // getunnelter Gegner muss sich erst umdrehen
+            let me = self.m.gpos(p);
+            for o in self.m.active_all() {
+                if self.m.players[o].team == opp && self.m.gpos(o).distance(&me) < 3.0 && !self.m.is_human(o) {
+                    self.m.gfm.pl[o].bait = Some((now + 650, Vector3::ZERO));
+                }
+            }
+        }
+    }
     fn on_feint(&mut self, p: usize) {
         if self.is_player(p) {
             // Aktion ist erledigt (sonst würde der Mensch-Controller sie gleich noch einmal auslösen)
@@ -452,6 +497,12 @@ impl World for MatchWorld<'_> {
     fn on_touch(&mut self, p: usize, ft: FunctionType, cmd: &PlayerCommand) -> bool {
         if !self.is_player(p) {
             return true;
+        }
+        // Beinschuss: der getunnelte Gegner kommt nicht an den flachen Ball
+        if let Some((until, t)) = self.m.gfm.nutmeg {
+            if self.m.body.time_ms < until && self.m.players[p].team == t && self.m.ball.pos.z < 0.6 {
+                return true;
+            }
         }
         self.m.note_kick(p, ft, cmd);
         false

@@ -135,6 +135,9 @@ pub struct Anim {
     pub position_offset: Vector3,
     pub originating_command: PlayerCommand,
     pub positions: Vec<Vector3>,
+    /// WKick: Trick dieser Bewegung (0 = keiner) und Ball nach dem Kontakt (Welt, m/s)
+    pub trick: u8,
+    pub trick_ball: Vector3,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -243,6 +246,10 @@ pub trait World {
     fn is_goalkeeper(&self, p: usize) -> bool;
     /// WKick: Finte ausgeführt (Bewegung vor dem Ballkontakt abgebrochen)
     fn on_feint(&mut self, _p: usize) {}
+    /// WKick: Trick beginnt (fake = Richtung, in die angetäuscht wird, Welt; Null = keine Täuschung)
+    fn on_trick_start(&mut self, _p: usize, _trick: u8, _fake: Vector3) {}
+    /// WKick: Trick-Ballkontakt (through = Ball darf durch die Beine des Gegners)
+    fn on_trick_touch(&mut self, _p: usize, _trick: u8, _through: bool) {}
     /// WKick: Spieler nimmt am Spiel teil (nicht vom Platz gestellt, nicht beim Wechsel)
     fn takes_part(&self, _p: usize) -> bool {
         true
@@ -1182,7 +1189,9 @@ impl Humanoid {
                 || (ft == FunctionType::Trap && self.touch_pending())
                 || (ft == FunctionType::BallControl && self.touch_pending()))
                 && c.vars.incoming_special_state().is_empty()
-                && c.vars.outgoing_special_state().is_empty();
+                && c.vars.outgoing_special_state().is_empty()
+                // WKick: ein Trick läuft durch (nicht durch eine neue Ballführung ersetzen)
+                && self.current_anim.trick == 0;
         }
         if may_requeue {
             self.interrupt_anim = InterruptAnim::ReQueue;
@@ -1400,6 +1409,51 @@ impl Humanoid {
         let tt = get_touch_type_for_body_part(c.variable("touch_bodypart"));
         let ft = ca.function_type;
         let knock = ca.originating_command.modifier & MODIFIER_KNOCK_ON != 0;
+        if ca.trick != 0 {
+            // WKick-Trick: Ball wie gebaut (trick_ball), je nach Dribbel-/Ballkontrollwert ungenauer
+            let st = w.stats(p);
+            let skill = st.dribble * 0.6 + st.ballcontrol * 0.4;
+            let sloppy = clamp((0.95 - skill) / 0.45, 0.0, 1.0);
+            let mut tv = ca.trick_ball;
+            if ca.trick == TRICK_HEEL {
+                // Hackenpass: Ziel wie beim Pass (GF-Passhilfe), nach hinten, etwas schwächer
+                let back = -vfwd().rotated2d(self.spatial.angle);
+                let input = ca.originating_command.touch_info.input_direction;
+                let input = if input.length() > 0.1 && input.normalized0().dot(&back) > 0.2 { input } else { back };
+                let (dir, power, target) = w.ai_get_pass(p, FunctionType::ShortPass, input, 0.4, 0.8, 0.8, None);
+                let dir = if dir.get_2d().normalized0().dot(&back) > 0.0 { dir } else { back };
+                tv = dir.get_2d().normalized0() * (36.0 * (power + 0.3) * 0.65).min(16.0);
+                if let Some(t) = target {
+                    w.select_player(team, t);
+                }
+            }
+            let err_angle = w.random(-1.0, 1.0) * sloppy * 0.45;
+            let err_power = 1.0 + w.random(-1.0, 1.0) * sloppy * 0.35;
+            let mut flat = tv.get_2d().rotated2d(err_angle) * err_power;
+            if matches!(ca.trick, TRICK_JUGGLE | TRICK_JUGGLEWALK | TRICK_FLICKUP) {
+                // Hochhalten: der Ball soll vor dem anderen Fuß wieder runterkommen (Flugzeit aus der
+                // Steiggeschwindigkeit, Spieler läuft mit om weiter) – schlechte Techniker treffen ihn schief
+                let ball = w.ball_predict(0);
+                let h = (ball.c[2] - 0.3).max(0.0);
+                let vz = tv.c[2];
+                let t = ((vz + (vz * vz + 2.0 * 9.81 * h).sqrt()) / 9.81).max(0.2);
+                let fw = vfwd().rotated2d(self.spatial.angle);
+                let left = v3(-fw.c[1], fw.c[0], 0.0);
+                let side = if (ball - self.spatial.position).dot(&left) > 0.0 { -1.0 } else { 1.0 };
+                let target = self.spatial.position + om * t + fw * 0.34 + left * (0.2 * side);
+                flat = (target - ball).get_2d() * (1.0 / t);
+                flat = flat.rotated2d(err_angle * 0.3) * err_power.sqrt();
+                flat += v3(w.random(-1.0, 1.0), w.random(-1.0, 1.0), 0.0) * sloppy * 0.7;
+            }
+            tv = flat + v3(0.0, 0.0, tv.c[2] * (1.0 + w.random(-1.0, 1.0) * sloppy * 0.2));
+            tv = tv * (1.0 - bumpy) + current_ball_vec * bumpy;
+            w.ball_touch(tv);
+            let spin = tv.get_2d().normalized0() * clamp(tv.length(), 0.0, 8.0) * 2.0;
+            w.ball_set_rotation(spin.c[1], spin.c[0], 0.0, 0.6 * (1.0 - bumpy));
+            w.set_last_touch_player(p, tt);
+            w.on_trick_touch(p, ca.trick, c.variable("trick_through") == "true");
+            return;
+        }
         if ft == FunctionType::Trap || (ft == FunctionType::BallControl && !w.has_possession(p)) {
             let (mut tv, xr, yr) = self.get_trap_vector(w, next_body_angle, om);
             if knock {
@@ -1716,10 +1770,93 @@ impl Humanoid {
 
     // ------------------------------------------------------------------ SelectAnim
 
+    /// WKick: Trick-Bewegung wählen. GF hat keine Tricks; die Bewegung wird wie eine Ballführung
+    /// behandelt (gleiche Ausrichtung am Ball über den Aktions-Versatz wie GetBestCheatableAnimID),
+    /// aber gezielt nach Namen und Seite gewählt und so abgespielt, wie sie gebaut ist.
+    fn select_trick(&mut self, w: &mut dyn World, command: &PlayerCommand, local_interrupt: InterruptAnim) -> bool {
+        let p = self.player;
+        if w.ball_retainer().is_some() {
+            return false;
+        }
+        let name = TRICK_NAMES[command.trick as usize];
+        let Some(id) = (0..self.anims.animations.len()).find(|&i| {
+            let a = self.anim(i);
+            a.trick() == name && a.is_mirrored() == command.trick_mirror
+        }) else {
+            if std::env::var("WKICK_TRICK_DEBUG").is_ok() {
+                eprintln!("trick {name} m{} nicht gefunden", command.trick_mirror);
+            }
+            return false;
+        };
+        self.calculate_factual_spatial_state();
+        let mut positions = vec![];
+        // aus dem Dribbling heraus: Schwung mitnehmen (sonst liegt der Ball zu weit vorn)
+        let mv = self.spatial.movement.get_2d();
+        let run = mv.length() > 2.0;
+        let (_, rs) = self.calculate_physics_vector(w, id, run, mv * 0.8, false, vfwd(), &mut positions);
+        let anim = self.anim(id).clone();
+        let Some((abp_raw, tf)) = anim.football.as_ref().and_then(|f| f.first_touch()) else { return false };
+        if positions.is_empty() {
+            return false;
+        }
+        let atf = (tf.max(0) as usize).min(positions.len() - 1);
+        let (_, abp, _) = anim.get_key_frame(BodyPart::Player, tf).unwrap_or_default();
+        let mut anim_ball = (abp_raw - abp).rotated2d(self.spatial.angle) + positions[atf];
+        anim_ball.c[2] = abp_raw.c[2] * (w.height(p) / DEFAULT_PLAYER_HEIGHT);
+        let ball = w.mental_ball_prediction(self.mental_image_time, tf * 10) - self.spatial.position;
+        let smuggle = (ball - anim_ball).get_2d();
+        let dz = (ball.c[2] + self.spatial.position.c[2] - anim_ball.c[2]).abs();
+        let reach = if matches!(command.trick, TRICK_JUGGLE | TRICK_JUGGLEWALK) { 0.85 } else { 0.6 };
+        // aus dem Lauf: was der Schwung bis zum Kontakt trägt, zählt nicht als Versatz
+        let md = mv.normalized0();
+        let along = smuggle.dot(&md);
+        let carry = (mv.length() * tf as f32 * 0.01 * 0.8).max(0.0);
+        let along_left = if along > 0.0 { (along - carry).max(0.0) } else { along };
+        let eff = (smuggle - md * along + md * along_left).length();
+        if eff > reach || dz > 0.35 {
+            if std::env::var("WKICK_TRICK_DEBUG").is_ok() {
+                eprintln!("trick {name} m{} abgelehnt: smuggle {:.2} dz {:.2} ball {:?} anim {:?}", command.trick_mirror, smuggle.length(), dz, ball.c, anim_ball.c);
+            }
+            return false;
+        }
+        let tb = vector_from_string(anim.variable("trick_ball")).rotated2d(self.spatial.angle);
+        let fake = vector_from_string(anim.variable("trick_fake")).rotated2d(self.spatial.angle);
+        self.previous_anim_frame_num = self.current_anim.frame_num;
+        self.previous_anim_function_type = self.current_anim.function_type;
+        let ca = &mut self.current_anim;
+        ca.id = id;
+        ca.function_type = FunctionType::BallControl;
+        ca.frame_num = 0;
+        ca.touch_frame = tf;
+        ca.originating_interrupt = local_interrupt;
+        ca.touch_pos = w.mental_ball_prediction(self.mental_image_time, tf * 10);
+        ca.rotation_smuggle.begin = 0.0;
+        ca.rotation_smuggle.end = rs;
+        ca.rotation_smuggle_offset = 0.0;
+        ca.action_smuggle = smuggle;
+        ca.action_smuggle_offset = Vector3::ZERO;
+        ca.action_smuggle_sustain = Vector3::ZERO;
+        ca.action_smuggle_sustain_offset = Vector3::ZERO;
+        ca.movement_smuggle = Vector3::ZERO;
+        ca.movement_smuggle_offset = Vector3::ZERO;
+        ca.incoming_movement = self.spatial.movement;
+        ca.outgoing_movement = Self::calculate_outgoing_movement(&positions);
+        ca.positions = positions;
+        ca.position_offset = Vector3::ZERO;
+        ca.originating_command = *command;
+        ca.trick = command.trick;
+        ca.trick_ball = tb;
+        w.on_trick_start(p, command.trick, fake);
+        true
+    }
+
     fn select_anim(&mut self, w: &mut dyn World, command: &PlayerCommand, local_interrupt: InterruptAnim, prefer_pass_and_shot: bool) -> bool {
         let p = self.player;
         let mit = self.mental_image_time;
         let ft = command.desired_function_type;
+        if ft == FunctionType::BallControl && command.trick != 0 {
+            return self.select_trick(w, command, local_interrupt);
+        }
         let ball_fn = !matches!(ft, FunctionType::Movement | FunctionType::Trip | FunctionType::Special | FunctionType::Sliding);
         if ball_fn {
             if (w.mental_ball_prediction(mit, 200).get_2d() - self.spatial.position).length() > BALL_DISTANCE_OPTIMIZE_THRESHOLD {
@@ -2139,6 +2276,7 @@ impl Humanoid {
             self.current_anim.positions = positions_tmp;
             self.current_anim.position_offset = Vector3::ZERO;
             self.current_anim.originating_command = *command;
+            self.current_anim.trick = 0;
             self.current_anim.movement_smuggle = self.calculate_movement_smuggle(w);
             self.current_anim.movement_smuggle_offset = Vector3::ZERO;
             return true;

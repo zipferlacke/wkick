@@ -849,6 +849,13 @@ impl Animation {
         self.cache.outgoing_body_direction
     }
     /// WKick: eigene Gehbewegung (unter Dribbeltempo)
+    /// WKick: Trick-Bewegung (Name, leer = keine)
+    pub fn trick(&self) -> &str {
+        self.variable("trick")
+    }
+    pub fn is_mirrored(&self) -> bool {
+        self.name.ends_with("_mirror")
+    }
     pub fn is_wkick_walk(&self) -> bool {
         self.variable("wkick_walk") == "1"
     }
@@ -884,7 +891,7 @@ impl Animation {
         if let Some(f) = &mut self.football {
             f.rotate2d(-iba);
         }
-        for key in ["balldirection", "incomingballdirection", "bumpdirection"] {
+        for key in ["balldirection", "incomingballdirection", "bumpdirection", "trick_ball", "trick_fake"] {
             let v = if !self.variable(key).is_empty() { vector_from_string(self.variable(key)).rotated2d(-iba) } else { Vector3::ZERO };
             let s = string_from_vector(&v);
             self.set_variable(key, &s);

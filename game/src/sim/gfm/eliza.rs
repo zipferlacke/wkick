@@ -22,7 +22,7 @@ pub struct Situation {
     pub time_needed: i32,
 }
 
-fn cmd(ft: FunctionType) -> PlayerCommand {
+pub(crate) fn cmd(ft: FunctionType) -> PlayerCommand {
     PlayerCommand { desired_function_type: ft, ..Default::default() }
 }
 
@@ -299,7 +299,7 @@ impl Match {
 
     /// WKick: fällt der Verteidiger auf die Ausholbewegung herein? Zufall (je 0,5 s fest);
     /// gute Verteidiger und höhere Schwierigkeit seltener, gute Dribbler öfter
-    fn feint_bites(&self, i: usize, opp: usize) -> bool {
+    pub(crate) fn feint_bites(&self, i: usize, opp: usize) -> bool {
         let team = self.players[i].team;
         let calm = self.gstat(i, |st| st.defensivepositioning).clamp(0.0, 1.0);
         let skill = self.gstat(opp, |st| st.dribble).clamp(0.0, 1.0);
@@ -984,6 +984,30 @@ impl Match {
             st.last_switch_dur = 0;
             st.last_switch_ms = 0;
             st.desired_ttb_ms = 0;
+        }
+        if self.gfm.passive == Some(team) {
+            let mut c = cmd(FunctionType::Movement);
+            c.use_desired_movement = true;
+            c.desired_direction = self.gdir(i);
+            c.desired_velocity_float = IDLE_VELOCITY;
+            c.use_desired_look_at = true;
+            c.desired_look_at = self.bp(0).get_2d();
+            q.push(c);
+            return;
+        }
+        // WKick: auf einen Trick hereingefallen → kurz in die angetäuschte Richtung ausweichen
+        if let Some((until, dir)) = self.gfm.pl[i].bait {
+            if self.body.time_ms < until && self.gfm.in_play {
+                let mut c = cmd(FunctionType::Movement);
+                c.use_desired_movement = true;
+                c.desired_direction = if dir.length() > 0.1 { dir } else { self.gdir(i) };
+                c.desired_velocity_float = if dir.length() > 0.1 { WALK_VELOCITY } else { IDLE_VELOCITY };
+                c.use_desired_look_at = true;
+                c.desired_look_at = self.bp(0).get_2d();
+                q.push(c);
+                return;
+            }
+            self.gfm.pl[i].bait = None;
         }
         let s = self.situation(i);
         let role = self.gf_role(i);

@@ -92,6 +92,10 @@ pub const SCENES: &[(&str, &str)] = &[
     ("attack_save", "Dribbling vor dem Strafraum, Pass, Schuss – Torwart hält"),
     ("duel_clean", "Zweikampf: sauberes Tackling, Ball geht an den Gegner"),
     ("feint_shot", "Schussfinte (Trick-Taste + Schuss): Verteidiger grätscht ins Leere, dann Schuss aufs Tor"),
+    ("tricks", "Tricks der Reihe nach: Übersteiger, Körpertäuschung, Zurückziehen, Roulette, Hackenpass, Lupfer"),
+    ("trick_duel", "Übersteiger gegen einen Verteidiger: er fällt darauf herein, Angreifer geht auf der anderen Seite vorbei"),
+    ("nutmeg", "Beinschuss (Trick-Taste + langer Ball): Ball durch die Beine, außen herum laufen, Ball wieder holen"),
+    ("juggle", "Hochhalten: Trick-Taste zweimal drücken und halten, erst im Stand, dann im Gehen"),
     ("keeper_out", "Torwart selbst steuern: Wechsel-Taste bei Gefahr, rauslaufen und Winkel verkürzen"),
     ("duel_yellow", "Zweikampf: Grätsche von hinten in die Beine – Foul, Freistoß (Gelb nur bei harter Grätsche)"),
     ("duel_red", "Zweikampf: Notbremse – Stürmer allein aufs Tor, von hinten umgegrätscht: Rot, Gang in die Kabine"),
@@ -155,12 +159,15 @@ pub struct Director {
     pub cast: Vec<usize>,
     pub log: Vec<String>,
     started: bool,
+    sub: u8,
+    /// Stick-Richtung für das Antippen (beim Start festgehalten – der Spieler dreht sich dabei)
+    flick: Vec2,
 }
 
 /// Wie viele gesteuerte Plätze die Szene braucht (0 = nur Computer)
 pub fn humans_for(scene: &str) -> u8 {
     match scene {
-        "attack_goal" | "attack_save" | "feint_shot" | "keeper_out" => 1,
+        "attack_goal" | "attack_save" | "feint_shot" | "keeper_out" | "tricks" | "trick_duel" | "nutmeg" | "juggle" => 1,
         "duel_clean" | "duel_yellow" | "duel_red" => 2,
         "throwin" | "goalkick" | "freekick" | "freekick_far" | "corner" | "keeper" | "defend" | "play" => 1,
         _ => 0,
@@ -188,6 +195,46 @@ pub fn scene_match(scene: &str) -> Match {
     Match::new(config_n(seed_for(scene), humans_for(scene)))
 }
 
+/// Trick-Szenen: Angreifer mit Ball 30 m vor dem Tor, alle anderen (außer keep) mindestens 18 m weg
+fn trick_setup(m: &mut Match, a: usize, keep: &[usize]) {
+    let dir = m.teams[0].dir;
+    let gx = dir * HALF_L;
+    m.gf_play_now();
+    let mut all = keep.to_vec();
+    all.push(a);
+    place_rest_far(m, &all);
+    m.players[a].pos = Vec2::new(gx - dir * 30.0, 1.0);
+    m.players[a].facing = if dir > 0.0 { 0.0 } else { std::f32::consts::PI };
+    let bxy = m.players[a].pos;
+    for i in m.all_on_pitch() {
+        if !all.contains(&i) && m.players[i].pos.distance(bxy) < 16.0 {
+            let away = (m.players[i].pos - bxy).normalize_or(Vec2::Y);
+            m.players[i].pos = bxy + away * 18.0;
+            m.players[i].pos.y = m.players[i].pos.y.clamp(-HALF_W + 1.0, HALF_W - 1.0);
+        }
+    }
+    if let Some(k) = m.keeper(1) {
+        m.players[k].pos = Vec2::new(gx - dir * 1.5, 0.0);
+    }
+    m.ball.place(m.players[a].foot_point());
+    m.ball.last_touch = Some(a);
+    m.ball.last_touch_team = 0;
+    m.controllers[0].active = Some(a);
+    m.lock_selection = true;
+}
+
+/// Trick-Eingaben der Showcase-Szene: (Notiz, Stick relativ zur Blickrichtung (vor, links), Taste)
+const TRICK_SCRIPT: &[(&str, f32, f32, Option<usize>)] = &[
+    ("Übersteiger", 1.0, 0.0, None),
+    ("Übersteiger (andere Seite)", 1.0, 0.0, None),
+    ("Körpertäuschung nach links", 0.0, 1.0, None),
+    ("Körpertäuschung nach rechts", 0.0, -1.0, None),
+    ("Ball zurückziehen", -1.0, 0.0, None),
+    ("Roulette nach links", -0.6, 0.8, None),
+    ("Lupfer", 0.0, 0.0, Some(B_LOB)),
+    ("Hackenpass", -1.0, 0.0, Some(B_PASS)),
+];
+
 fn place_rest_far(m: &mut Match, keep: &[usize]) {
     // alle anderen in ihre Grundordnung (Anstoß-Aufstellung), Torhüter ins Tor
     for i in m.all_on_pitch() {
@@ -203,7 +250,7 @@ fn place_rest_far(m: &mut Match, keep: &[usize]) {
 
 impl Director {
     pub fn new(scene: &str) -> Director {
-        Director { scene: scene.into(), t: 0.0, stage: 0, stage_t: 0.0, pr: [[0; N_BTN]; 2], cast: vec![], log: vec![], started: false }
+        Director { scene: scene.into(), t: 0.0, stage: 0, stage_t: 0.0, pr: [[0; N_BTN]; 2], cast: vec![], log: vec![], started: false, sub: 0, flick: Vec2::ZERO }
     }
 
     fn next(&mut self, note: &str) {
@@ -334,6 +381,24 @@ impl Director {
                 m.ball.last_touch_team = 0;
                 m.controllers[0].active = Some(a);
                 m.lock_selection = true;
+                self.cast = vec![a, d];
+            }
+            "tricks" | "juggle" => {
+                let a = m.teams[0].lineup[9].unwrap();
+                let b = m.teams[0].lineup[7].unwrap();
+                trick_setup(m, a, &[b]);
+                // Mitspieler hinten für den Hackenpass
+                m.players[b].pos = m.players[a].pos + Vec2::new(-dir * 10.0, 1.5);
+                // Training: Gegner schauen nur zu
+                m.gfm.passive = Some(1);
+                self.cast = vec![a, b];
+            }
+            "trick_duel" | "nutmeg" => {
+                let a = m.teams[0].lineup[9].unwrap();
+                let d = m.teams[1].lineup[2].unwrap();
+                trick_setup(m, a, &[d]);
+                m.players[d].pos = m.players[a].pos + Vec2::new(dir * 7.0, -0.3);
+                m.players[d].facing = m.players[a].facing + std::f32::consts::PI;
                 self.cast = vec![a, d];
             }
             "keeper_out" => {
@@ -535,6 +600,131 @@ impl Director {
                     3 => {
                         let lateral = Vec2::new(-to_goal.y, to_goal.x);
                         out.push((0, self.pad(0, lateral * 0.3, if self.stage_t < 0.35 { 1 << B_SHOOT } else { 0 })));
+                    }
+                    _ => out.push((0, self.pad(0, Vec2::ZERO, 0))),
+                }
+            }
+            "tricks" => {
+                // nach dem Hackenpass steuert man den Mitspieler
+                let a = m.controllers[0].active.unwrap_or(self.cast[0]);
+                let f = Vec2::from_angle(m.players[a].facing);
+                let l = Vec2::new(-f.y, f.x);
+                let sk = 1u8 << B_SKILL;
+                if self.stage == 0 {
+                    // kurz anlaufen, Trick-Taste gehalten
+                    out.push((0, self.pad(0, if self.stage_t < 0.6 { f } else { Vec2::ZERO }, sk)));
+                    if self.stage_t > 1.3 {
+                        self.next("Tricks");
+                    }
+                } else if let Some(&(note, fw, lf, btn)) = TRICK_SCRIPT.get(self.stage as usize - 1) {
+                    // erst zum Ball (falls er weggerollt ist), Stick kurz los, dann antippen
+                    let me = m.players[a].pos;
+                    let to_ball = m.ball.xy() - me;
+                    if self.sub == 0 {
+                        let far = to_ball.length() > 0.8 || m.ball.pos.z > 0.3;
+                        // zum Ball ohne Trick-Taste (kurzes Stick-Antippen mit Taste wäre schon ein Trick)
+                        out.push((0, self.pad(0, if far { to_ball.normalize_or_zero() } else { Vec2::ZERO }, if far { 0 } else { sk })));
+                        if (!far && self.stage_t > 0.25) || self.stage_t > 4.0 {
+                            self.sub = 1;
+                            self.stage_t = 0.0;
+                            self.flick = (f * fw + l * lf).normalize_or_zero();
+                            self.log.push(format!("{:5.2} s: {note}", self.t));
+                            if let Some(b) = btn {
+                                self.press(0, b);
+                            }
+                        }
+                    } else {
+                        let st = if self.stage_t < 0.25 { self.flick } else { Vec2::ZERO };
+                        let held = sk | match btn { Some(b) if self.stage_t < 0.08 => 1 << b, _ => 0 };
+                        out.push((0, self.pad(0, st, held)));
+                        if self.stage_t > 1.3 {
+                            self.stage += 1;
+                            self.stage_t = 0.0;
+                            self.sub = 0;
+                        }
+                    }
+                } else {
+                    out.push((0, self.pad(0, Vec2::ZERO, 0)));
+                }
+            }
+            "trick_duel" => {
+                let (a, d) = (self.cast[0], self.cast[1]);
+                let f = Vec2::from_angle(m.players[a].facing);
+                let sk = 1u8 << B_SKILL;
+                let dist = m.players[d].pos.distance(m.players[a].pos);
+                match self.stage {
+                    0 => {
+                        out.push((0, self.pad(0, f, sk)));
+                        if dist < 4.4 || self.stage_t > 4.0 {
+                            self.next("Übersteiger");
+                        }
+                    }
+                    1 => {
+                        // Stick kurz los, dann nach vorn antippen
+                        let st = if self.stage_t > 0.08 && self.stage_t < 0.33 { f } else { Vec2::ZERO };
+                        out.push((0, self.pad(0, st, sk)));
+                        if self.stage_t > 0.6 {
+                            self.next("auf der anderen Seite vorbei");
+                        }
+                    }
+                    2 => {
+                        // weg von der Seite, auf die der Verteidiger reingefallen ist
+                        let l = Vec2::new(-f.y, f.x);
+                        let side = if (m.players[d].pos - m.players[a].pos).dot(l) > 0.0 { -1.0 } else { 1.0 };
+                        let g = Vec2::new(dir, 0.0);
+                        let mv = if self.stage_t < 0.6 { (l * side * 0.8 + g * 0.6).normalize() } else { g };
+                        out.push((0, self.pad(0, mv, 1 << B_SPRINT)));
+                    }
+                    _ => out.push((0, self.pad(0, Vec2::ZERO, 0))),
+                }
+            }
+            "nutmeg" => {
+                let (a, d) = (self.cast[0], self.cast[1]);
+                let f = Vec2::from_angle(m.players[a].facing);
+                let sk = 1u8 << B_SKILL;
+                let dist = m.players[d].pos.distance(m.players[a].pos);
+                match self.stage {
+                    0 => {
+                        out.push((0, self.pad(0, f, sk)));
+                        if dist < 2.7 || self.stage_t > 4.0 {
+                            self.press(0, B_THROUGH);
+                            self.next("Beinschuss");
+                        }
+                    }
+                    1 => {
+                        out.push((0, self.pad(0, Vec2::ZERO, sk | if self.stage_t < 0.08 { 1 << B_THROUGH } else { 0 })));
+                        if self.stage_t > 0.4 {
+                            self.next("außen herum");
+                        }
+                    }
+                    2 => {
+                        let to_ball = m.ball.xy() - m.players[a].pos;
+                        let l = Vec2::new(-to_ball.y, to_ball.x).normalize_or_zero();
+                        let side = if (m.players[d].pos - m.players[a].pos).dot(l) > 0.0 { -1.0 } else { 1.0 };
+                        let mv = if self.stage_t < 0.45 { (l * side + to_ball.normalize_or_zero() * 0.5).normalize_or_zero() } else { to_ball.normalize_or_zero() };
+                        out.push((0, self.pad(0, mv, 1 << B_SPRINT)));
+                    }
+                    _ => out.push((0, self.pad(0, Vec2::ZERO, 0))),
+                }
+            }
+            "juggle" => {
+                let a = self.cast[0];
+                let f = Vec2::from_angle(m.players[a].facing);
+                let sk = 1u8 << B_SKILL;
+                match self.stage {
+                    0 => {
+                        // zweimal antippen, dann halten
+                        let held = if self.stage_t < 0.1 || self.stage_t >= 0.2 { sk } else { 0 };
+                        out.push((0, self.pad(0, Vec2::ZERO, held)));
+                        if self.stage_t > 3.5 {
+                            self.next("Hochhalten im Gehen");
+                        }
+                    }
+                    1 => {
+                        out.push((0, self.pad(0, f, sk)));
+                        if self.stage_t > 3.5 {
+                            self.next("loslassen");
+                        }
                     }
                     _ => out.push((0, self.pad(0, Vec2::ZERO, 0))),
                 }

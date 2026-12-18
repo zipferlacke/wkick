@@ -97,7 +97,24 @@ pub struct PlayerCommand {
     pub use_special_var2: bool,
     pub special_var2: i32,
     pub modifier: i32,
+    /// WKick: Trick (Index in TRICK_NAMES, 0 = keiner) und Seite (gespiegelte Bewegung)
+    pub trick: u8,
+    pub trick_mirror: bool,
 }
+
+/// WKick: Tricks (Bewegungen in data/wkick/animations/trick, Variable <trick>)
+pub const TRICK_NAMES: [&str; 11] = ["", "stepover", "bodyfeint", "dragback", "heel", "roulette", "chip", "nutmeg", "flickup", "juggle", "jugglewalk"];
+pub const TRICK_STEPOVER: u8 = 1;
+pub const TRICK_BODYFEINT: u8 = 2;
+pub const TRICK_DRAGBACK: u8 = 3;
+pub const TRICK_HEEL: u8 = 4;
+pub const TRICK_ROULETTE: u8 = 5;
+pub const TRICK_CHIP: u8 = 6;
+pub const TRICK_NUTMEG: u8 = 7;
+pub const TRICK_FLICKUP: u8 = 8;
+pub const TRICK_JUGGLE: u8 = 9;
+pub const TRICK_JUGGLEWALK: u8 = 10;
+
 impl Default for PlayerCommand {
     fn default() -> Self {
         PlayerCommand {
@@ -120,6 +137,8 @@ impl Default for PlayerCommand {
             use_special_var2: false,
             special_var2: 0,
             modifier: 0,
+            trick: 0,
+            trick_mirror: false,
         }
     }
 }

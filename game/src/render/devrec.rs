@@ -125,7 +125,23 @@ fn rec_input(mut rec: ResMut<Rec>, mut game: ResMut<Game>, mut focus: ResMut<sup
 }
 
 /// WKICK_FIXCAM=sx,sy,h,zx,zy: feste Kamera (Simulationskoordinaten: Standort mit Höhe, Zielpunkt)
-fn fix_cam(mut cams: Query<&mut Transform, With<Camera3d>>) {
+fn fix_cam(mut cams: Query<&mut Transform, With<Camera3d>>, game: Res<Game>, mut smooth: Local<Option<Vec2>>) {
+    // WKICK_FOLLOW=abstand,höhe: Nahaufnahme von der Seite, folgt dem gesteuerten Spieler (für Tricks)
+    if let Ok(f) = std::env::var("WKICK_FOLLOW") {
+        let v: Vec<f32> = f.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        let Some(m) = game.m.as_ref() else { return };
+        let Some(p) = m.controllers.first().and_then(|c| c.active) else { return };
+        let t = m.players[p].pos * 0.6 + m.ball.xy() * 0.4;
+        let s = smooth.get_or_insert(t);
+        *s = *s + (t - *s) * 0.12;
+        let (d, h) = (v.first().copied().unwrap_or(5.0), v.get(1).copied().unwrap_or(1.8));
+        for mut tr in &mut cams {
+            // dritter Wert 1 = von hinten (in Angriffsrichtung)
+            let off = if v.get(2).copied().unwrap_or(0.0) > 0.5 { Vec2::new(-m.teams[0].dir * d, -0.3 * d) } else { Vec2::new(-0.35 * d, -d) };
+            *tr = Transform::from_translation(super::w(s.x + off.x, s.y + off.y, h)).looking_at(super::w(s.x, s.y, 0.7), Vec3::Y);
+        }
+        return;
+    }
     let Ok(f) = std::env::var("WKICK_FIXCAM") else { return };
     let v: Vec<f32> = f.split(',').filter_map(|x| x.trim().parse().ok()).collect();
     if v.len() != 5 {
