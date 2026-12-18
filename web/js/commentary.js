@@ -1,6 +1,10 @@
-// Kommentator: erzeugt aus den Spielereignissen deutsche Sätze (mit Abwechslung und Spielstand-Bezug)
-// und spricht sie über die Sprachausgabe des Systems (Web Speech API). Untertitel zusätzlich im HUD.
+// Kommentator: erzeugt aus den Spielereignissen deutsche Sätze (mit Abwechslung und Spielstand-Bezug),
+// dazu Hintergrundwissen zu Vereinen und Spielern (facts.js) in ruhigen Phasen. Gesprochen wird mit
+// Piper (Desktop-App, natürliche Stimme, ruckelfrei über WebAudio) oder der System-Sprachausgabe
+// (Web Speech API). Untertitel zusätzlich im HUD.
 import { settings, saveSettings } from './state.js';
+import * as voice from './voice.js';
+import * as facts from './facts.js';
 
 let teams = ['Heim', 'Gast'];
 let score = [0, 0];
@@ -13,6 +17,11 @@ let fillerAt = 0;
 let poss = [0, 0];
 let weather = null;
 let started = false;
+let fx = { intro: [], idle: [], player: new Map() };
+let used = new Set();
+let after = []; // Sätze, die direkt nach dem laufenden kommen (Zusatzinfo zu einer Szene)
+const utterances = new Set(); // Web Speech: Referenzen halten (sonst kommt onend manchmal nie)
+voice.init();
 
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const now = () => performance.now() / 1000;
@@ -27,10 +36,16 @@ export const enabled = () => settings.commentary !== 'off';
 function voices() {
   try { return speechSynthesis.getVoices().filter((v) => /^de/i.test(v.lang)); } catch { return []; }
 }
-export function voiceList() { return voices().map((v) => v.name); }
-export const speechAvailable = () => typeof speechSynthesis !== 'undefined';
+export function voiceList() {
+  const pv = voice.piperVoice();
+  return [...(pv ? [`Piper: ${pv}`] : []), ...voices().map((v) => v.name)];
+}
+/** Piper benutzen? (automatisch, wenn die Desktop-App es gefunden hat) */
+const usePiper = () => !!voice.piperVoice() && (!settings.commentaryVoice || settings.commentaryVoice.startsWith('Piper'));
+export const piperHint = () => voice.piperHint();
+export const speechAvailable = () => typeof speechSynthesis !== 'undefined' || !!voice.piperVoice();
 
-function voice() {
+function voice_() {
   const vs = voices();
   return vs.find((v) => v.name === settings.commentaryVoice)
     || vs.find((v) => /natural|neural|online|google|premium|enhanced/i.test(v.name))
@@ -38,28 +53,56 @@ function voice() {
 }
 
 function say(text, prio = 1, mood = 'normal') {
-  if (!enabled()) return;
+  if (!enabled() || !text) return false;
   const t = now();
   // nicht dazwischenreden – außer Wichtigeres (Tor, Elfmeter)
-  if (speaking && speaking.prio >= prio && t - speaking.t < 6) return;
-  if (prio <= 1 && t - lastTalk < 3.5) return;
+  if (speaking && speaking.prio >= prio && t - speaking.t < 8) return false;
+  if (prio <= 1 && t - lastTalk < 3.5) return false;
   lastTalk = t;
+  if (prio >= 2) after = after.filter((x) => x.prio >= 2);
+  const me = { prio, t, text };
+  const done = () => { if (speaking === me) { speaking = null; lastTalk = now(); } };
+  speaking = me;
+  if (settings.commentary === 'text' || (!speechAvailable())) {
+    subtitle(text);
+    setTimeout(done, 1200 + text.length * 55);
+    return true;
+  }
+  const rate = mood === 'goal' ? 1.12 : mood === 'hot' ? 1.06 : 1.0;
+  const volume = Number(settings.commentaryVolume ?? 0.9);
+  if (usePiper()) {
+    voice.invalidate();
+    voice.speakPiper(text, { prio, rate, volume, onStart: () => subtitle(text), onEnd: done }).then((ok) => {
+      if (!ok && speaking === me) webSpeech(text, mood, me, done);
+    });
+    return true;
+  }
+  webSpeech(text, mood, me, done);
+  return true;
+}
+
+function webSpeech(text, mood, me, done) {
   subtitle(text);
-  if (!speechAvailable() || settings.commentary === 'text') return;
+  if (typeof speechSynthesis === 'undefined') { setTimeout(done, 1200 + text.length * 55); return; }
   try {
-    if (speaking) speechSynthesis.cancel();
+    // nur abbrechen, wenn wirklich noch etwas läuft (cancel lässt manche Stimmen stottern)
+    if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
     u.lang = 'de-DE';
-    const v = voice();
+    const v = voice_();
     if (v) u.voice = v;
     u.volume = Number(settings.commentaryVolume ?? 0.9);
-    u.rate = mood === 'goal' ? 1.22 : mood === 'hot' ? 1.15 : 1.05;
-    u.pitch = mood === 'goal' ? 1.2 : mood === 'hot' ? 1.08 : 1.0;
-    const me = { prio, t };
-    speaking = me;
-    u.onend = u.onerror = () => { if (speaking === me) speaking = null; };
+    u.rate = mood === 'goal' ? 1.18 : mood === 'hot' ? 1.1 : 1.0;
+    u.pitch = mood === 'goal' ? 1.15 : mood === 'hot' ? 1.05 : 1.0;
+    utterances.add(u);
+    u.onend = u.onerror = () => { utterances.delete(u); done(); };
     speechSynthesis.speak(u);
-  } catch { /* keine Sprachausgabe */ }
+  } catch { done(); }
+}
+
+/** Zusatzsatz direkt nach dem laufenden (z. B. Saisontore nach einem Schuss) */
+function follow(text, prio = 1) {
+  if (text) after.push({ text, prio, t: now() });
 }
 
 function subtitle(text) {
@@ -89,8 +132,11 @@ export function start(cfg) {
   poss = [0, 0];
   weather = cfg.weather;
   started = false;
-  fillerAt = now() + 30;
+  fillerAt = now() + 22;
   lastTalk = 0;
+  after = [];
+  used = new Set();
+  try { fx = facts.build(cfg); } catch (e) { console.warn('Kommentar-Fakten:', e); fx = { intro: [], idle: [], player: new Map() }; }
 }
 
 /** Begrüßung zum Anpfiff */
@@ -103,16 +149,23 @@ export function intro() {
     `Anpfiff! ${teams[0]} empfängt ${teams[1]}.${w}`,
     `Los geht's: ${teams[0]} gegen ${teams[1]}.${w}`,
   ]), 3);
+  // danach ein, zwei Sätze zum Spiel (Derby, Saison, Torjäger)
+  for (const l of fx.intro.slice(0, 2)) follow(l, 1);
 }
 
 /** Pause: Sprechen anhalten */
 export function pause(p) {
+  voice.pause(p);
+  if (p && speaking) speaking = null;
   try { if (p) speechSynthesis.pause(); else speechSynthesis.resume(); } catch { /* */ }
 }
 
 export function stop() {
   try { speechSynthesis.cancel(); } catch { /* */ }
+  voice.invalidate();
+  voice.stopNow();
   speaking = null;
+  after = [];
   document.getElementById('hud-commentary')?.remove();
 }
 
@@ -130,13 +183,26 @@ export function tick(hud) {
   minute = hud.minute;
   if (hud.possession != null) poss[hud.possession] += 1;
   const t = now();
-  if (t > fillerAt && t - lastTalk > 10 && !speaking) {
-    fillerAt = t + 25 + Math.random() * 25;
+  // Zusatzsatz zur letzten Szene: kurz nach dem laufenden Satz, sonst verfällt er
+  after = after.filter((x) => t - x.t < 9);
+  if (after.length && !speaking && t - lastTalk > 0.5) {
+    const x = after.shift();
+    lastTalk = 0;
+    say(x.text, x.prio);
+    return;
+  }
+  if (t > fillerAt && t - lastTalk > 8 && !speaking) {
+    fillerAt = t + 16 + Math.random() * 20;
     filler(hud);
   }
 }
 
 function filler(hud) {
+  // meist Hintergrundwissen (Vereine, Saison, Spieler), sonst Spielverlauf
+  if (fx.idle.length && Math.random() < 0.65) {
+    say(fx.idle.shift(), 0);
+    return;
+  }
   const total = poss[0] + poss[1];
   const lines = [];
   if (total > 600) {
@@ -187,7 +253,10 @@ export function onEvent(e) {
     case 'foul':
       if (e.penalty) say(pick([`Elfmeter! ${famName(e.player)} bringt ${famName(e.victim)} zu Fall.`, 'Foul im Strafraum – Strafstoß!']), 3, 'hot');
       else if (e.advantage) say(pick(['Der Schiedsrichter lässt Vorteil laufen.', 'Vorteil – weiter geht\'s.']), 1);
-      else say(pick([`Foul von ${famName(e.player)}.`, `${famName(e.player)} kommt zu spät gegen ${famName(e.victim)}.`, `Da hat ${famName(e.player)} ${famName(e.victim)} gelegt.`]), 1);
+      else {
+        say(pick([`Foul von ${famName(e.player)}.`, `${famName(e.player)} kommt zu spät gegen ${famName(e.victim)}.`, `Da hat ${famName(e.player)} ${famName(e.victim)} gelegt.`]), 1);
+        follow(facts.about(fx, e.player, 'foul', used), 0);
+      }
       break;
     case 'card':
       if (e.color === 'yellow') say(pick([`Gelb für ${famName(e.player)}.`, `Die Gelbe Karte für ${famName(e.player)} – das war nötig.`]), 2);
@@ -216,12 +285,19 @@ export function onEvent(e) {
 
 function kick(e) {
   const who = famName(e.player);
-  if (e.kind === 'shot' || e.kind === 'header_shot') {
-    if (e.kind === 'header_shot') say(pick([`Kopfball ${who}!`, `${who} mit dem Kopf!`]), 2, 'hot');
+  if (e.kind === 'shot' || e.kind === 'header_shot' || e.kind === 'volley') {
+    if (e.kind === 'header_shot') {
+      say(pick([`Kopfball ${who}!`, `${who} mit dem Kopf!`]), 2, 'hot');
+      follow(facts.about(fx, e.player, 'header', used));
+      return;
+    }
+    if (e.kind === 'volley') say(pick([`${who} nimmt ihn direkt!`, `Volley ${who}!`, `Direktabnahme ${who}!`]), 2, 'hot');
     else if (e.goal_dist > 26) say(pick([`${who} versucht es aus der Distanz!`, `Fernschuss ${who}!`, `${who} zieht einfach mal ab!`]), 2, 'hot');
     else if (e.goal_dist < 11) say(pick([`${who} aus kurzer Distanz!`, `Jetzt ${who}!`, `${who}!`]), 2, 'hot');
     else say(pick([`${who} schießt!`, `Abschluss ${who}!`, `${who} versucht's!`]), 2, 'hot');
+    if (Math.random() < 0.5) follow(facts.about(fx, e.player, 'shot', used));
   } else if (e.kind === 'through') {
+    if (Math.random() < 0.3) follow(facts.about(fx, e.player, 'pass', used), 0);
     if (Math.random() < 0.45) say(pick([`Steilpass von ${who}!`, `${who} schickt ${e.receiver ? famName(e.receiver) : 'den Mitspieler'} in die Tiefe!`]), 1);
   } else if (e.kind === 'lob') {
     if (e.goal_dist < 40 && Math.random() < 0.6) say(pick([`Flanke von ${who}…`, `${who} bringt den Ball in den Strafraum.`]), 1);
@@ -248,12 +324,14 @@ function goal(e) {
   }
   const extra = n === 2 ? ` Doppelpack für ${famName(who)}!` : n === 3 ? ` Hattrick! ${famName(who)} trifft zum dritten Mal!` : '';
   say(`${pick(['Tooor!', 'Tor! Tor! Tor!', 'Und da ist das Tor!', 'Drin ist er!'])} ${who} trifft für ${t}! ${stand()}.${ctx}${extra}`, 4, 'goal');
+  if (!extra) follow(facts.about(fx, who, 'goal', used), 2);
 }
 
 export function saveVoice(name) { settings.commentaryVoice = name; saveSettings(); }
 
 /** Stimme testen (Einstellungen) */
-export function test() {
+export async function test() {
+  await voice.init();
   lastTalk = 0;
   speaking = null;
   const keep = settings.subtitles;

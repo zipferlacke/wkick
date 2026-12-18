@@ -16,6 +16,12 @@ function ensure() {
   return ctx;
 }
 
+/** WebAudio-Kontext und Hauptregler (für die Kommentator-Stimme) */
+export function context() {
+  ensure();
+  return { ctx, master };
+}
+
 export function setVolume(v) {
   volume = v;
   localStorage.setItem('wkick.volume', v);

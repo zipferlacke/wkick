@@ -93,6 +93,7 @@ register('settings', {
         <label>Radar (Spielfeld unten rechts) <select data-set="radar" class="select">${[['on', 'einblenden'], ['off', 'ausblenden']].map(([v, l]) => html`<option value="${v}" ${(settings.radar || 'on') === v ? 'selected' : ''}>${l}</option>`)}</select></label>
         <label>Kommentator <select data-set="commentary" class="select">${[['voice', 'Sprache + Untertitel'], ['text', 'Nur Untertitel'], ['off', 'Aus']].map(([v, l]) => html`<option value="${v}" ${(settings.commentary || 'voice') === v ? 'selected' : ''}>${l}</option>`)}</select></label>
         <label>Stimme des Kommentators <select data-voice class="select"><option value="">automatisch</option></select></label>
+        <small class="hint" data-voice-hint></small>
         <label>Lautstärke Kommentar <input type="range" min="0" max="1" step="0.05" value="${settings.commentaryVolume ?? 0.9}" data-set="commentaryVolume"></label>
         <button class="button" data-say data-key="say"><span class="msr">record_voice_over</span> Stimme testen</button>
         <label>Lautstärke <input type="range" min="0" max="1" step="0.05" value="${audio.getVolume()}" data-volume></label>
@@ -132,6 +133,9 @@ register('settings', {
       vs.innerHTML = '<option value="">automatisch</option>' + names.map((n) => `<option ${settings.commentaryVoice === n ? 'selected' : ''}>${n.replace(/</g, '&lt;')}</option>`).join('');
       if (!commentary.speechAvailable()) vs.innerHTML = '<option>Sprachausgabe nicht verfügbar</option>';
       else if (!names.length) vs.innerHTML = '<option value="">keine deutsche Stimme installiert</option>';
+      // Desktop-App ohne Piper: Hinweis auf die natürliche Stimme
+      const hint = el.querySelector('[data-voice-hint]');
+      if (hint) hint.textContent = commentary.piperHint() ? `Natürliche Stimme (Piper): ${commentary.piperHint()}` : '';
     };
     fillVoices();
     try { speechSynthesis.addEventListener('voiceschanged', fillVoices, { once: true }); } catch { /* */ }
