@@ -230,7 +230,8 @@ impl Match {
             } else {
                 let throw_in = taker && self.gfm.tm[team as usize].set_piece == GameMode::ThrowIn;
                 // WKick: Trick-Taste gehalten + Pass/Schuss = Finte (nur im Spiel, nicht beim Standard)
-                let trick = self.hb(i, H_DRIBBLE) && !self.gfm.in_set_piece && self.gfm.retainer != Some(i);
+                // (beim Hochhalten ist Schuss/Pass keine Finte, sondern nimmt den Ball aus der Luft)
+                let trick = self.hb(i, H_DRIBBLE) && !self.gfm.in_set_piece && self.gfm.retainer != Some(i) && !self.gfm.pl[i].hc.juggling;
                 // Trick-Taste + Flanke = Lupfer, + langer Ball = Beinschuss, + Pass nach hinten = Hackenpass
                 // (human_tricks); Pass sonst und Schuss = Finte
                 let back = self.hdir(i).length() > ANALOG_DEADZONE && self.hdir(i).normalized0().dot(&self.gdir(i)) < -0.5;
@@ -394,6 +395,7 @@ impl Match {
             h.gauge_ms = 0;
             h.action_buffer_ms = 0;
             h.feint = false;
+            h.shot_release_ms = -1;
         };
         if h.action_mode == 2 && matches!(ft, FunctionType::ShortPass | FunctionType::LongPass | FunctionType::HighPass | FunctionType::Shot) && !tp {
             reset(&mut h);
@@ -405,6 +407,9 @@ impl Match {
             reset(&mut h);
         }
         // WKick-Trick gewünscht: zuerst versuchen (die Bewegung startet, sobald der Ball passt)
+        if h.action_mode == 2 {
+            h.trick_req = 0;
+        }
         if h.trick_req != 0 && self.gfm.in_play && !in_sp && self.gfm.retainer.is_none() {
             let mut c = cmd(FunctionType::BallControl);
             c.trick = h.trick_req;
@@ -414,6 +419,10 @@ impl Match {
             c.desired_velocity_float = DRIBBLE_VELOCITY;
             c.touch_info.input_direction = dir;
             q.push(c);
+        }
+        // Hochhalten + Schuss/Pass: Hochhalten endet, die Aktion nimmt den Ball aus der Luft
+        if h.juggling && h.action_mode == 2 {
+            h.juggling = false;
         }
         if h.juggling && self.gfm.in_play && !in_sp {
             // beim Hochhalten keine normale Ballannahme – nur stehen/gehen und den Ball im Blick
@@ -438,6 +447,9 @@ impl Match {
         }
         if h.action_mode == 1 && h.action_buffer_ms > 1000 {
             reset(&mut h);
+        }
+        if h.action_mode == 2 && std::env::var("WKICK_VOLLEY_DEBUG").is_ok() {
+            eprintln!("{} ms p{i} am2 btn {} held {} poss {} buf {} gauge {}", self.body.time_ms, h.action_button, self.hb(i, h.action_button), self.gfm.pl[i].has_possession, h.action_buffer_ms, h.gauge_ms);
         }
         if h.action_mode == 2 {
             let held = self.hb(i, h.action_button);
@@ -497,6 +509,9 @@ impl Match {
                     c.touch_info.input_power = 0.6;
                     c.touch_info.desired_power = c.touch_info.desired_power.max(0.5);
                 }
+                if push && c.desired_function_type == FunctionType::Shot && h.shot_release_ms < 0 {
+                    h.shot_release_ms = self.body.time_ms;
+                }
                 if push {
                     q.push(c);
                 }
@@ -542,8 +557,12 @@ impl Match {
                 dot *= 0.9;
                 self.gfm.pl[i].input_vel = self.gfvel(i) * dot;
             }
-            self.ball_control_command(i, &s, q, idle_turn, knock, true, false);
-            self.trap_command(i, &s, q, idle_turn, knock);
+            // Schuss gedrückt und Ball in der Luft: nicht annehmen, sondern auf den Volley warten
+            let volley_wait = h.action_mode == 2 && h.action_button == H_SHOT && self.bp(0).c[2] > 0.3;
+            if !volley_wait {
+                self.ball_control_command(i, &s, q, idle_turn, knock, true, false);
+                self.trap_command(i, &s, q, idle_turn, knock);
+            }
             self.gfm.pl[i].input_dir = save_dir;
             self.gfm.pl[i].input_vel = save_vel;
             let any = self.hb(i, H_PRESSURE);

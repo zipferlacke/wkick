@@ -131,7 +131,7 @@ function handleEvents(evs) {
       case 'camera_cut': hud.cameraCut(); break;
       case 'kick':
         audio.kick(e.power);
-        if ((e.kind === 'shot' || e.kind === 'header_shot') && e.goal_dist < 30) audio.ooh(e.goal_dist < 16 ? 1.2 : 0.7, true);
+        if ((e.kind === 'shot' || e.kind === 'header_shot' || e.kind === 'volley') && e.goal_dist < 30) audio.ooh(e.goal_dist < 16 ? 1.2 : 0.7, true);
         break;
       case 'bounce': if (e.v > 3) audio.thud(Math.min(0.3, e.v / 30), 500); break;
       case 'post': case 'bar': audio.post(); audio.ooh(1.4); hud.showTicker(e.t === 'post' ? 'Pfosten!' : 'Latte!'); break;

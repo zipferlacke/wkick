@@ -712,7 +712,7 @@ fn feint_shot() {
     let feints = events(&r.m).filter(|e| matches!(e, GameEvent::Feint { team: 0, .. })).count();
     let shots = r.m.teams[0].stats.shots;
     let d = r.d.cast[1];
-    println!("  Finten {feints}, Schüsse {shots}, aufs Tor {}, Tor {}", r.m.teams[0].stats.on_target, r.m.teams[0].score);
+    println!("  Finten {feints}, Schüsse {shots}, aufs Tor {}, Tor {} – Kontakte {:?}", r.m.teams[0].stats.on_target, r.m.teams[0].score, kicks(&r.m));
     let _ = d;
     assert!(feints >= 1, "Finte ausgeführt");
     assert!(shots >= 1, "danach Schuss");
@@ -794,4 +794,27 @@ fn juggle() {
     assert!(t.iter().any(|x| x == "flickup"));
     assert!(t.iter().any(|x| x == "juggle") && t.iter().any(|x| x == "jugglewalk"));
     assert!(n >= 6);
+}
+
+fn kicks(m: &Match) -> Vec<(String, &'static str, f32)> {
+    events(m).filter_map(|e| if let GameEvent::Kick { player, kind, power, .. } = e { Some((player.clone(), *kind, *power)) } else { None }).collect()
+}
+
+#[test]
+fn juggle_volley() {
+    let r = run_scene("juggle_volley", 6.0);
+    motion_ok(&r, "Hochhalten + Volley");
+    let k = kicks(&r.m);
+    println!("  Schüsse: {k:?}, Tore {}", events(&r.m).filter(|e| matches!(e, GameEvent::Goal { .. })).count());
+    assert!(k.iter().any(|x| x.1 == "volley"), "Volley aus dem Hochhalten");
+}
+
+#[test]
+fn cross_volley() {
+    let r = run_scene("cross_volley", 6.0);
+    motion_ok(&r, "Flanke + Volley");
+    let k = kicks(&r.m);
+    println!("  Kontakte: {k:?}, Tore {}", events(&r.m).filter(|e| matches!(e, GameEvent::Goal { .. })).count());
+    assert!(k.iter().any(|x| x.1 == "lob"), "Flanke");
+    assert!(k.iter().any(|x| x.1 == "volley" || x.1 == "header_shot"), "direkt genommen");
 }

@@ -985,7 +985,7 @@ impl Match {
             st.last_switch_ms = 0;
             st.desired_ttb_ms = 0;
         }
-        if self.gfm.passive == Some(team) {
+        if self.gfm.passive == Some(team) && self.gf_role(i) != GfRole::Gk {
             let mut c = cmd(FunctionType::Movement);
             c.use_desired_movement = true;
             c.desired_direction = self.gdir(i);

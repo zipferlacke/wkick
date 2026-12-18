@@ -204,6 +204,8 @@ pub struct HumanState {
     pub stick_prev: f32,
     /// Stick-Antippen: seit wann gedrückt (-1 = nicht), Richtung, Blickrichtung beim Antippen
     pub flick_ms: i64,
+    /// Schuss losgelassen (für das Volley-Timing), -1 = nicht
+    pub shot_release_ms: i64,
     pub flick_dir: Vector3,
     pub flick_fwd: Vector3,
     pub trick_tap_ms: i64,
@@ -277,7 +279,7 @@ impl Default for GfPl {
             last_switch_dur: 0,
             goalie_bound: false,
             goalie_bound_y: 0.0,
-            hc: HumanState { steady_direction: v3(0.0, -1.0, 0.0), previous_direction: v3(0.0, -1.0, 0.0), trick_tap_ms: -10000, flick_ms: -1, ..Default::default() },
+            hc: HumanState { steady_direction: v3(0.0, -1.0, 0.0), previous_direction: v3(0.0, -1.0, 0.0), trick_tap_ms: -10000, flick_ms: -1, shot_release_ms: -1, ..Default::default() },
             bait: None,
         }
     }

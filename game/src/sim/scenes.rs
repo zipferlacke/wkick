@@ -96,6 +96,8 @@ pub const SCENES: &[(&str, &str)] = &[
     ("trick_duel", "Übersteiger gegen einen Verteidiger: er fällt darauf herein, Angreifer geht auf der anderen Seite vorbei"),
     ("nutmeg", "Beinschuss (Trick-Taste + langer Ball): Ball durch die Beine, außen herum laufen, Ball wieder holen"),
     ("juggle", "Hochhalten: Trick-Taste zweimal drücken und halten, erst im Stand, dann im Gehen"),
+    ("juggle_volley", "Hochhalten, dann im richtigen Moment Schuss: Volley aufs Tor"),
+    ("cross_volley", "Flanke von außen, der Stürmer nimmt den Ball direkt (Volley)"),
     ("keeper_out", "Torwart selbst steuern: Wechsel-Taste bei Gefahr, rauslaufen und Winkel verkürzen"),
     ("duel_yellow", "Zweikampf: Grätsche von hinten in die Beine – Foul, Freistoß (Gelb nur bei harter Grätsche)"),
     ("duel_red", "Zweikampf: Notbremse – Stürmer allein aufs Tor, von hinten umgegrätscht: Rot, Gang in die Kabine"),
@@ -167,7 +169,7 @@ pub struct Director {
 /// Wie viele gesteuerte Plätze die Szene braucht (0 = nur Computer)
 pub fn humans_for(scene: &str) -> u8 {
     match scene {
-        "attack_goal" | "attack_save" | "feint_shot" | "keeper_out" | "tricks" | "trick_duel" | "nutmeg" | "juggle" => 1,
+        "attack_goal" | "attack_save" | "feint_shot" | "keeper_out" | "tricks" | "trick_duel" | "nutmeg" | "juggle" | "juggle_volley" | "cross_volley" => 1,
         "duel_clean" | "duel_yellow" | "duel_red" => 2,
         "throwin" | "goalkick" | "freekick" | "freekick_far" | "corner" | "keeper" | "defend" | "play" => 1,
         _ => 0,
@@ -392,6 +394,35 @@ impl Director {
                 // Training: Gegner schauen nur zu
                 m.gfm.passive = Some(1);
                 self.cast = vec![a, b];
+            }
+            "juggle_volley" => {
+                let a = m.teams[0].lineup[9].unwrap();
+                trick_setup(m, a, &[]);
+                m.players[a].pos = Vec2::new(dir * (HALF_L - 19.0), 2.0);
+                m.ball.place(m.players[a].foot_point());
+                m.gfm.passive = Some(1);
+                // zwei (zuschauende) Verteidiger vor dem Tor, sonst kommt der Torwart wie bei GF im
+                // Eins-gegen-eins weit heraus
+                for (k, y) in [(2usize, 5.0f32), (3, -5.0)] {
+                    let d = m.teams[1].lineup[k].unwrap();
+                    m.players[d].pos = Vec2::new(dir * (HALF_L - 8.0), y);
+                }
+                self.cast = vec![a];
+            }
+            "cross_volley" => {
+                // Flügelspieler rechts an der Strafraumgrenze, Stürmer am Elfmeterpunkt
+                let w = m.teams[0].lineup[10].unwrap();
+                let s = m.teams[0].lineup[9].unwrap();
+                trick_setup(m, w, &[s]);
+                m.players[w].pos = Vec2::new(dir * (HALF_L - 14.0), -dir * 24.0);
+                m.players[w].facing = if dir > 0.0 { std::f32::consts::FRAC_PI_2 } else { -std::f32::consts::FRAC_PI_2 };
+                m.players[s].pos = Vec2::new(dir * (HALF_L - 13.0), -dir * 2.0);
+                m.players[s].facing = if dir > 0.0 { 0.0 } else { std::f32::consts::PI };
+                m.ball.place(m.players[w].foot_point());
+                m.ball.last_touch = Some(w);
+                m.lock_selection = false;
+                m.gfm.passive = Some(1);
+                self.cast = vec![w, s];
             }
             "trick_duel" | "nutmeg" => {
                 let a = m.teams[0].lineup[9].unwrap();
@@ -703,6 +734,66 @@ impl Director {
                         let side = if (m.players[d].pos - m.players[a].pos).dot(l) > 0.0 { -1.0 } else { 1.0 };
                         let mv = if self.stage_t < 0.45 { (l * side + to_ball.normalize_or_zero() * 0.5).normalize_or_zero() } else { to_ball.normalize_or_zero() };
                         out.push((0, self.pad(0, mv, 1 << B_SPRINT)));
+                    }
+                    _ => out.push((0, self.pad(0, Vec2::ZERO, 0))),
+                }
+            }
+            "juggle_volley" => {
+                let a = self.cast[0];
+                let sk = 1u8 << B_SKILL;
+                let goal = Vec2::new(dir * HALF_L, 0.0);
+                let to_goal = (goal - m.players[a].pos).normalize_or_zero();
+                match self.stage {
+                    0 => {
+                        let held = if self.stage_t < 0.1 || self.stage_t >= 0.2 { sk } else { 0 };
+                        out.push((0, self.pad(0, Vec2::ZERO, held)));
+                        // nach ein paar Kontakten: Ball fällt in Hüfthöhe → abdrücken
+                        if self.stage_t > 2.3 && m.ball.vel.z < 0.5 && m.ball.pos.z > 1.0 {
+                            self.press(0, B_SHOOT);
+                            self.next("Volley");
+                        }
+                    }
+                    1 => {
+                        let held = sk | if self.stage_t < 0.3 { 1 << B_SHOOT } else { 0 };
+                        out.push((0, self.pad(0, to_goal, held)));
+                        if self.stage_t > 2.5 {
+                            self.next("fertig");
+                        }
+                    }
+                    _ => out.push((0, self.pad(0, Vec2::ZERO, 0))),
+                }
+            }
+            "cross_volley" => {
+                let (w, s) = (self.cast[0], self.cast[1]);
+                let goal = Vec2::new(dir * HALF_L, 0.0);
+                match self.stage {
+                    0 => {
+                        // Flanke zum Stürmer (kurz drücken = halbhoch)
+                        let to = (m.players[s].pos - m.players[w].pos).normalize_or_zero();
+                        if self.stage_t > 0.3 {
+                            self.press(0, B_LOB);
+                            self.next("Flanke");
+                        }
+                        out.push((0, self.pad(0, to, 0)));
+                    }
+                    1 => {
+                        let to = (m.players[s].pos - m.players[w].pos).normalize_or_zero();
+                        let held = if self.stage_t < 0.35 { 1 << B_LOB } else { 0 };
+                        out.push((0, self.pad(0, to, held)));
+                        let flying = m.ball.last_touch == Some(w) && m.ball.pos.z > 0.3;
+                        let near = m.ball.xy().distance(m.players[s].pos) < 7.0;
+                        if self.stage_t > 0.3 && flying && near {
+                            self.press(0, B_SHOOT);
+                            self.next("Volley");
+                        }
+                        if self.stage_t > 4.0 {
+                            self.next("keine Flanke");
+                        }
+                    }
+                    2 => {
+                        let to_goal = (goal - m.players[s].pos).normalize_or_zero();
+                        let held = if self.stage_t < 0.3 { 1 << B_SHOOT } else { 0 };
+                        out.push((0, self.pad(0, to_goal, held)));
                     }
                     _ => out.push((0, self.pad(0, Vec2::ZERO, 0))),
                 }

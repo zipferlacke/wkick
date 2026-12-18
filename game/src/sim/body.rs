@@ -471,6 +471,17 @@ impl World for MatchWorld<'_> {
         let ev = super::events::GameEvent::Trick { team: pl.team, player: pl.name.clone(), name: crate::gf::defines::TRICK_NAMES[trick as usize].to_string() };
         self.m.event(ev);
     }
+    fn shot_timing_error(&self, p: usize, anim_ms: i64) -> f32 {
+        if !self.is_player(p) || !self.m.is_human(p) {
+            return 0.0;
+        }
+        let r = self.m.gfm.pl[p].hc.shot_release_ms;
+        if r < 0 {
+            return 0.0;
+        }
+        let waited = self.m.body.time_ms - r - anim_ms;
+        ((waited as f32 - 60.0) / 400.0).clamp(0.0, 1.0)
+    }
     fn on_trick_touch(&mut self, p: usize, _trick: u8, through: bool) {
         if through && self.is_player(p) {
             let opp = 1 - self.m.players[p].team;

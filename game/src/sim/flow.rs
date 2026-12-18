@@ -79,6 +79,9 @@ impl Match {
             FunctionType::ShortPass => "pass",
             FunctionType::LongPass => "through",
             FunctionType::HighPass => "lob",
+            // Schuss aus der Luft: Volley bzw. Kopfball
+            FunctionType::Shot if self.ball.pos.z > 1.3 => "header_shot",
+            FunctionType::Shot if self.ball.pos.z > 0.3 => "volley",
             FunctionType::Shot => "shot",
             FunctionType::Deflect => {
                 if self.players[p].is_gk {

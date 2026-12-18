@@ -250,6 +250,11 @@ pub trait World {
     fn on_trick_start(&mut self, _p: usize, _trick: u8, _fake: Vector3) {}
     /// WKick: Trick-Ballkontakt (through = Ball darf durch die Beine des Gegners)
     fn on_trick_touch(&mut self, _p: usize, _trick: u8, _through: bool) {}
+    /// WKick: Timing beim Schuss aus der Luft (0 = perfekt, 1 = viel zu früh abgedrückt);
+    /// anim_ms = Zeit vom Start der Schussbewegung bis zum Kontakt
+    fn shot_timing_error(&self, _p: usize, _anim_ms: i64) -> f32 {
+        0.0
+    }
     /// WKick: Spieler nimmt am Spiel teil (nicht vom Platz gestellt, nicht beim Wechsel)
     fn takes_part(&self, _p: usize) -> bool {
         true
@@ -2849,7 +2854,19 @@ impl Humanoid {
         let pmbme = 1.0 - pmbm * (0.5 - st.volley * 0.3);
         let mut pe = 1.0 - normalized_clamp(power, 30.0, 100.0);
         pe = curve(pe, 1.0);
-        let ease = 1.0 * (0.4 + pdde * 0.6) * (0.7 + pve * 0.3) * (0.3 + poe * 0.7) * (0.6 + pmbme * 0.4) * (0.6 + pe * 0.4);
+        let mut ease = 1.0 * (0.4 + pdde * 0.6) * (0.7 + pve * 0.3) * (0.3 + poe * 0.7) * (0.6 + pmbme * 0.4) * (0.6 + pe * 0.4);
+        // WKick: Volley – Ball in der Luft ist schwerer, und es zählt, wann abgedrückt wurde
+        // (zu früh = der Spieler wartet mit dem Schuss und trifft ihn schlechter); Volley-Wert hilft
+        let bz = w.ball_predict(0).c[2];
+        if bz > 0.3 {
+            let tim = w.shot_timing_error(p, ca.touch_frame.max(0) as i64 * 10);
+            let hgt = normalized_clamp(bz, 0.3, 1.3);
+            let v = (tim * 0.85 + hgt * 0.25) * (1.25 - st.volley * 0.65);
+            ease *= 1.0 - clamp(v, 0.0, 0.85);
+            if std::env::var("WKICK_VOLLEY_DEBUG").is_ok() {
+                eprintln!("volley p{p}: Höhe {bz:.2} Timing {tim:.2} Volley-Wert {:.2} → Erschwernis {v:.2}, ease {ease:.2}", st.volley);
+            }
+        }
         let diff = clamp(1.0 - ease, 0.0, 1.0);
         let desired_height = 0.05f32;
         let desired_shot = (oc.touch_info.desired_direction.get_2d() + v3(0.0, 0.0, desired_height)).normalized() * power;
