@@ -204,7 +204,7 @@ pub struct Look {
     pub face: Option<String>,
     /// Muskeln 0..1
     pub build: Option<f32>,
-    /// bald | buzz | short | medium | long | afro | mohawk
+    /// bald | buzz | short | curly | medium | undercut | long | ponytail | bun | dreads | afro | mohawk
     pub hair_style: Option<String>,
     pub hair_color: Option<String>,
     /// none | stubble | full | mustache | goatee

@@ -16,7 +16,7 @@ const OPTS = {
   face: { label: 'Gesichtstyp', list: [['european', 'europäisch'], ['latin', 'südeuropäisch / lateinamerikanisch'], ['arab', 'arabisch / nahöstlich'], ['african', 'afrikanisch'], ['asian', 'asiatisch']] },
   skin: { label: 'Hautton', list: [['1', 'sehr hell'], ['2', 'hell'], ['3', 'hell-mittel'], ['4', 'mittel'], ['5', 'oliv'], ['6', 'braun'], ['7', 'dunkel'], ['8', 'sehr dunkel']] },
   build: { label: 'Muskeln', range: [0, 1, 0.1], pct: true },
-  hair_style: { label: 'Frisur', list: [['bald', 'Glatze'], ['buzz', 'Raspelkurz'], ['short', 'Kurz'], ['medium', 'Mittellang'], ['long', 'Lang'], ['afro', 'Afro'], ['mohawk', 'Irokese']] },
+  hair_style: { label: 'Frisur', list: [['bald', 'Glatze'], ['buzz', 'Raspelkurz'], ['short', 'Kurz'], ['curly', 'Locken'], ['medium', 'Mittellang'], ['undercut', 'Undercut'], ['long', 'Lang'], ['ponytail', 'Zopf'], ['bun', 'Dutt'], ['dreads', 'Dreadlocks'], ['afro', 'Afro'], ['mohawk', 'Irokese']] },
   hair_color: { label: 'Haarfarbe', colors: [['#0d0a08', 'schwarz'], ['#24170e', 'dunkelbraun'], ['#5a3a20', 'braun'], ['#8a6238', 'hellbraun'], ['#c9a46a', 'blond'], ['#e8d8a8', 'platinblond'], ['#7a2f14', 'rot'], ['#8a8a8a', 'grau'], ['#f0f0f0', 'weiß'], ['#1d4fd8', 'blau gefärbt'], ['#d81d6a', 'pink gefärbt']] },
   beard: { label: 'Bart', list: [['none', 'kein'], ['stubble', 'Dreitagebart'], ['full', 'Vollbart'], ['mustache', 'Schnurrbart'], ['goatee', 'Kinnbart']] },
   beard_color: { label: 'Bartfarbe', colors: [['#0d0a08', 'schwarz'], ['#24170e', 'dunkelbraun'], ['#5a3a20', 'braun'], ['#c9a46a', 'blond'], ['#7a2f14', 'rot'], ['#8a8a8a', 'grau']] },

@@ -70,8 +70,8 @@ fn spawn_match(
 
     // Materialien je Team (Feldspieler + Torwart)
     struct KitMats {
-        /// Trikot/Hose/Stutzen als Textur für die GF-Figur
-        tex: Handle<Image>,
+        /// Farben/Muster für die Trikot-Textur je Spieler (mit Nummer und Name, kit.rs)
+        spec: super::kit::KitSpec,
         shirt: Handle<StandardMaterial>,
         sleeve: Handle<StandardMaterial>,
         shorts: Handle<StandardMaterial>,
@@ -102,9 +102,8 @@ fn spawn_match(
             .unwrap_or(base);
         let shorts_c = parse_color(&kit.shorts, Color::WHITE);
         let socks_c = parse_color(&kit.socks, Color::WHITE);
-        let gf = images.add(super::gf_kit_image(base, sleeve_c, shorts_c, socks_c, &pattern, other));
         KitMats {
-            tex: gf,
+            spec: super::kit::KitSpec { shirt: base, sleeves: sleeve_c, shorts: shorts_c, socks: socks_c, pattern: pattern.clone(), other },
             shirt,
             sleeve: mats.add(StandardMaterial {
                 base_color: sleeve_c,
@@ -179,7 +178,8 @@ fn spawn_match(
                 if model.ready() {
                     let squad = if p.team == 0 { &m.cfg.home } else { &m.cfg.away };
                     if let Some(def) = squad.players.get(p.def_idx) {
-                        let look = super::humans::resolve_look(def, idx, &m.cfg.weather, &k.tex);
+                        let tex = images.add(super::kit::mh_kit_image(&k.spec, Some(def.number), Some(&def.name)));
+                        let look = super::humans::resolve_look(def, idx, &m.cfg.weather, &tex);
                         super::humans::spawn_human(root, &model, look);
                     }
                 } else {
@@ -276,7 +276,11 @@ fn spawn_match(
     // Schiedsrichter und Linienrichter (GF-Figur, schwarzes Trikot)
     if model.ready() {
         let black = Color::srgb(0.06, 0.06, 0.07);
-        let ref_kit = images.add(super::gf_kit_image(black, black, black, black, "plain", black));
+        let ref_kit = images.add(super::kit::mh_kit_image(
+            &super::kit::KitSpec { shirt: black, sleeves: black, shorts: black, socks: black, pattern: "plain".into(), other: black },
+            None,
+            None,
+        ));
         if let Some(def) = m.cfg.home.players.first() {
             for k in 0..3usize {
                 let mut d = def.clone();

@@ -8,6 +8,7 @@ mod devrec;
 mod atmos;
 mod fx;
 mod humans;
+pub mod kit;
 mod players;
 mod stadium;
 

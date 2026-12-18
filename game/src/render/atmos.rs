@@ -446,15 +446,11 @@ fn streaker(
     if m.extras.iter().any(|e| !have.contains(&e.role)) && model.ready() {
         let skin_c = Color::srgb(0.93, 0.76, 0.64);
         // Flitzer: nackter Oberkörper, blaue Hose; Ordner: gelbe Weste, schwarze Hose
-        let streaker_kit = images.add(super::gf_kit_image(skin_c, skin_c, Color::srgb(0.15, 0.3, 0.75), skin_c, "plain", skin_c));
-        let steward_kit = images.add(super::gf_kit_image(
-            Color::srgb(1.0, 0.85, 0.05),
-            Color::srgb(0.08, 0.08, 0.1),
-            Color::srgb(0.08, 0.08, 0.1),
-            Color::srgb(0.08, 0.08, 0.1),
-            "plain",
-            Color::WHITE,
-        ));
+        let dark = Color::srgb(0.08, 0.08, 0.1);
+        let spec = |shirt: Color, sleeves: Color, shorts: Color, socks: Color| super::kit::KitSpec { shirt, sleeves, shorts, socks, pattern: "plain".into(), other: Color::WHITE };
+        // Flitzer: nackter Oberkörper, blaue Hose; Ordner: gelbe Weste, schwarze Hose
+        let streaker_kit = images.add(super::kit::mh_kit_image(&spec(skin_c, skin_c, Color::srgb(0.15, 0.3, 0.75), skin_c), None, None));
+        let steward_kit = images.add(super::kit::mh_kit_image(&spec(Color::srgb(1.0, 0.85, 0.05), dark, dark, dark), None, None));
         let _ = &mut mats;
         for e in &m.extras {
             let role = e.role;
@@ -467,9 +463,13 @@ fn streaker(
                 hair: [Color::srgb(0.35, 0.22, 0.12), Color::srgb(0.1, 0.08, 0.07), Color::srgb(0.6, 0.45, 0.25), Color::srgb(0.4, 0.4, 0.4)][role as usize % 4],
                 morph: [0.0; 5],
                 scale: if role == 0 { 0.94 } else { 0.97 },
-                hair_style: if role == 0 { "long01".into() } else { ["short02", "short01", "bald", "medium01"][role as usize % 4].into() },
+                hair_style: if role == 0 { "long".into() } else { ["buzz", "short", "bald", "medium"][role as usize % 4].into() },
                 boots: Color::srgb(0.1, 0.1, 0.1),
                 kit: if role == 0 { streaker_kit.clone() } else { steward_kit.clone() },
+                beard: if role == 0 { "full".into() } else { "none".into() },
+                beard_color: Color::srgb(0.25, 0.16, 0.1),
+                long_sleeves: role != 0,
+                shirtless: role == 0,
             };
             commands
                 .spawn((Transform::from_translation(w(e.pos.x, e.pos.y, 0.0)), Visibility::default(), Streaker { role }))

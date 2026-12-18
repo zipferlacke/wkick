@@ -19,6 +19,7 @@ impl Plugin for HumansPlugin {
             .init_resource::<HandHold>()
             .add_systems(Update, (prepare_model, animate_humans, preview_system))
             .add_systems(PostUpdate, card_in_hand.after(bevy::transform::TransformSystem::TransformPropagate))
+            .add_systems(PostUpdate, hair_physics.after(bevy::transform::TransformSystem::TransformPropagate))
             .add_systems(
                 PostUpdate,
                 (gf_pose, arm_pose)
@@ -140,11 +141,37 @@ pub struct HumanLook {
     pub scale: f32,
     pub hair_style: String,
     pub boots: Color,
-    /// Trikot, Hose und Stutzen in einer Textur (UV-Layout der GF-Figur)
+    /// Trikot, Hose und Stutzen in einer Textur (UV-Layout der Figur, mit Nummer/Name – kit.rs)
     pub kit: Handle<Image>,
+    /// none | stubble | full | mustache | goatee
+    pub beard: String,
+    pub beard_color: Color,
+    pub long_sleeves: bool,
+    /// ohne Trikot (Flitzer)
+    pub shirtless: bool,
+}
+
+/// Frisuren der Figur; GF-Namen aus älteren Datenpaketen werden zugeordnet
+pub fn mh_hair_style(s: &str) -> &'static str {
+    match s {
+        "bald" => "bald",
+        "buzz" | "short02" => "buzz",
+        "short" | "short01" => "short",
+        "medium" | "medium01" | "medium02" => "medium",
+        "long" | "long01" | "long02" => "long",
+        "afro" => "afro",
+        "mohawk" => "mohawk",
+        "curly" => "curly",
+        "undercut" => "undercut",
+        "ponytail" => "ponytail",
+        "bun" => "bun",
+        "dreads" => "dreads",
+        _ => "short",
+    }
 }
 
 /// Frisuren der GF-Figur; ältere Namen aus Datenpaketen werden zugeordnet
+#[allow(dead_code)]
 pub fn gf_hair_style(s: &str) -> &'static str {
     match s {
         "short01" | "short" => "short01",
@@ -170,8 +197,8 @@ pub struct FreeRunner {
     pub role: Option<u8>,
 }
 
-/// Gameplay-Football-Figur: Größe 1,92 m entspricht Maßstab 1 (defaultPlayerHeight)
-const MODEL_HEIGHT: f32 = 1.92;
+/// Figur (MakeHuman-Körper auf dem GF-Skelett, build_player_mh.py): Größe bei Maßstab 1
+const MODEL_HEIGHT: f32 = 1.751;
 const SKIN_TONES: [(f32, f32, f32); 8] = [
     (0.96, 0.82, 0.72),
     (0.93, 0.76, 0.64),
@@ -191,7 +218,7 @@ fn hash(s: &str) -> u32 {
 pub fn resolve_look(
     d: &crate::data::PlayerDef,
     idx: usize,
-    _weather: &crate::data::WeatherConfig,
+    weather: &crate::data::WeatherConfig,
     kit: &Handle<Image>,
 ) -> HumanLook {
     let l = d.look.clone().unwrap_or_default();
@@ -238,6 +265,14 @@ pub fn resolve_look(
         let pool: &[&str] = if african > 0.5 { &["buzz", "short", "afro", "bald", "buzz"] } else { &["short", "short", "medium", "buzz", "long", "mohawk", "bald", "short"] };
         pool[(r(6) * pool.len() as f32) as usize % pool.len()].into()
     });
+    let beard = l.beard.clone().unwrap_or_else(|| ["none", "none", "stubble", "stubble", "full", "goatee", "mustache", "none"][(r(7) * 8.0) as usize % 8].into());
+    let beard_color = l.beard_color.as_deref().map(|c| super::parse_color(c, Color::BLACK)).unwrap_or(hair);
+    let cold = matches!(weather.kind, crate::data::WeatherKind::Rain | crate::data::WeatherKind::Snow) || weather.temperature < 9.0;
+    let long_sleeves = match l.sleeves.as_deref() {
+        Some("long") => true,
+        Some("short") => false,
+        _ => (cold && r(13) < 0.7) || (!cold && r(13) < 0.08),
+    };
     // Größe / Gewicht → Maßstab und Körperform
     let height = l.height.or(d.height.map(|h| h as f32)).unwrap_or(176.0 + r(8) * 14.0);
     let weight = l.weight.unwrap_or(height - 106.0 + (r(9) - 0.5) * 10.0);
@@ -262,9 +297,14 @@ pub fn resolve_look(
         hair,
         morph,
         scale: height / 100.0 / MODEL_HEIGHT,
-        hair_style: gf_hair_style(&hair_style).into(),
+        // WKICK_HAIR=long: alle mit dieser Frisur (nur zum Prüfen/Aufnehmen)
+        hair_style: mh_hair_style(&std::env::var("WKICK_HAIR").unwrap_or(hair_style)).into(),
         boots,
         kit: kit.clone(),
+        beard,
+        beard_color,
+        long_sleeves,
+        shirtless: false,
     }
 }
 
@@ -296,6 +336,74 @@ pub struct HumanAnim {
     joints: Option<[Entity; 13]>,
     /// Lauf-Animationen für die GF-Lage abgeschaltet
     gf_driven: bool,
+    /// Haar-Knochen (hinten, links, rechts, oben) und ihr Federzustand (Drehvektor, Geschwindigkeit)
+    hair: Option<[Entity; 4]>,
+    head: Option<Entity>,
+    hair_th: [Vec3; 4],
+    hair_om: [Vec3; 4],
+    head_prev: Option<(Vec3, Vec3)>,
+}
+
+/// Wie stark eine Frisur nachschwingt (kurz kaum, lang/Zopf stark) – wie build_hair.py HAIR_STYLES
+pub fn hair_swing(style: &str) -> f32 {
+    match style {
+        "long" => 0.85,
+        "dreads" | "ponytail" => 0.9,
+        "medium" | "mohawk" | "undercut" => 0.35,
+        "curly" => 0.2,
+        "afro" | "bun" => 0.15,
+        "short" => 0.12,
+        _ => 0.0,
+    }
+}
+
+/// Haare schwingen wie Federn: Schwerkraft (im Kopf-Koordinatensystem), Fahrtwind beim Laufen und
+/// Trägheit beim Abbremsen/Springen lenken die Haar-Knochen aus (Sprint: nach hinten, Grätsche:
+/// zur Seite fallen, Kopfball: wippen). Stärke je Frisur (hair_swing).
+fn hair_physics(
+    time: Res<Time>,
+    mut humans: Query<(&HumanLook, &mut HumanAnim)>,
+    globals: Query<&GlobalTransform>,
+    mut tfs: Query<&mut Transform>,
+) {
+    let dt = time.delta_secs().clamp(1.0 / 240.0, 0.05);
+    for (look, mut ha) in &mut humans {
+        let (Some(hair), Some(head)) = (ha.hair, ha.head) else { continue };
+        let swing = hair_swing(&look.hair_style);
+        if swing <= 0.0 {
+            continue;
+        }
+        let Ok(g) = globals.get(head) else { continue };
+        let (_, rot, pos) = g.to_scale_rotation_translation();
+        let (vel, acc) = match ha.head_prev {
+            Some((p0, v0)) => {
+                let v = (pos - p0) / dt;
+                let v = v.clamp_length_max(12.0);
+                (v, ((v - v0) / dt).clamp_length_max(40.0))
+            }
+            None => (Vec3::ZERO, Vec3::ZERO),
+        };
+        ha.head_prev = Some((pos, vel));
+        // „Kraft“ auf die Haarspitzen (Welt): Schwerkraft, gegen die Beschleunigung, Fahrtwind
+        let f = Vec3::new(0.0, -9.81, 0.0) - acc * 0.35 - vel * 0.9;
+        let fl = rot.inverse() * f;
+        let rest = Vec3::new(0.0, -1.0, 0.0);
+        let fd = fl.normalize_or(rest);
+        let axis = rest.cross(fd);
+        let ang = rest.angle_between(fd).min(1.6) * swing;
+        let target = if axis.length() > 1e-5 { axis.normalize() * ang } else { Vec3::ZERO };
+        for k in 0..4 {
+            // oben steife Haare schwingen weniger
+            let tk = target * if k == 3 { 0.5 } else { 1.0 };
+            let a = (tk - ha.hair_th[k]) * 70.0 - ha.hair_om[k] * 9.0;
+            ha.hair_om[k] += a * dt;
+            let om = ha.hair_om[k];
+            ha.hair_th[k] += om * dt;
+            if let Ok(mut t) = tfs.get_mut(hair[k]) {
+                t.rotation = Quat::from_scaled_axis(ha.hair_th[k]);
+            }
+        }
+    }
 }
 
 /// Haltung, wenn einer nur dasteht (Unterbrechung, Standard, nach dem Tor beim Gegner):
@@ -374,11 +482,19 @@ fn on_scene_ready(
     let _ = &mut images;
     let mut arms: [Option<Entity>; 6] = [None; 6];
     let mut joints: [Option<Entity>; 13] = [None; 13];
+    let mut hair_e: [Option<Entity>; 4] = [None; 4];
+    let mut head_e: Option<Entity> = None;
     for e in children.iter_descendants(root) {
         if let Ok(n) = bone_names.get(e) {
             let n = n.as_str();
             if let Some(k) = GF_JOINT_NAMES.iter().position(|j| n == *j || n.ends_with(&format!(":{j}")) || n.ends_with(&format!("_{j}"))) {
                 joints[k] = Some(e);
+            }
+            if let Some(k) = ["HairBack", "HairLeft", "HairRight", "HairTop"].iter().position(|h| n == *h) {
+                hair_e[k] = Some(e);
+            }
+            if n == "Head" {
+                head_e = Some(e);
             }
             let k = if n.ends_with("LeftArm") { Some(0) } else if n.ends_with("RightArm") { Some(1) } else if n.ends_with("LeftForeArm") { Some(2) } else if n.ends_with("RightForeArm") { Some(3) } else if n.ends_with("LeftHand") { Some(4) } else if n.ends_with("RightHand") { Some(5) } else { None };
             if let Some(k) = k {
@@ -387,14 +503,31 @@ fn on_scene_ready(
         }
         if let Ok(n) = names.get(e) {
             let n = n.0.as_str();
-            // GF-Figur: Materialien aus dem Modell je Figur abwandeln (Textur/Normal-Map bleiben)
+            // Materialien aus dem Modell je Figur abwandeln (Normal-Maps/Hauttextur bleiben)
             let cur = cur_mats.get(e).ok().and_then(|m| mats.get(&m.0).cloned());
+            let hair_on = |n: &str| -> bool {
+                let st = look.hair_style.as_str();
+                n == format!("hair_{st}") || n == format!("hair_{st}_cards")
+            };
+            let beard_on = |n: &str| -> bool {
+                match look.beard.as_str() {
+                    "full" | "stubble" => n == "beard",
+                    "mustache" => n == "mustache",
+                    "goatee" => n == "goatee" || n == "mustache",
+                    _ => false,
+                }
+            };
             let mut vis = true;
             let new_mat = cur.map(|mut m| {
                 match n {
-                    "kit" => {
+                    "kit" | "shirt_short" | "shirt_long" | "shorts" | "socks" => {
                         m.base_color_texture = Some(look.kit.clone());
                         m.base_color = Color::WHITE;
+                        if n == "shirt_short" {
+                            vis = !look.long_sleeves && !look.shirtless;
+                        } else if n == "shirt_long" {
+                            vis = look.long_sleeves && !look.shirtless;
+                        }
                     }
                     "skin" | "skin_arm" | "skin_knee" => {
                         m.base_color = look.skin;
@@ -403,9 +536,14 @@ fn on_scene_ready(
                         let c = look.boots.to_linear();
                         m.base_color = Color::linear_rgb(c.red * 2.6 + 0.02, c.green * 2.6 + 0.02, c.blue * 2.6 + 0.02);
                     }
+                    "beard" | "mustache" | "goatee" => {
+                        // Stoppeln: zwischen Haut und Bartfarbe
+                        m.base_color = if look.beard == "stubble" { look.skin.mix(&look.beard_color, 0.55) } else { look.beard_color };
+                        vis = beard_on(n);
+                    }
                     _ if n.starts_with("hair_") => {
                         m.base_color = look.hair;
-                        vis = n == format!("hair_{}", look.hair_style);
+                        vis = hair_on(n);
                     }
                     _ => {}
                 }
@@ -413,7 +551,7 @@ fn on_scene_ready(
             });
             let mut ec = commands.entity(e);
             if let Some(m) = new_mat {
-                if n != "sole" {
+                if n != "sole" && n != "eyes" {
                     ec.insert(MeshMaterial3d(mats.add(m)));
                 }
             }
@@ -456,6 +594,10 @@ fn on_scene_ready(
     }
     if joints.iter().all(|j| j.is_some()) {
         anim.joints = Some(joints.map(|j| j.unwrap()));
+    }
+    if hair_e.iter().all(|j| j.is_some()) {
+        anim.hair = Some(hair_e.map(|j| j.unwrap()));
+        anim.head = head_e;
     }
 }
 
@@ -972,13 +1114,17 @@ fn preview_system(
     let shirt = super::parse_color(&spec.kit.shirt, Color::srgb(0.8, 0.1, 0.1));
     let sleeves = spec.kit.sleeves.as_deref().map(|c| super::parse_color(c, shirt)).unwrap_or(shirt);
     let other = super::parse_color(spec.kit.pattern_color.as_deref().unwrap_or("#ffffff"), Color::WHITE);
-    let kit = images.add(super::gf_kit_image(
-        shirt,
-        sleeves,
-        super::parse_color(&spec.kit.shorts, Color::WHITE),
-        super::parse_color(&spec.kit.socks, Color::srgb(0.8, 0.1, 0.1)),
-        spec.kit.pattern.as_deref().unwrap_or("plain"),
-        other,
+    let kit = images.add(super::kit::mh_kit_image(
+        &super::kit::KitSpec {
+            shirt,
+            sleeves,
+            shorts: super::parse_color(&spec.kit.shorts, Color::WHITE),
+            socks: super::parse_color(&spec.kit.socks, Color::srgb(0.8, 0.1, 0.1)),
+            pattern: spec.kit.pattern.clone().unwrap_or_else(|| "plain".into()),
+            other,
+        },
+        Some(spec.player.number),
+        Some(&spec.player.name),
     ));
     let weather = spec.weather.unwrap_or_default();
     let look = resolve_look(&spec.player, usize::MAX, &weather, &kit);

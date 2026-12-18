@@ -47,7 +47,15 @@ pub fn plugin(app: &mut App) {
     .add_systems(Update, (rec_input.before(super::bridge_system), fix_cam.after(super::camera_system), rec_shot.after(fix_cam)));
 }
 
-fn rec_input(mut rec: ResMut<Rec>, mut game: ResMut<Game>, mut focus: ResMut<super::CamFocus>) {
+fn rec_input(mut rec: ResMut<Rec>, mut game: ResMut<Game>, mut focus: ResMut<super::CamFocus>, mut wait: Local<u32>) {
+    // Editor-Vorschau (WKICK_PREVIEW): kein Spiel – nach dem Laden der Figur aufnehmen
+    if game.m.is_none() && crate::bridge::with(|b| b.preview.is_some()) {
+        *wait += 1;
+        if *wait > 45 {
+            rec.started = true;
+        }
+        return;
+    }
     let Some(m) = game.m.as_mut() else { return };
     // WKICK_CLOSE=4: Nahaufnahme des Ballführenden (Abstand in m) – zum Prüfen der Figuren
     if let Some(d) = std::env::var("WKICK_CLOSE").ok().and_then(|v| v.parse::<f32>().ok()) {
@@ -144,11 +152,11 @@ fn fix_cam(mut cams: Query<&mut Transform, With<Camera3d>>, game: Res<Game>, mut
     }
     let Ok(f) = std::env::var("WKICK_FIXCAM") else { return };
     let v: Vec<f32> = f.split(',').filter_map(|x| x.trim().parse().ok()).collect();
-    if v.len() != 5 {
+    if v.len() < 5 {
         return;
     }
     for mut t in &mut cams {
-        *t = Transform::from_translation(super::w(v[0], v[1], v[2])).looking_at(super::w(v[3], v[4], 2.0), Vec3::Y);
+        *t = Transform::from_translation(super::w(v[0], v[1], v[2])).looking_at(super::w(v[3], v[4], v.get(5).copied().unwrap_or(2.0)), Vec3::Y);
     }
 }
 
