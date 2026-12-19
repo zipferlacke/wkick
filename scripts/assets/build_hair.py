@@ -158,7 +158,7 @@ HAIR_STYLES = {
     'curly': dict(cap=('scalp', 0.018), n=1100, len=(0.04, 0.06), segs=4, w=0.012, grav=0.12, stiff=0.75, margin=0.018, curl=0.3, swing=0.2, tex='curly'),
     'medium': dict(cap=('scalp', 0.014), n=1200, len=(0.08, 0.12), segs=5, w=0.014, grav=0.18, stiff=0.8, margin=0.016, swing=0.35),
     'long': dict(cap=('scalp_long', 0.014), n=1300, len=(0.2, 0.3), segs=9, w=0.016, grav=0.45, stiff=0.75, margin=0.018, swing=0.85),
-    'dreads': dict(cap=('scalp_long', 0.012), n=300, len=(0.16, 0.24), segs=8, w=0.017, grav=0.5, stiff=0.75, margin=0.02, tex='dread', swing=0.9),
+    'dreads': dict(cap=('scalp_long', 0.012), n=120, len=(0.17, 0.26), segs=10, w=0.0065, grav=0.75, stiff=0.7, margin=0.018, tex='dread', swing=0.9, tube=True),
     'afro': dict(cap=('scalp', 0.045), n=0, swing=0.0),
     'mohawk': dict(cap=('scalp', 0.003), n=500, len=(0.06, 0.09), segs=4, w=0.012, grav=0.04, stiff=0.85, margin=0.01, region='mohawk', swing=0.3),
     'undercut': dict(cap=('scalp', 0.003), n=900, len=(0.08, 0.11), segs=5, w=0.013, grav=0.08, stiff=0.85, margin=0.014, region='top', swing=0.35),
@@ -214,6 +214,42 @@ def _ribbon(strands, width, nears, tex_u0, tex_w):
     return pos, nrm, uv, near, tt, bone, idx
 
 
+def _tube(strands, radius, nears, sides=6):
+    """Strähnen → echte Röhren (Dreadlocks: rund, ohne Durchsicht)"""
+    pos, nrm, uv, near, tt, bone, idx = [], [], [], [], [], [], []
+    for S, nv in zip(strands, nears):
+        base = len(pos)
+        nseg = len(S) - 1
+        bn = _bone_of(S[0])
+        r0 = radius * _hr.uniform(0.8, 1.2)
+        tw = _hr.uniform(0, 1)
+        for i, p in enumerate(S):
+            d = S[min(i + 1, nseg)] - S[max(i - 1, 0)]
+            d /= np.linalg.norm(d) + 1e-9
+            a = np.cross(d, [0.0, 0.0, 1.0] if abs(d[2]) < 0.9 else [1.0, 0.0, 0.0])
+            a /= np.linalg.norm(a)
+            c = np.cross(d, a)
+            t = i / nseg
+            r = r0 * (0.75 + 0.25 * _hm.sin(t * 9 + tw * 6)) * (1.0 - 0.35 * t ** 2)
+            if i == nseg:
+                r *= 0.5
+            for k in range(sides + 1):
+                ang = 2 * _hm.pi * k / sides
+                o = a * _hm.cos(ang) + c * _hm.sin(ang)
+                pos.append(p + o * r)
+                nrm.append(o)
+                uv.append([k / sides, t * 3 + tw])
+                near.append(nv)
+                tt.append(t)
+                bone.append(bn)
+        for i in range(nseg):
+            for k in range(sides):
+                a0 = base + i * (sides + 1) + k
+                b0 = a0 + sides + 1
+                idx += [a0, b0, a0 + 1, a0 + 1, b0, b0 + 1]
+    return pos, nrm, uv, near, tt, bone, idx
+
+
 def _part_from(name, pos, nrm, uv, near, tt, bone, idx):
     pos = np.array(pos, np.float32)
     near = np.array(near)
@@ -247,6 +283,8 @@ for _st, _cfg in HAIR_STYLES.items():
         _where = lambda p: p[1] > _HC[1] + _HR[1] * 0.35
     elif _reg == 'scalp_long':
         _mask = M['scalp_long'] & (V[:, 1] > eyeY - 0.06)
+        if _cfg.get('tube'):  # Dreads: nicht aus der Stirn ins Gesicht
+            _where = lambda p: p[2] < _HC[2] + _HR[2] * 0.1
     R_, N_, NV_ = _roots(_mask, _cfg['n'], _where)
     _f = _flow(_st)
     strands, nears = [], []
@@ -277,10 +315,14 @@ for _st, _cfg in HAIR_STYLES.items():
             pts_ = [cen + r_ * (a_ * _hm.cos(s) + t_ * _hm.sin(s)) for s in np.linspace(0, 2.2, 6)]
             strands.append(np.array(pts_))
             nears.append(nv0)
+    if _cfg.get('tube'):  # keine Dreads vor dem Gesicht
+        keep_ = [k_ for k_, S in enumerate(strands) if not np.any((S[:, 2] > _HC[2] + _HR[2] * 0.35) & (S[:, 1] < _HC[1] + _HR[1] * 0.6))]
+        strands = [strands[k_] for k_ in keep_]
+        nears = [nears[k_] for k_ in keep_]
     tex = _cfg.get('tex', 'straight')
     u0 = {'straight': 0.0, 'curly': 0.5, 'dread': 0.75}[tex]
     tw = 0.0625 if tex != 'dread' else 0.0625
-    _r = _ribbon(strands, _cfg['w'], nears, u0, tw)
+    _r = _tube(strands, _cfg['w'], nears) if _cfg.get('tube') else _ribbon(strands, _cfg['w'], nears, u0, tw)
     HAIR_PARTS.append(_part_from('hair_' + _st + '_cards', *_r))
     print(f"  {_st:9s}: {len(strands):5d} Strähnen, {len(_r[0]):6d} Ecken")
 
@@ -335,3 +377,11 @@ TEX['hair_cap'] = _png(np.stack([_cap] * 3, axis=-1))
 _sa = (_hr.random((1024, 1024)) < 0.2).astype(float)
 TEX['stubble'] = _png(np.stack([np.full((1024, 1024), 255 * 0.9)] * 3 + [_sa * 255], axis=-1))
 print(f'  Haar-Texturen fertig')
+
+
+# Dreadlock-Oberfläche: verfilzte, gedrehte Wülste (grau – das Spiel färbt)
+_dy, _dx = np.mgrid[0:512, 0:128] / np.array([512.0, 128.0])[:, None, None]
+_dv = 0.5 + 0.5 * np.sin((_dy * 14 + _dx) * 2 * _hm.pi)
+_dn = _noise(512, 24, 31, 3)[:, :128]
+_dread = np.clip(150 + 70 * (_dv * 0.6 + _dn * 0.7 - 0.6), 0, 255)
+TEX['dread_tex'] = _png(np.stack([_dread] * 3, axis=-1))

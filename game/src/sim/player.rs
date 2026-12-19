@@ -183,6 +183,9 @@ pub struct Player {
     pub is_gk: bool,
     pub left_foot: bool,
     pub height: f32,
+    /// Gewicht (kg) und Wucht 0..1 – siehe data::Physique
+    pub weight: f32,
+    pub bulk: f32,
     pub sk: Skills,
     pub base_sk: Skills,
 
@@ -255,7 +258,10 @@ pub struct Player {
 impl Player {
     pub fn new(team: u8, def_idx: usize, d: &PlayerDef) -> Self {
         let sk = Skills::from_attr(&d.resolved_attr());
+        let ph = d.physique();
         Player {
+            weight: ph.weight,
+            bulk: ph.bulk,
             team,
             def_idx,
             name: d.name.clone(),
@@ -267,7 +273,7 @@ impl Player {
                 .as_deref()
                 .map(|f| f.starts_with('L') || f.starts_with('l'))
                 .unwrap_or(false),
-            height: d.height.map(|h| h as f32 / 100.0).unwrap_or(1.82),
+            height: ph.height / 100.0,
             base_sk: sk.clone(),
             sk,
             pos: Vec2::ZERO,
@@ -544,8 +550,9 @@ pub fn resolve_collisions(players: &mut [Player]) -> Vec<(usize, usize, f32)> {
             if dist < min && dist > 1e-4 {
                 let nrm = d / dist;
                 let overlap = min - dist;
-                let si = players[i].sk.strength + 0.3 + players[i].vel.length() * 0.05;
-                let sj = players[j].sk.strength + 0.3 + players[j].vel.length() * 0.05;
+                // wer kräftiger/schwerer ist (und schneller), schiebt den anderen weg
+                let si = players[i].sk.strength * 0.7 + players[i].bulk * 0.6 + 0.3 + players[i].vel.length() * 0.05;
+                let sj = players[j].sk.strength * 0.7 + players[j].bulk * 0.6 + 0.3 + players[j].vel.length() * 0.05;
                 let wi = sj / (si + sj);
                 let wj = si / (si + sj);
                 players[i].pos -= nrm * overlap * wi;

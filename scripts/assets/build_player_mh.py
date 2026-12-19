@@ -35,10 +35,87 @@ __file__ = os.path.join(HERE, 'build_player_mh.py')
 import numpy as np  # noqa: E402
 
 TEX = {}  # Name → PNG-Bytes (Hautdetails, Stoff, Haare …), von build_textures.py / build_hair.py gefüllt
+
+
+def smooth_neckline(p):
+    """Halsausschnitt: der Rand folgt den Vierecken der Figur (Treppe) → Höhe rundherum glätten"""
+    I = p['idx'].reshape(-1, 3)
+    pk = np.round(p['pos'] * 2000).astype(np.int64)
+    _, gid = np.unique(pk, axis=0, return_inverse=True)
+    gid = gid.reshape(-1)
+    E = {}
+    for t in I:
+        for a, b_ in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
+            k = (min(gid[a], gid[b_]), max(gid[a], gid[b_]))
+            E[k] = E.get(k, 0) + 1
+    bnd = {g for k, c in E.items() if c == 1 for g in k}
+    pos = p['pos'].astype(np.float64)
+    ys = pos[:, 1]
+    top = ys.max()
+    sel = np.array([gid[i] in bnd and ys[i] > top - 0.09 and abs(pos[i, 0]) < 0.11 for i in range(len(pos))])
+    if sel.sum() < 8:
+        return p
+    c = pos[sel].mean(axis=0)
+    ang = np.arctan2(pos[sel, 0] - c[0], pos[sel, 2] - c[2])
+    order = np.argsort(ang)
+    y = pos[sel, 1][order]
+    n = len(y)
+    k = max(3, n // 10)
+    ys2 = np.array([np.mean(np.take(y, range(i - k, i + k + 1), mode='wrap')) for i in range(n)])
+    newy = np.empty(n)
+    newy[order] = ys2
+    pos[np.where(sel)[0], 1] = newy
+    return dict(p, pos=pos.astype(np.float32))
+
+
+def smooth_border(p, iters=12):
+    """Rand einer Fläche (Haaransatz der Kappe) entlang der Randlinie glätten – keine Treppenstufen"""
+    I = p['idx'].reshape(-1, 3)
+    pk = np.round(p['pos'] * 2000).astype(np.int64)
+    _, gid = np.unique(pk, axis=0, return_inverse=True)
+    gid = gid.reshape(-1)
+    E = {}
+    for t in I:
+        for a, b_ in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
+            k = (min(gid[a], gid[b_]), max(gid[a], gid[b_]))
+            E[k] = E.get(k, 0) + 1
+    nb = {}
+    for (a, b_), c in E.items():
+        if c == 1:
+            nb.setdefault(a, []).append(b_)
+            nb.setdefault(b_, []).append(a)
+    G = gid.max() + 1
+    gp = np.zeros((G, 3))
+    gp[gid] = p['pos']
+    for _ in range(iters):
+        ng = gp.copy()
+        for g_, ns in nb.items():
+            if len(ns) == 2:
+                ng[g_] = 0.5 * gp[g_] + 0.25 * (gp[ns[0]] + gp[ns[1]])
+        gp = ng
+    return dict(p, pos=gp[gid].astype(np.float32))
+
+
+parts = [smooth_neckline(p) if p['name'].startswith('shirt_') else p for p in parts]
+
+
+def lower_socks(p, drop=0.055):
+    """Stutzen bis in den Schuh verlängern (unterer Rand tiefer, etwas enger)"""
+    pos = p['pos'].astype(np.float64)
+    y0 = pos[:, 1].min()
+    t = np.clip(1 - (pos[:, 1] - y0) / 0.06, 0, 1)
+    pos[:, 1] -= drop * t
+    return dict(p, pos=pos.astype(np.float32))
+
+
+parts = [lower_socks(p) if p['name'] == 'socks' else p for p in parts]
 exec(open(os.path.join(HERE, 'build_textures.py')).read())
 exec(open(os.path.join(HERE, 'build_hair.py')).read())
+exec(open(os.path.join(HERE, 'build_mh_proxies.py')).read())
+PROXY_PARTS = [smooth_border(p) if p['name'] == 'boots' else p for p in PROXY_PARTS]
 # alte Frisur-Helme aus build_players.py durch die neuen Frisuren ersetzen
-parts = [p for p in parts if not p['name'].startswith('hair_')] + HAIR_PARTS
+parts = [p for p in parts if not p['name'].startswith('hair_') and not (p['name'] == 'eyes' and any(q['name'] == 'eyes_mh' for q in PROXY_PARTS))
+         and not (p['name'] in ('boots', 'sole') and any(q['name'] == 'boots' for q in PROXY_PARTS))] + [smooth_border(p) if p['name'] in ('hair_buzz', 'hair_dreads') else p for p in HAIR_PARTS if p['name'].startswith(('hair_dreads', 'hair_buzz')) or not PROXY_PARTS] + [dict(smooth_border(p), name='hair_mhmohawk') for p in HAIR_PARTS if p['name'] == 'hair_buzz' and PROXY_PARTS] + PROXY_PARTS
 
 
 def rot_between_v(a, b_):
@@ -178,8 +255,8 @@ def pose_part(p):
                joints=gj.astype(np.uint16), weights=gw.astype(np.float32))
     if 'hair_t' in p and p['name'].endswith('_cards'):
         # Strähnen: Wurzel am Kopf, zur Spitze hin am Haar-Knochen (schwingt im Spiel nach)
-        st = HAIR_STYLES[p['name'][5:-6]]
-        wt = np.clip(p['hair_t'] ** 1.2 * (0.35 + 0.65 * st['swing']), 0, 1)
+        sw = p['swing'] if 'swing' in p else HAIR_STYLES[p['name'][5:-6]]['swing']
+        wt = np.clip(p['hair_t'] ** 1.2 * (0.35 + 0.65 * sw), 0, 1)
         jj = np.zeros((len(vi), 4), np.uint16)
         ww = np.zeros((len(vi), 4), np.float32)
         jj[:, 0] = JN['Head']
@@ -225,7 +302,15 @@ def add_image(raw):
     return len(textures) - 1
 
 
-TI = {k: add_image(v) for k, v in TEX.items()}
+if PROXY_PARTS:  # mit den MakeHuman-Texturen nicht mehr gebraucht
+    for _k in ('skin_albedo', 'hair_strands'):
+        TEX.pop(_k, None)
+_img_of = {}
+TI = {}
+for k, v in TEX.items():  # gleiche Bilder nur einmal speichern
+    if v not in _img_of:
+        _img_of[v] = add_image(v)
+    TI[k] = _img_of[v]
 
 
 def mat(name, color, rough, tex=None, normal=None, double=False, extra=None):
@@ -257,6 +342,20 @@ for _st in HAIR_STYLES:
     MATS['hair_' + _st] = mat('hair_' + _st, [1, 1, 1], 0.75, 'hair_cap')
     MATS['hair_' + _st + '_cards'] = mat('hair_' + _st + '_cards', [1, 1, 1], 0.6, 'hair_strands', double=True,
                                          extra={'alphaMode': 'MASK', 'alphaCutoff': 0.35})
+MATS['hair_dreads_cards'] = mat('hair_dreads_cards', [1, 1, 1], 0.7, 'dread_tex')
+MATS['hair_mhmohawk'] = mat('hair_mhmohawk', [1, 1, 1], 0.75, 'hair_cap')
+for p in mh_parts:
+    if p['name'] == 'boots' and 'tex' in p:
+        MATS['boots'] = mat('boots', [1, 1, 1], 0.45, p['tex'])
+        continue
+    if p['name'] == 'eyes_mh':
+        MATS['eyes_mh'] = mat('eyes_mh', [1, 1, 1], 0.06, p['tex'])
+        continue
+    if 'tex' in p:  # MakeHuman-Zubehör mit eigener Textur (Durchsicht)
+        MATS[p['name']] = mat(p['name'], [1, 1, 1], 0.55 if p['name'] != 'eyelashes' else 0.8, p['tex'], double=True,
+                              extra={'alphaMode': 'MASK', 'alphaCutoff': 0.45 if p['name'].startswith('hair') else 0.35})
+if 'skin_light' in TEX:
+    MATS['skin'] = mat('skin', [1, 1, 1], 0.55, 'skin_light', 'skin_normal')
 materials, MI = [], {}
 for p in mh_parts:
     n = p['name']
@@ -266,6 +365,11 @@ for p in mh_parts:
     MI[n] = len(materials)
     materials.append(m)
 
+# Hautvarianten als eigene (nicht benutzte) Materialien – das Spiel holt sie über den Namen
+for _k in ('skin_light', 'skin_medium', 'skin_dark'):
+    if _k in TEX:
+        MI[_k] = len(materials)
+        materials.append(mat(_k, [1, 1, 1], 0.55, _k, 'skin_normal'))
 nodes = [{'name': 'player', 'children': [1]}, {'name': 'armature', 'children': [2]}]
 NJ = len(J_NAMES)
 for j_ in range(NJ):
@@ -305,7 +409,7 @@ for p in mh_parts:
         attrs['COLOR_0'] = g.add(p['color'], 34962)
     prim = {'attributes': attrs, 'indices': g.add(p['idx'], 34963), 'material': MI[p['name']]}
     mesh = {'name': p['name'], 'primitives': [prim]}
-    if not p['name'].endswith('_cards'):  # Strähnen: ohne Körperformen (Abstand zum Kopf reicht)
+    if not p['name'].endswith('_cards') or 'tex' in p:  # Strähnen: ohne Körperformen (Abstand zum Kopf reicht)
         prim['targets'] = [{'POSITION': g.add(p['morph'][k], 34962, minmax=True)} for k in MORPHS]
         mesh['weights'] = [0.0] * len(MORPHS)
         mesh['extras'] = {'targetNames': MORPHS}

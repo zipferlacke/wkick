@@ -155,6 +155,9 @@ impl Match {
         let des = self.designated();
         let b10 = self.bp(10).get_2d();
         let bal = |m: &Match, p: usize| m.gstat(p, |s| s.balance);
+        // Körperbau: wer schwerer/wuchtiger ist, setzt sich im Körperkontakt eher durch und fällt seltener
+        let bulk = |m: &Match, p: usize| m.players.get(p).map(|q| q.bulk).unwrap_or(0.4);
+        let dbulk = bulk(self, p1) - bulk(self, p2);
         if distance < br * 2.0 || distance < (br + sr) * 2.0 {
             bounce_vec = (p1p - p2p).normalized_or(v3(0.0, -1.0, 0.0));
             let f1 = self.gdir(p1).rotated2d(self.rel_body_angle(p1) * 0.7);
@@ -197,6 +200,7 @@ impl Match {
                 }
                 bias += ball_duel(self);
                 bias += bal(self, p1) - bal(self, p2);
+                bias += dbulk * 0.35;
                 bias = bias.clamp(-1.0, 1.0) * 0.5;
                 let b01 = bias * 0.5 + 0.5;
                 let mut o1 = (p1p - p2p).normalized0() * (br - distance * 0.5) * (1.0 - b01) * 2.0;
@@ -229,6 +233,7 @@ impl Match {
                 }
                 sb += ball_duel(self);
                 sb += bal(self, p1) - bal(self, p2);
+                sb += dbulk * 0.35;
                 sb = sb.clamp(-1.0, 1.0) * 0.9;
                 let mut sf = (1.0 - shell / (sr * 2.0)).clamp(0.0, 1.0);
                 sf = sf.powf(sexp) * sff;
@@ -250,6 +255,9 @@ impl Match {
                 let bw = 3.0;
                 s1 += (1.0 - bal(self, p1)) * bw;
                 s2 += (1.0 - bal(self, p2)) * bw;
+                // leichter Spieler gegen schweren: kommt eher zu Fall
+                s1 += (-dbulk).max(0.0) * 1.2;
+                s2 += dbulk.max(0.0) * 1.2;
                 s1 += (self.decaying_offset(p1) * 10.0).clamp(0.0, 1.0);
                 s2 += (self.decaying_offset(p2) * 10.0).clamp(0.0, 1.0);
                 let pw = 6.0;

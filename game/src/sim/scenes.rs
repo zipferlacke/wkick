@@ -106,6 +106,10 @@ pub const SCENES: &[(&str, &str)] = &[
 /// Szene einrichten (nach Match::new). Gibt false zurück, wenn es die Szene nicht gibt.
 pub fn setup(m: &mut Match, scene: &str) -> bool {
     let dir = m.teams[0].dir;
+    // Vorführszenen: alle gleich gebaut, damit der Ablauf nicht vom (zufälligen) Körperbau abhängt
+    for p in m.players.iter_mut() {
+        p.bulk = 0.4;
+    }
     match scene {
         "throwin" => {
             m.gf_play_now();

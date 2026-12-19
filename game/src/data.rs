@@ -218,7 +218,49 @@ pub struct Look {
     pub boots: Option<String>,
 }
 
+/// Körperbau eines Spielers – gilt für Aussehen *und* Spiel (Zweikampf, Rempler, Fouls)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Physique {
+    /// Größe in cm, Gewicht in kg
+    pub height: f32,
+    pub weight: f32,
+    /// Muskeln 0..1 (sichtbar am Oberkörper, Armen, Beinen)
+    pub muscle: f32,
+    /// Masse/Wucht 0..1 (aus Gewicht und Größe): schwer = steht stabiler, wiegt im Zweikampf mehr,
+    /// ist aber etwas träger und foult beim Hineingrätschen härter
+    pub bulk: f32,
+}
+
 impl PlayerDef {
+    /// Körperbau: Werte aus `look` (height/weight/build) bzw. `height` gehen vor, sonst aus Kraft,
+    /// Position und Name (immer gleich für denselben Spieler)
+    pub fn physique(&self) -> Physique {
+        let l = self.look.clone().unwrap_or_default();
+        let mut h: u32 = 2166136261;
+        for b in self.name.bytes() {
+            h = (h ^ b as u32).wrapping_mul(16777619);
+        }
+        let r = |k: u32| (h.rotate_left(k * 7).wrapping_mul(2654435761) >> 8) as f32 / 16777216.0;
+        let a = self.resolved_attr();
+        let s = a.strength as f32 / 99.0;
+        let quick = (a.agility as f32 + a.accel as f32) / 198.0;
+        let pos_h = match self.pos.as_str() {
+            "TW" => 8.0,
+            "IV" => 6.0,
+            "ST" | "MS" => 3.0,
+            "LA" | "RA" | "LM" | "RM" | "ZOM" => -3.0,
+            _ => 0.0,
+        };
+        let height = l.height.or(self.height.map(|v| v as f32)).unwrap_or(173.0 + pos_h + r(1) * 13.0 + (s - quick) * 6.0);
+        // Gewicht: kräftige Spieler schwerer, wendige leichter (BMI etwa 20,5 … 26)
+        let bmi = (20.8 + s * 3.6 - quick * 1.2 + (r(2) - 0.5) * 1.6).clamp(19.5, 27.0);
+        let weight = l.weight.unwrap_or(bmi * (height / 100.0).powi(2));
+        let bmi = weight / (height / 100.0).powi(2);
+        let muscle = l.build.unwrap_or((0.1 + s * 0.85 + (r(3) - 0.5) * 0.15).clamp(0.0, 1.0));
+        let bulk = (((weight - 66.0) / 26.0) * 0.6 + ((bmi - 21.0) / 5.0) * 0.4).clamp(0.0, 1.0);
+        Physique { height, weight, muscle, bulk }
+    }
+
     pub fn resolved_attr(&self) -> Attr {
         let base = Attr::from_ovr(self.ovr.unwrap_or(60), &self.pos);
         let Some(serde_json::Value::Object(over)) = &self.attr else {

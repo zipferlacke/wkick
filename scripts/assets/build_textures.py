@@ -41,7 +41,7 @@ def _noise(n, scale, seed, octaves=4):
     return out / tot
 
 
-def _raster(faces, attrs):
+def _raster(faces, attrs, nearest=()):
     """Dreiecke im UV-Raum rastern. attrs: Liste von Vertex-Arrays (NV×k). → (Maske, [Bilder])"""
     mask = np.zeros((TS, TS), bool)
     outs = [np.zeros((TS, TS, a.shape[1])) for a in attrs]
@@ -69,8 +69,11 @@ def _raster(faces, attrs):
             yy, xx = yy + y0, xx + x0
             mask[yy, xx] = True
             L = np.stack([l1[ins], l2[ins], l3[ins]], axis=1)
-            for o, arr in zip(outs, attrs):
-                o[yy, xx] = L @ arr[[k[0] for k in t]]
+            near = np.argmax(L, axis=1)
+            for ai, (o, arr) in enumerate(zip(outs, attrs)):
+                va = arr[[k[0] for k in t]]
+                # Zonen nicht mischen (sonst entstehen am Übergang Zwischenwerte = falsche Zone)
+                o[yy, xx] = va[near] if ai in nearest else L @ va
     return mask, outs
 
 
@@ -110,7 +113,7 @@ _reg = np.zeros((NV, 1))
 for _i, (_k, _v) in enumerate((('torso', 1), ('sleeve_l', 3), ('hips', 5), ('thigh', 5), ('socks', 6), ('boots', 7))):
     _reg[M[_k], 0] = np.where(_reg[M[_k], 0] == 0, _v, _reg[M[_k], 0])
 _short = M['sleeve_s'].astype(float)[:, None]
-_mask, (_P, _N, _R, _S) = _raster(_fi, [V, _vn, _reg, _short])
+_mask, (_P, _N, _R, _S) = _raster(_fi, [V, _vn, _reg, _short], nearest=(2, 3))
 X, Y, Z = _P[..., 0], _P[..., 1], _P[..., 2]
 
 # ---------------------------------------------------------------- Haut: Farbe
@@ -160,7 +163,7 @@ alb = _dilate(alb * 255, _mask)
 TEX['skin_albedo'] = _png(alb)
 
 # ---------------------------------------------------------------- Haut: Normalen
-_h = (0.12 + 0.4 * _head) * _pore + 0.06 * _mid
+_h = 0.03 * _pore + 0.02 * _mid
 # Stirnfalten (fein), Lippenrillen
 _fore = _head & _front & (Y > eyeY + 0.03) & (Y < eyeY + 0.07)
 _h += 0.25 * _fore * np.sin((Y - eyeY) * 900) * 0.5
@@ -177,7 +180,7 @@ _arm_y = HEAD[b('LeftArm'), 1]
 #_fold += np.exp(-((Y - (_arm_y - 0.08)) ** 2) / 0.003) * (_ax > 0.12) * np.sin(Z * 180 + Y * 60)
 #_fold += np.exp(-((Y - (HEAD[b('Hips'), 1] + 0.12)) ** 2) / 0.002) * np.sin(_ax * 140 + Z * 90) * 0.7
 _fold += _noise(TS, 8, 12, 2) * 0.8
-_cloth_h = 0.5 * _knit + 0.3 * _fold * _mask
+_cloth_h = 0.5 * _knit + 0.3 * _fold
 TEX['cloth_normal'] = _png(_dilate(_height_to_normal(_cloth_h, 1.2), _mask))
 _rib = 0.5 + 0.5 * np.sin(np.arctan2(X - np.sign(X) * 0.15, Z) * 40)
 TEX['sock_normal'] = _png(_dilate(_height_to_normal(_rib * _mask + 0.2 * _knit, 1.5), _mask))
@@ -213,7 +216,11 @@ _zone[_t & (_hgt > 0.93) & (np.abs(_ang) < 1.2)] = 2
 _g = ((_ang / (2 * _m.pi) + 0.5) * 255) % 256
 _kit = np.stack([_zone * 30, _g, np.clip(_hgt, 0, 1) * 255], axis=-1)
 _kit = _kit * _mask[..., None]
-_kit = _dilate(_kit, _mask & (_zone > 0), 10)  # Inselränder: Werte der Nachbarn (keine Nähte)
+# Inselränder: Wert des nächsten Bildpunkts übernehmen (nicht mitteln – gemittelte Zonen wären falsche Zonen)
+from scipy.ndimage import distance_transform_edt as _edt
+_km = _mask & (_zone > 0)
+_dist, (_iy, _ix) = _edt(~_km, return_indices=True)
+_kit = np.where((_dist <= 10)[..., None], _kit[_iy, _ix], 0)
 _ks = 512
 _kim = _Image.fromarray(_kit.astype(np.uint8)).resize((_ks, _ks), _Image.NEAREST)
 _kp = os.path.join(ROOT, 'game', 'data', 'players', 'kitmap.png')

@@ -91,8 +91,8 @@ morphs = {
     'african': body('african') - V0,
     'asian': body('asian') - V0,
     'muscle': body(muscle=1.0) - V0,
-    'slim': body(weight=-0.6) - V0,
-    'heavy': body(weight=0.6) - V0,
+    'slim': body(weight=-1.0) - V0,
+    'heavy': body(weight=1.0) - V0,
 }
 
 # Y-up, Front +Z, Füße auf 0, Meter
@@ -466,9 +466,24 @@ for nm, slv in (('shirt_short', 'sleeve_s'), ('shirt_long', 'sleeve_l')):
     mask = M['torso'] | M[slv]
     P = hang_torso(M['torso'], 0.016)
     P = tube(P, M[slv], list(ARMS) + list(FORE), 0.012, 0.0, median=True)
-    P = smooth_disp(P, mask)
-    parts.append(build_part(nm, faces_of(mask), P, 0.002))
-    # Trikot fällt über den Hosenbund: Rumpf-Unterkante etwas tiefer → über die Hüfte
+    P = smooth_disp(P, mask, 30)  # Übergang Rumpf → Ärmel ohne Knick
+    # nirgends zu dicht an der Haut (sonst sticht sie am Übergang Rumpf/Ärmel durch)
+    _d = ((P - V) * NRM).sum(axis=1)
+    _m = mask & (_d < 0.008)
+    P[_m] += NRM[_m] * (0.008 - _d[_m])[:, None]
+    _sp = build_part(nm, faces_of(mask), P, 0.002)
+    # Trikot fällt über den Hosenbund: Rumpf-Unterkante tiefer und etwas weiter → kein Spalt zur Hose
+    _tor = np.array([dom[i] in (b('Hips'), b('Spine'), b('Spine1'), b('Spine2')) for i in _sp['vi']])
+    _y = _sp['pos'][:, 1]
+    _y0 = _y[_tor].min()
+    _t = np.clip(1 - (_y - _y0) / 0.10, 0, 1) * _tor
+    _c = V[np.where(M['torso'])[0]].mean(axis=0)
+    _rad = _sp['pos'][:, [0, 2]] - _c[[0, 2]]
+    _rad /= np.linalg.norm(_rad, axis=1, keepdims=True) + 1e-9
+    _sp['pos'][:, 1] -= (0.06 * _t).astype(np.float32)
+    _sp['pos'][:, 0] += (_rad[:, 0] * 0.012 * _t).astype(np.float32)
+    _sp['pos'][:, 2] += (_rad[:, 1] * 0.012 * _t).astype(np.float32)
+    parts.append(_sp)
 # Hose: weit, Beine als Röhren
 mask = M['hips'] | M['thigh']
 P = V + NRM * 0.016

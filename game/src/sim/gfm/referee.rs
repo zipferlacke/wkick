@@ -286,6 +286,8 @@ impl Match {
                 }
                 let behind = (self.gpos(tripee) - self.gpos(tripper)).normalized0().dot(&self.gdir(tripee)) * 0.5 + 0.5;
                 severity += behind;
+                // Wucht: ein schwerer Grätscher gegen einen leichten Spieler trifft härter (eher Karte)
+                severity += (self.players[tripper].bulk - self.players[tripee].bulk) * 0.25;
                 if severity > 1.0 {
                     let fpos = self.gpos(tripee);
                     let f = &mut self.gfm.referee.foul;

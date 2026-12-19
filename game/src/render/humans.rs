@@ -152,7 +152,10 @@ pub struct HumanLook {
 }
 
 /// Frisuren der Figur; GF-Namen aus älteren Datenpaketen werden zugeordnet
-pub fn mh_hair_style(s: &str) -> &'static str {
+pub fn mh_hair_style(s: &str) -> &str {
+    if s.starts_with("mh") {
+        return s; // MakeHuman-Frisur direkt (zum Ausprobieren: WKICK_HAIR=mhshort02)
+    }
     match s {
         "bald" => "bald",
         "buzz" | "short02" => "buzz",
@@ -166,7 +169,26 @@ pub fn mh_hair_style(s: &str) -> &'static str {
         "ponytail" => "ponytail",
         "bun" => "bun",
         "dreads" => "dreads",
+        "bob" => "bob",
         _ => "short",
+    }
+}
+
+/// Welches Haar-Modell (Mesh-Name ohne „hair_“) zu einer Frisur gehört – fast alle sind
+/// MakeHuman-Frisuren (CC0), einige daraus umgeformt (geschoren, Irokese, großer Afro)
+pub fn hair_mesh(style: &str) -> &str {
+    match style {
+                "short" => "mhshort02",
+        "medium" => "mhshort03",
+        "undercut" => "mhshort04",
+        "curly" => "mhafro01",
+        "afro" => "mhafrobig",
+        "mohawk" => "mhmohawk",
+        "long" => "mhlong01",
+        "ponytail" => "mhponytail01",
+        "bun" => "mhbraid01",
+        "bob" => "mhbob02",
+        s => s, // dreads (eigene Strähnen) oder direkt ein Modellname (WKICK_HAIR=mhshort01)
     }
 }
 
@@ -274,13 +296,15 @@ pub fn resolve_look(
         _ => (cold && r(13) < 0.7) || (!cold && r(13) < 0.08),
     };
     // Größe / Gewicht → Maßstab und Körperform
-    let height = l.height.or(d.height.map(|h| h as f32)).unwrap_or(176.0 + r(8) * 14.0);
-    let weight = l.weight.unwrap_or(height - 106.0 + (r(9) - 0.5) * 10.0);
-    let bmi = weight / (height / 100.0).powi(2);
-    let build = l.build.unwrap_or(0.25 + r(10) * 0.4);
-    let slim = ((21.5 - bmi) / 3.0).clamp(0.0, 0.8);
-    let heavy = ((bmi - 24.5) / 4.0).clamp(0.0, 0.6);
-    let morph = [african, asian, build.clamp(0.0, 1.0), slim, heavy];
+    let ph = d.physique();
+    let height = ph.height;
+    let bmi = ph.weight / (height / 100.0).powi(2);
+    // dünn ↔ kräftig/massig deutlich sichtbar (Brust, Schultern, Arme, Oberschenkel)
+    // Modell ist „sportlich“ (Muskeln 0,35): darunter wird die Muskel-Form abgezogen
+    let muscle = (ph.muscle - 0.35) / 0.65;
+    let slim = ((22.5 - bmi) / 2.5).clamp(0.0, 0.9) * (1.0 - ph.muscle * 0.5);
+    let heavy = ((bmi - 24.0) / 4.0).clamp(0.0, 0.7);
+    let morph = [african, asian, muscle, slim, heavy];
     let boots = match l.boots.as_deref() {
         Some(c) => super::parse_color(c, Color::BLACK),
         None => match (r(14) * 8.0) as u32 {
@@ -349,7 +373,9 @@ pub fn hair_swing(style: &str) -> f32 {
     match style {
         "long" => 0.85,
         "dreads" | "ponytail" => 0.9,
-        "medium" | "mohawk" | "undercut" => 0.35,
+        "medium" | "undercut" => 0.25,
+        "bob" => 0.4,
+        "mohawk" => 0.3,
         "curly" => 0.2,
         "afro" | "bun" => 0.15,
         "short" => 0.12,
@@ -473,6 +499,7 @@ fn on_scene_ready(
     bone_names: Query<&Name>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    gltfs: Res<Assets<Gltf>>,
     cur_mats: Query<&MeshMaterial3d<StandardMaterial>>,
     free_roots: Query<(), With<FreeRunner>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -506,7 +533,7 @@ fn on_scene_ready(
             // Materialien aus dem Modell je Figur abwandeln (Normal-Maps/Hauttextur bleiben)
             let cur = cur_mats.get(e).ok().and_then(|m| mats.get(&m.0).cloned());
             let hair_on = |n: &str| -> bool {
-                let st = look.hair_style.as_str();
+                let st = hair_mesh(look.hair_style.as_str());
                 n == format!("hair_{st}") || n == format!("hair_{st}_cards")
             };
             let beard_on = |n: &str| -> bool {
@@ -516,6 +543,25 @@ fn on_scene_ready(
                     "goatee" => n == "goatee" || n == "mustache",
                     _ => false,
                 }
+            };
+            // Hauttextur (MakeHuman, Foto): hell / mittel / dunkel nach Hautton, Rest über die Farbe
+            let skin_tex = {
+                let l = look.skin.to_linear();
+                let lum = 0.3 * l.red + 0.59 * l.green + 0.11 * l.blue;
+                let (key, avg) = if lum < 0.11 {
+                    ("skin_dark", [0.1022, 0.0409, 0.0222])
+                } else if look.morph[1] > 0.5 || lum < 0.3 {
+                    ("skin_medium", [0.6308, 0.3864, 0.2623])
+                } else {
+                    ("skin_light", [0.7758, 0.4287, 0.2705])
+                };
+                let tex = gltfs
+                    .get(&model.gltf)
+                    .and_then(|g| g.named_materials.get(key))
+                    .and_then(|h| mats.get(h))
+                    .and_then(|m| m.base_color_texture.clone());
+                let f = |c: f32, a: f32| (c / a).clamp(0.35, 2.2);
+                tex.map(|t| (t, Color::linear_rgb(f(l.red, avg[0]), f(l.green, avg[1]), f(l.blue, avg[2]))))
             };
             let mut vis = true;
             let new_mat = cur.map(|mut m| {
@@ -530,11 +576,29 @@ fn on_scene_ready(
                         }
                     }
                     "skin" | "skin_arm" | "skin_knee" => {
-                        m.base_color = look.skin;
+                        if let Some((t, c)) = &skin_tex {
+                            m.base_color_texture = Some(t.clone());
+                            m.base_color = *c;
+                            // Haut: matter Glanz statt Plastik, Ohren/Nase lassen etwas Licht durch
+                            m.perceptual_roughness = 0.5;
+                            m.reflectance = 0.35;
+                            m.diffuse_transmission = 0.12;
+                            m.thickness = 0.02;
+                        } else {
+                            m.base_color = look.skin;
+                        }
+                    }
+                    "eyebrows" => {
+                        let base = if look.hair_style == "bald" { look.beard_color } else { look.hair };
+                        m.base_color = base.mix(&Color::BLACK, 0.25);
+                    }
+                    "eyelashes" => {
+                        m.base_color = Color::srgb(0.08, 0.06, 0.05);
                     }
                     "boots" => {
+                        // Schuh-Textur ist weiß (Leder, Streifen, Sohle) → in der Schuhfarbe einfärben
                         let c = look.boots.to_linear();
-                        m.base_color = Color::linear_rgb(c.red * 2.6 + 0.02, c.green * 2.6 + 0.02, c.blue * 2.6 + 0.02);
+                        m.base_color = Color::linear_rgb(c.red * 0.95 + 0.03, c.green * 0.95 + 0.03, c.blue * 0.95 + 0.03);
                     }
                     "beard" | "mustache" | "goatee" => {
                         // Stoppeln: zwischen Haut und Bartfarbe
@@ -543,6 +607,9 @@ fn on_scene_ready(
                     }
                     _ if n.starts_with("hair_") => {
                         m.base_color = look.hair;
+                        // Haarglanz: glatter als Haut, aber nicht nass
+                        m.perceptual_roughness = if n.starts_with("hair_dreads") { 0.85 } else { 0.58 };
+                        m.reflectance = 0.3;
                         vis = hair_on(n);
                     }
                     _ => {}
