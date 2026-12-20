@@ -25,6 +25,7 @@ const flow = {
   done: [false, false],
   picked: [null, null],
   ready: [false, false],
+  devs: [[], []], // Geräte je Seite
 };
 
 const devName = (id) => (id ? input.list().find((d) => d.id === id)?.name || deviceName(id) : 'Computer');
@@ -45,9 +46,28 @@ function setupOwners() {
     const want = s === 0 ? -1 : 1;
     const mine = devs.filter((d) => deviceSide.get(d) === want);
     flow.humans[s] = mine.length > 0;
+    flow.devs[s] = mine;
     // alle Geräte der Seite dürfen eingeben; die Computer-Seite bedient der erste Controller
     control.owners[s] = mine.length ? mine : [control.lead];
   }
+}
+
+/**
+ * Team- und Trikotwahl: jede Seite bedienen nur ihre eigenen Geräte. Die Computer-Seite ist
+ * gesperrt, bis die Menschen-Seite bestätigt hat – dann stellt sie der Mensch ein.
+ */
+function applyCpuLock() {
+  for (const s of [0, 1]) {
+    control.owners[s] = flow.humans[s] ? flow.devs[s] : flow.confirmed[1 - s] ? flow.devs[1 - s] : [];
+  }
+}
+const cpuLocked = (s) => !flow.humans[s] && !flow.confirmed[1 - s];
+
+/** Bestätigen umschalten; nimmt der Mensch zurück, wird auch die Computer-Seite wieder offen */
+function toggleConfirm(s) {
+  flow.confirmed[s] = !flow.confirmed[s];
+  if (!flow.confirmed[s] && flow.humans[s] && !flow.humans[1 - s]) flow.confirmed[1 - s] = false;
+  applyCpuLock();
 }
 
 /** Taste/Seite: wer darf Seite s bedienen? (Maus darf alles) */
@@ -244,6 +264,7 @@ function nextFromSides() {
     }
   }
   suggestCpu();
+  flow.cpuTouched = true; // ab jetzt ändert sich die Computer-Seite nur noch, wenn man sie selbst ändert
   show('classic-teams');
 }
 
@@ -264,32 +285,34 @@ function cycle(arr, cur, d) {
   return arr[(i + d + arr.length) % arr.length];
 }
 
+/**
+ * Auswahl ändern: Land → Liga → Saison → Team. Oben stehen nur Teams, die in der gewählten Saison
+ * in dieser Liga gespielt haben. Wechselt Saison, Liga oder Land und das Team war dort nicht dabei,
+ * kommt das erste Team der Liga. Nur die eigene Seite ändert sich.
+ */
 function changeTeam(s, field, d) {
   const sel = selection[s];
   const t = data.findTeam(sel.teamId, sel.pack);
   let country = t ? data.teamCountry(t) : data.countries()[0];
   let league = t ? data.teamLeague(t) : data.leagues(country)[0];
-  let team = t;
+  let season = sel.season;
   if (field === 'country') {
     country = cycle(data.countries(), country, d);
     league = data.leagues(country)[0];
-    team = data.teamsIn(country, league)[0];
   } else if (field === 'league') {
     league = cycle(data.leagues(country), league, d);
-    team = data.teamsIn(country, league)[0];
-  } else if (field === 'team') {
-    const list = data.teamsIn(country, league);
-    team = cycle(list, list.find((x) => x.id === t?.id && x.pack === t?.pack), d);
   }
-  if (field === 'season') {
-    const seasons = t.seasons.map((x) => x.season);
-    selection[s] = { ...sel, season: cycle(seasons, sel.season, d), formation: undefined, starting: undefined, bench: undefined, tactics: undefined };
-  } else if (team) {
-    // Saison bleibt beim Teamwechsel stehen (nur das Team wechselt)
-    selection[s] = { teamId: team.id, pack: team.pack, season: data.nearestSeason(team, sel.season), kit: 'home' };
-  }
-  if (!flow.humans[s]) flow.cpuTouched = true;
-  else suggestCpu();
+  const seasons = data.seasonsIn(country, league);
+  if (field === 'season') season = cycle(seasons, season, d);
+  // Saison gibt es in der neuen Liga nicht → letzte Saison der Liga
+  if (!seasons.includes(season)) season = seasons[seasons.length - 1];
+  const list = data.teamsIn(country, league, season);
+  const cur = list.find((x) => x.id === t?.id && x.pack === t?.pack);
+  let team = cur || list[0];
+  if (field === 'team') team = cycle(list, cur, d);
+  if (!team) return;
+  const same = team.id === sel.teamId && team.pack === sel.pack && season === sel.season;
+  if (!same) selection[s] = { teamId: team.id, pack: team.pack, season, kit: 'home' };
   rerender();
 }
 
@@ -298,13 +321,15 @@ function teamPanel(s) {
   const t = data.findTeam(sel?.teamId, sel?.pack);
   const season = data.seasonOf(sel);
   const ok = flow.confirmed[s];
+  const locked = cpuLocked(s);
+  const off = ok || locked ? 'disabled' : '';
   const who = flow.humans[s] ? ownerNames(s) : 'Computer';
   const stepper = (field, label, value) => html`
-    <button class="stepper" data-stepper data-field="${field}" data-key="s${s}-${field}" ${ok ? 'disabled' : ''}>
+    <button class="stepper" data-stepper data-field="${field}" data-key="s${s}-${field}" ${off}>
       <span class="msr">chevron_left</span><span class="st-body"><small>${label}</small><b>${value}</b></span><span class="msr">chevron_right</span></button>`;
   return html`<div class="side-panel card ${ok ? 'confirmed' : ''}" data-side="${s}">
-    <h3>${SIDE_NAMES[s]} <small>· ${who}${!flow.humans[s] ? ' (Vorschlag – änderbar)' : ''}</small></h3>
-    <button class="team-hero" data-stepper data-field="team" data-key="s${s}-team" ${ok ? 'disabled' : ''} autofocus>
+    <h3>${SIDE_NAMES[s]} <small>· ${who}${!flow.humans[s] ? (locked ? ' – änderbar, wenn deine Seite bestätigt ist' : ' (Vorschlag – änderbar)') : ''}</small></h3>
+    <button class="team-hero" data-stepper data-field="team" data-key="s${s}-team" ${off} autofocus>
       <span class="msr arrow">chevron_left</span>
       <span class="hero-body">${raw(t ? crest(t, season, 128) : '')}<b>${t?.name || '–'}</b></span>
       <span class="msr arrow">chevron_right</span></button>
@@ -312,7 +337,7 @@ function teamPanel(s) {
     ${raw(stepper('league', 'Liga', t ? data.teamLeague(t) : '–'))}
     ${raw(stepper('country', 'Land', t ? (t.kind === 'national' ? 'International' : countryName(data.teamCountry(t))) : '–'))}
     <p class="strength">Stärke <b>${sel ? data.teamStrength(sel) : '–'}</b> · ${season?.formation || ''}</p>
-    <button class="button ${ok ? '' : 'hightlight'}" data-shape="full" data-confirm data-key="s${s}-ok">
+    <button class="button ${ok ? '' : 'hightlight'}" data-shape="full" data-confirm data-key="s${s}-ok" ${locked ? 'disabled' : ''}>
       <span class="msr">${ok ? 'undo' : 'check'}</span> ${ok ? 'Bestätigt – ändern' : 'Bestätigen'}</button>
     ${raw(legend([...(ok || owns(s, control.lead) ? [['back', ok ? 'Ändern' : 'Zurück']] : []), ['nav', 'Blättern'], ['confirm', 'Auswählen']], String(s)))}
   </div>`;
@@ -336,6 +361,7 @@ register('classic-teams', {
   split: true,
   render: async () => {
     await data.loadPacks();
+    applyCpuLock();
     return html`<h2><span class="msr">shield</span> Mannschaften wählen</h2>
       <div class="split">${raw(teamPanel(0))}<div class="vs">VS</div>${raw(teamPanel(1))}</div>`;
   },
@@ -343,10 +369,11 @@ register('classic-teams', {
     bindSteppers(el, (s, field, d) => { if (!flow.confirmed[s]) changeTeam(s, field, d); });
     el.querySelectorAll('[data-confirm]').forEach((b) => b.addEventListener('click', () => {
       const s = Number(b.closest('[data-side]').dataset.side);
-      if (!allowed(s)) return;
-      flow.confirmed[s] = !flow.confirmed[s];
+      if (!allowed(s) || cpuLocked(s)) return;
+      toggleConfirm(s);
       if (flow.confirmed[0] && flow.confirmed[1]) {
         flow.confirmed = [false, false];
+        applyCpuLock();
         // Trikot gegen Farbgleichheit vorbelegen
         const h = data.buildSetup(selection[0]);
         const a = data.buildSetup(selection[1], h.kit);
@@ -358,7 +385,7 @@ register('classic-teams', {
     el.querySelector('[data-back]')?.addEventListener('click', () => back());
   },
   sideBack(s) {
-    if (flow.confirmed[s]) { flow.confirmed[s] = false; rerender(); return true; }
+    if (flow.confirmed[s]) { toggleConfirm(s); rerender(); return true; }
     return false;
   },
 });
@@ -371,17 +398,18 @@ function kitPanel(s) {
   const season = data.seasonOf(sel);
   const other = data.seasonOf(selection[1 - s])?.kits?.[selection[1 - s].kit || 'home'];
   const ok = flow.confirmed[s];
+  const locked = cpuLocked(s);
   const kits = Object.entries(season?.kits || {}).filter(([k]) => k !== 'gk');
   const clash = other && data.colorDist(season.kits[sel.kit || 'home']?.shirt || '#888', other.shirt) < 110;
   return html`<div class="side-panel card ${ok ? 'confirmed' : ''}" data-side="${s}">
-    <h3>${SIDE_NAMES[s]} <small>· ${t?.name}</small></h3>
+    <h3>${SIDE_NAMES[s]} <small>· ${t?.name}${locked ? ' – änderbar, wenn deine Seite bestätigt ist' : ''}</small></h3>
     <div class="kit-tiles">
-      ${kits.map(([k, kit]) => html`<button class="kit-tile ${k === (sel.kit || 'home') ? 'selected' : ''}" data-kit="${k}" data-key="s${s}-kit-${k}" ${ok ? 'disabled' : ''}>
+      ${kits.map(([k, kit]) => html`<button class="kit-tile ${k === (sel.kit || 'home') ? 'selected' : ''}" data-kit="${k}" data-key="s${s}-kit-${k}" ${ok || locked ? 'disabled' : ''}>
         ${raw(kitSvg(kit, 110, '10'))}<b>${KIT_NAMES[k] || k}</b></button>`)}
     </div>
     ${season?.kits?.gk ? raw(html`<p class="hint gk-line">${raw(kitSvg(season.kits.gk, 26))} Torwart</p>`) : ''}
     ${clash ? raw('<p class="warn"><span class="msr">warning</span> Sehr ähnliche Farbe wie der Gegner</p>') : ''}
-    <button class="button ${ok ? '' : 'hightlight'}" data-shape="full" data-confirm data-key="s${s}-ok">
+    <button class="button ${ok ? '' : 'hightlight'}" data-shape="full" data-confirm data-key="s${s}-ok" ${locked ? 'disabled' : ''}>
       <span class="msr">${ok ? 'undo' : 'check'}</span> ${ok ? 'Bestätigt – ändern' : 'Bestätigen'}</button>
     ${raw(legend([...(ok || owns(s, control.lead) ? [['back', ok ? 'Ändern' : 'Zurück']] : []), ['nav', 'Bewegen'], ['confirm', 'Auswählen']], String(s)))}
   </div>`;
@@ -389,8 +417,8 @@ function kitPanel(s) {
 
 register('classic-kits', {
   split: true,
-  render: () => html`<h2><span class="msr">checkroom</span> Trikots wählen</h2>
-    <div class="split">${raw(kitPanel(0))}<div class="vs">VS</div>${raw(kitPanel(1))}</div>`,
+  render: () => (applyCpuLock(), html`<h2><span class="msr">checkroom</span> Trikots wählen</h2>
+    <div class="split">${raw(kitPanel(0))}<div class="vs">VS</div>${raw(kitPanel(1))}</div>`),
   mount(el) {
     el.querySelectorAll('[data-kit]').forEach((b) => b.addEventListener('click', () => {
       const s = Number(b.closest('[data-side]').dataset.side);
@@ -400,8 +428,8 @@ register('classic-kits', {
     }));
     el.querySelectorAll('[data-confirm]').forEach((b) => b.addEventListener('click', () => {
       const s = Number(b.closest('[data-side]').dataset.side);
-      if (!allowed(s)) return;
-      flow.confirmed[s] = !flow.confirmed[s];
+      if (!allowed(s) || cpuLocked(s)) return;
+      toggleConfirm(s);
       if (flow.confirmed[0] && flow.confirmed[1]) {
         flow.confirmed = [false, false];
         flow.view = ['overview', 'overview'];
@@ -409,13 +437,14 @@ register('classic-kits', {
         flow.picked = [null, null];
         flow.ready = [!flow.humans[0], !flow.humans[1]];
         for (const s2 of [0, 1]) ensureLineup(s2);
+        setupOwners();
         show('hub', { live: false });
       } else rerender();
     }));
     el.querySelector('[data-back]')?.addEventListener('click', () => back());
   },
   sideBack(s) {
-    if (flow.confirmed[s]) { flow.confirmed[s] = false; rerender(); return true; }
+    if (flow.confirmed[s]) { toggleConfirm(s); rerender(); return true; }
     return false;
   },
 });

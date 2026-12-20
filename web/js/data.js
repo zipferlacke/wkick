@@ -201,8 +201,17 @@ export function countries() {
 export function leagues(country) {
   return [...new Set(allTeams().filter((t) => teamCountry(t) === country).map(teamLeague))].sort((a, b) => isSample(a) - isSample(b) || a.localeCompare(b, 'de'));
 }
-export function teamsIn(country, league) {
-  return allTeams().filter((t) => teamCountry(t) === country && teamLeague(t) === league).sort((a, b) => a.name.localeCompare(b.name, 'de'));
+/** Teams einer Liga – mit `season` nur die, die in dieser Saison dabei waren */
+export function teamsIn(country, league, season = null) {
+  return allTeams()
+    .filter((t) => teamCountry(t) === country && teamLeague(t) === league && (season == null || t.seasons.some((s) => s.season === season)))
+    .sort((a, b) => a.name.localeCompare(b.name, 'de'));
+}
+/** alle Saisons einer Liga (älteste zuerst) */
+export function seasonsIn(country, league) {
+  const all = new Set();
+  for (const t of teamsIn(country, league)) for (const s of t.seasons) all.add(s.season);
+  return [...all].sort((a, b) => yearOf(a) - yearOf(b) || String(a).localeCompare(String(b)));
 }
 
 /** Computer-Vorschlag: Gegner mit ähnlicher Stärke (nicht dasselbe Team) */
