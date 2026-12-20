@@ -35,6 +35,7 @@ register('pause', {
             <button class="button" data-shape="full" data-act="savelog" data-key="p-savelog"><span class="msr">save</span> Test-Protokoll speichern</button>`) : ''}
           </nav>
         </div>
+        ${match.cfg?.training ? raw(html`<button class="button" data-shape="full" data-act="trainreset" data-key="p-trainreset" style="grid-column: 1 / -1"><span class="msr">restart_alt</span> Übung neu aufbauen</button>`) : ''}
         <div class="pause-bar">
           <button class="button hightlight resume" data-act="resume" data-key="p-resume" autofocus><span class="msr">play_arrow</span> Fortsetzen</button>
           <button class="button quit" data-act="quit" data-key="p-quit"><span class="msr">logout</span> Spiel beenden</button>
@@ -60,6 +61,10 @@ register('pause', {
           saveSettings();
           hud.setRadar(settings.radar !== 'off');
           rerender();
+          break;
+        case 'trainreset':
+          engine.command({ t: 'training_reset' });
+          setPaused(false);
           break;
         case 'mark':
           diag.mark('Pausenmenü');

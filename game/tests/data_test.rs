@@ -29,6 +29,7 @@ fn sample_pack_loads_into_match() {
         seed: 3,
         difficulty: 0.5,
         controllers: vec![],
+        training: None,
     };
     let json = serde_json::to_string(&cfg).unwrap();
     let back: MatchConfig = serde_json::from_str(&json).unwrap();

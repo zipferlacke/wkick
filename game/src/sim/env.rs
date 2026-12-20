@@ -59,6 +59,24 @@ pub struct Environment {
     gust_t: f32,
     pub air_density: f32,
     pub puddles_changed: bool,
+    /// Training „Torwand“: Wand im Tor auf dieser Seite (x-Vorzeichen), nur die vier Ecken frei
+    pub goal_wall: Option<f32>,
+}
+
+/// Torwand: Lücken in den vier Ecken (Breite, Höhe in m) und Lage zur Torlinie
+pub const WALL_HOLE_W: f32 = 1.05;
+pub const WALL_HOLE_H: f32 = 0.8;
+pub const WALL_X: f32 = -0.15; // knapp vor der Torlinie (sonst zählt der Abpraller als Tor)
+
+/// trifft ein Punkt (y, Höhe) im Tor die Wand – oder eine der vier Lücken?
+pub fn wall_blocks(y: f32, z: f32) -> bool {
+    let ay = y.abs();
+    if ay >= GOAL_HALF_W || z >= GOAL_H || z < 0.0 {
+        return false;
+    }
+    let corner_y = ay > GOAL_HALF_W - WALL_HOLE_W;
+    let corner_z = z < WALL_HOLE_H || z > GOAL_H - WALL_HOLE_H;
+    !(corner_y && corner_z)
 }
 
 impl Environment {
@@ -73,6 +91,7 @@ impl Environment {
             // kalte Luft ist dichter → mehr Luftwiderstand
             air_density: 1.225 * (288.15 / (273.15 + cfg.temperature)),
             puddles_changed: true,
+            goal_wall: None,
         };
         let i = cfg.intensity.clamp(0.0, 1.0);
         match cfg.kind {

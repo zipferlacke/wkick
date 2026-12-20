@@ -316,6 +316,8 @@ pub struct GfTm {
     /// eigenen Torwart gespielt → der darf ihn nicht in die Hand nehmen, bis ein Gegner oder ein
     /// Mitspieler mit Kopf/Brust ihn berührt
     pub backpass: bool,
+    /// WKick: so lange steht der Gegner schon mit dem Ball (ms) – dann wird angelaufen
+    pub carrier_idle_ms: i64,
 }
 
 impl Default for GfTm {
@@ -344,6 +346,7 @@ impl Default for GfTm {
             main_selected: None,
             switch_priority: VecDeque::new(),
             backpass: false,
+            carrier_idle_ms: 0,
         }
     }
 }
@@ -696,6 +699,32 @@ impl Match {
         self.ball.last_touch = Some(p);
         self.ball.last_touch_team = team;
         self.referee_ball_touched();
+    }
+
+    /// WKick: Steht der Gegner lange mit dem Ball herum (z. B. der Mensch wartet), läuft ihn der
+    /// nächste Spieler an – auch bei schwacher bzw. sehr defensiver KI, nur später. GF wartet in
+    /// so einer Lage endlos (keiner fühlt sich zuständig), dann stehen alle nur herum.
+    pub(crate) fn press_idle_carrier(&mut self, team: u8) {
+        let t = team as usize;
+        let Some(c) = self.best_possession_player(1 - team) else {
+            self.gfm.tm[t].carrier_idle_ms = 0;
+            return;
+        };
+        let slow = self.gmov(c).length() < 2.5 && self.gfm.retainer != Some(c);
+        let dt = (crate::sim::DT * 1000.0) as i64;
+        let idle = if slow && self.gfm.tm[1 - t].has_possession { self.gfm.tm[t].carrier_idle_ms + dt } else { 0 };
+        self.gfm.tm[t].carrier_idle_ms = idle;
+        // nach 1,5 s (starke KI) bis 4 s (schwache), defensive Mannschaften etwas später
+        let defensive = 1.0 - self.gfm.tm[t].offensiveness;
+        let wait = (1500.0 + (1.0 - self.difficulty_for(team)) * 2500.0 + defensive * 1500.0) as i64;
+        if idle > wait && self.body.time_ms % 100 < dt {
+            self.apply_team_pressure(team);
+        }
+        // die eigenen Mitspieler des Ballführers bieten sich an (Lauf in die Tiefe)
+        let own = 1 - t;
+        if idle > 2000 && self.gfm.tm[own].end_run_ms < self.body.time_ms && self.body.time_ms % 500 < dt {
+            self.apply_attacking_run(own as u8, None);
+        }
     }
 
     /// darf der Torwart `k` den Ball gerade nicht in die Hand nehmen (Rückpass)?
@@ -1225,6 +1254,7 @@ impl Match {
         self.human_select_anyone(team);
         if self.gfm.in_play && !self.gfm.in_set_piece {
             self.team_ai_process(team);
+            self.press_idle_carrier(team);
             let off = if team == 1 { 200 } else { 0 };
             if (self.body.time_ms + off) % 400 == 0 {
                 self.calculate_dynamic_roles(team);

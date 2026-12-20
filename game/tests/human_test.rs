@@ -44,6 +44,7 @@ fn random_humans() {
             ball_mode: None,
                 },
             ],
+            training: None,
         };
         let mut m = Match::new(cfg);
         let mut rng = wkick::sim::util::Rng::new(seed);

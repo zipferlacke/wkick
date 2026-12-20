@@ -122,6 +122,7 @@ fn play(keyboard: bool, seed: u64) -> (TeamStats, TeamStats, [u8; 2], f32, u32) 
         seed,
         difficulty: 0.5,
         controllers: vec![ControllerAssign { slot: 0, team: 0, assist: Some("semi".into()), hold_ball: None, ball_mode: Some("leave".into()) }],
+        training: None,
     };
     let mut m = Match::new(cfg);
     let mut bot = Bot { pr: [0; N_BTN], held: 0, hold_t: 0.0, hold_b: 0, cool: 0.0, keyboard };

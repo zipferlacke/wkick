@@ -103,6 +103,7 @@ fn stronger_team_wins_more() {
                 seed: 11 + seed,
                 difficulty: 0.5,
                 controllers: vec![],
+                training: None,
             };
             let mut m = Match::new(cfg);
             let mut k = 0;

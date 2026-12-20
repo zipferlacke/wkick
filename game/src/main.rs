@@ -87,6 +87,8 @@ fn main() {
                 ball_mode: Some("leave".into()),
             }]
         },
+        // Entwicklung: WKICK_TRAINING=basics|wall|two_vs_three startet eine Übung
+        training: std::env::var("WKICK_TRAINING").ok(),
     };
     // Szene aus sim/scenes.rs: deren Aufstellung/Steuerung
     let scene = std::env::var("WKICK_SCENE").unwrap_or_default();

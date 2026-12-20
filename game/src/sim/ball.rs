@@ -401,7 +401,22 @@ impl Ball {
             let swerve = am.cross(&(-rot_vec));
             mp += swerve * TIME_STEP;
         }
+        let before = next_pos;
         next_pos += mp * TIME_STEP;
+        // Training „Torwand“: Ball prallt ab, außer er fliegt durch eine der vier Ecken
+        if let Some(side) = env.goal_wall {
+            let wx = side * (HALF_L + WALL_X);
+            let crossed = (before.c[0] - wx) * side < 0.0 && (next_pos.c[0] - wx) * side >= -0.11;
+            if crossed && wall_blocks(next_pos.c[1], next_pos.c[2]) && mp.c[0] * side > 0.0 {
+                next_pos.c[0] = wx - side * 0.12;
+                mp.c[0] = -mp.c[0] * 0.35;
+                mp.c[1] *= 0.6;
+                mp.c[2] *= 0.6;
+                if let Some(e) = ev.as_deref_mut() {
+                    e.push(BallEvent::Bar);
+                }
+            }
+        }
         let (a, b, c) = rp.angles();
         let scale = TIME_STEP / 0.001;
         let mut stepped = QUATERNION_IDENTITY;

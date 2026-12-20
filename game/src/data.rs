@@ -464,4 +464,7 @@ pub struct MatchConfig {
     pub difficulty: f32,
     #[serde(default)]
     pub controllers: Vec<ControllerAssign>,
+    /// Training statt Spiel: "basics" | "wall" | "two_vs_three"
+    #[serde(default)]
+    pub training: Option<String>,
 }

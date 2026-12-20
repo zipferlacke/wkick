@@ -124,9 +124,18 @@ export function post() {
 }
 
 /** Dauerhaftes Publikumsrauschen; level 0..1 */
+/** Publikum (synthetisch, Rauschen) – Standard aus: klang als Dauerrauschen schlecht */
+const crowdOn = () => localStorage.getItem('wkick.crowd') === 'on';
+export const crowdEnabled = crowdOn;
+export function setCrowd(on) {
+  localStorage.setItem('wkick.crowd', on ? 'on' : 'off');
+  if (!on) crowdStop();
+}
+
 export function crowdStart() {
   ensure();
   if (crowd) return;
+  if (!crowdOn()) return;
   crowd = ctx.createBufferSource();
   crowd.buffer = noiseBuffer(4);
   crowd.loop = true;
@@ -159,6 +168,7 @@ export function crowdLevel(level, rain = 0) {
 }
 
 export function cheer() {
+  if (!crowdOn()) return;
   if (!crowdGain) return;
   const t = ctx.currentTime;
   crowdGain.gain.cancelScheduledValues(t);
@@ -479,6 +489,7 @@ function chorus(t, notes, len, { vowel = 'o', vol = 0.06, attack = 0.25, release
 
 /** Raunen bei Chancen (stärker = lauter, steigend bei Schuss, fallend bei Parade/Pfosten) */
 export function ooh(strength = 1, rising = false) {
+  if (!crowdOn()) return;
   if (!crowdGain) return;
   const t = ctx.currentTime;
   const n = rising ? [[57, 0], [60, 0.5]] : [[60, 0], [55, 0.6]];
@@ -487,6 +498,7 @@ export function ooh(strength = 1, rising = false) {
 
 /** Pfiffe und Buhrufe (Foul der Gäste, Karte, Schiedsrichter) */
 export function boo(strength = 1) {
+  if (!crowdOn()) return;
   if (!crowdGain) return;
   const t = ctx.currentTime;
   chorus(t, [[48, 0], [46, 0.9]], 2.2, { vowel: 'u', vol: 0.05 * strength, attack: 0.3, release: 1, voices: 16 });
@@ -503,6 +515,7 @@ export function boo(strength = 1) {
 
 /** Applaus: viele kurze Klatscher */
 export function applause(sec = 3, strength = 1) {
+  if (!crowdOn()) return;
   if (!crowdGain) return;
   const t = ctx.currentTime;
   const buf = noiseBuffer(0.03);
@@ -527,6 +540,7 @@ const CHANTS = [
 ];
 let chanting = 0;
 export function chant(strength = 1) {
+  if (!crowdOn()) return;
   if (!crowdGain) return;
   const t = ctx.currentTime;
   if (t < chanting) return;

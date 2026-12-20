@@ -16,6 +16,7 @@ pub mod player;
 pub mod scenes;
 pub mod snapshot;
 pub mod tactics;
+pub mod training;
 pub mod testbot;
 pub mod util;
 
@@ -172,6 +173,8 @@ pub enum Command {
     SetControllers { controllers: Vec<crate::data::ControllerAssign> },
     /// Computer-Stärke 0..1
     SetDifficulty { value: f32 },
+    /// Training: Übung neu aufbauen (Zähler bleiben)
+    TrainingReset,
 }
 
 pub struct Match {
@@ -234,6 +237,8 @@ pub struct Match {
     pub hold_kind: Option<&'static str>,
     /// Szenen-Regie (Tests/Aufnahmen): drückt in jedem Schritt die Tasten (scenes.rs)
     pub director: Option<Box<scenes::Director>>,
+    /// Training (Übung statt Spiel), siehe training.rs
+    pub training: Option<training::Training>,
     /// Abstoß: angesagte Seite für den langen Ball (−1/+1, 0 = keine)
     pub gk_side: f32,
     /// Rückweg nach dem Tor: Jubeltraube (Spieler, Versatz zur Mitte), Ziel der Traube, Zeit
@@ -367,6 +372,7 @@ impl Match {
             sp_stop_t: 0.0,
             sp_stopping: false,
             director: None,
+            training: None,
             sp_call: None,
             skip_votes: 0,
             remote: false,
@@ -390,6 +396,9 @@ impl Match {
         let ctl = m.cfg.controllers.clone();
         m.set_controllers(&ctl);
         m.start_kickoff(0);
+        if let Some(k) = m.cfg.training.as_deref().and_then(training::Kind::parse) {
+            m.training_start(k);
+        }
         m
     }
 
@@ -629,6 +638,7 @@ impl Match {
         }
         self.bodies_step(dt);
         self.sync_phase();
+        self.training_step(dt);
         self.sync_fatigue();
         self.update_charge_display(dt);
         self.clear_looks();
@@ -827,6 +837,10 @@ impl Match {
                 self.set_controllers(&controllers);
                 Ok(())
             }
+            Command::TrainingReset => {
+                self.training_reset();
+                Ok(())
+            }
             Command::SetDifficulty { value } => {
                 self.cfg.difficulty = value.clamp(0.0, 1.0);
                 Ok(())
@@ -1012,6 +1026,7 @@ impl Match {
         };
         Hud {
             possession: self.possession_team(),
+            training: self.training.as_ref().map(|t| t.hud()),
             phase: self.phase.code(),
             half: self.half,
             minute: self.minute(),
@@ -1147,6 +1162,8 @@ pub struct Hud {
     pub stats: [TeamStats; 2],
     /// Team am Ball (für kontextabhängige Tastenhilfe)
     pub possession: Option<u8>,
+    /// Training: Aufgabe, Zähler
+    pub training: Option<training::TrainingHud>,
 }
 
 #[derive(Serialize)]

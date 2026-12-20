@@ -74,6 +74,7 @@ pub fn config_n(seed: u64, humans: u8) -> MatchConfig {
                 ball_mode: Some("leave".into()),
             })
             .collect(),
+        training: None,
     }
 }
 

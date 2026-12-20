@@ -132,6 +132,7 @@ pub fn run(canvas: Option<String>) {
                 render_scale_system,
                 aim_line.after(bridge_system),
                 landing_marker.after(bridge_system),
+                goal_wall_system.after(bridge_system),
                 readiness.after(bridge_system),
             ),
         );
@@ -244,7 +245,28 @@ pub(crate) fn bridge_system(mut game: ResMut<Game>, mut fxq: ResMut<FxQueue>, ti
         g.diag = diag_on.then(Default::default);
     }
     let Some(m) = g.m.as_mut() else { return };
-    for (slot, pad) in pads {
+    // Stick: „oben“ = Blickrichtung der Kamera bzw. Spielrichtung der eigenen Mannschaft
+    let (cam_fwd, stick_mode) = bridge::with(|b| (b.cam_fwd, b.stick_mode));
+    for (slot, mut pad) in pads {
+        let ctl = m.controllers.iter().find(|c| c.slot == slot);
+        let team = ctl.map(|c| c.team).unwrap_or(0);
+        // Standard / Torwart mit Ball: links/rechts dreht das Ziel (unverändert lassen)
+        let aiming = matches!(m.phase, crate::sim::Phase::SetPiece { .. }) || (ctl.and_then(|c| c.active).is_some() && m.keeper_holding() == ctl.and_then(|c| c.active));
+        if aiming {
+            m.set_pad(slot, pad);
+            continue;
+        }
+        let fwd = if stick_mode == 1 {
+            Vec2::new(m.teams[team as usize].dir, 0.0)
+        } else {
+            // auf die nächste Spielfeld-Achse runden: Kameraschwenks verdrehen die Steuerung nicht
+            let v = Vec2::new(cam_fwd[0], cam_fwd[1]);
+            if v.x.abs() > v.y.abs() * 1.4 { Vec2::new(v.x.signum(), 0.0) } else if v.y < 0.0 && v.y.abs() > v.x.abs() * 1.4 { Vec2::NEG_Y } else { Vec2::Y }
+        };
+        let right = Vec2::new(fwd.y, -fwd.x);
+        let rot = |v: Vec2| right * v.x + fwd * v.y;
+        pad.mv = rot(pad.mv);
+        pad.aim = rot(pad.aim);
         m.set_pad(slot, pad);
     }
     if remote {
@@ -327,6 +349,59 @@ pub(crate) fn bridge_system(mut game: ResMut<Game>, mut fxq: ResMut<FxQueue>, ti
             b.snapshot_out = snap;
         }
     });
+}
+
+/// Training „Torwand“: Wand im Tor (Kreuzform – die vier Ecken bleiben frei)
+fn goal_wall_system(
+    game: Res<Game>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+    mut st: Local<(Option<f32>, Vec<Entity>)>,
+) {
+    use crate::sim::env::{GOAL_H, GOAL_HALF_W, HALF_L, WALL_HOLE_H, WALL_HOLE_W, WALL_X};
+    let want = game.view().and_then(|m| m.env.goal_wall);
+    if want == st.0 {
+        return;
+    }
+    for e in st.1.drain(..) {
+        commands.entity(e).despawn();
+    }
+    st.0 = want;
+    let Some(side) = want else { return };
+    let mat = mats.add(StandardMaterial { base_color: Color::srgb(0.85, 0.86, 0.9), perceptual_roughness: 0.8, ..default() });
+    let edge = mats.add(StandardMaterial { base_color: Color::srgb(0.75, 0.1, 0.12), perceptual_roughness: 0.7, ..default() });
+    let x = side * (HALF_L + WALL_X) + side * 0.08;
+    let t = 0.12;
+    // senkrechter Streifen (volle Höhe, zwischen den Ecken) und waagrechter (volle Breite, zwischen oben/unten)
+    let parts = [
+        (2.0 * (GOAL_HALF_W - WALL_HOLE_W), GOAL_H, GOAL_H / 2.0),
+        (2.0 * GOAL_HALF_W, GOAL_H - 2.0 * WALL_HOLE_H, GOAL_H / 2.0),
+    ];
+    for (width, height, zc) in parts {
+        let e = commands
+            .spawn((Mesh3d(meshes.add(Cuboid::new(t, height, width))), MeshMaterial3d(mat.clone()), Transform::from_translation(w(x, 0.0, zc))))
+            .id();
+        st.1.push(e);
+    }
+    // rote Kanten um die Lücken (gut zu sehen)
+    for sy in [-1.0f32, 1.0] {
+        for (zc, _) in [(WALL_HOLE_H, 0), (GOAL_H - WALL_HOLE_H, 1)] {
+            let y = sy * (GOAL_HALF_W - WALL_HOLE_W / 2.0);
+            let e = commands
+                .spawn((Mesh3d(meshes.add(Cuboid::new(t * 1.2, 0.06, WALL_HOLE_W))), MeshMaterial3d(edge.clone()), Transform::from_translation(w(x - side * 0.01, y, zc))))
+                .id();
+            st.1.push(e);
+        }
+        let e = commands
+            .spawn((Mesh3d(meshes.add(Cuboid::new(t * 1.2, WALL_HOLE_H, 0.06))), MeshMaterial3d(edge.clone()), Transform::from_translation(w(x - side * 0.01, sy * (GOAL_HALF_W - WALL_HOLE_W), WALL_HOLE_H / 2.0))))
+            .id();
+        st.1.push(e);
+        let e = commands
+            .spawn((Mesh3d(meshes.add(Cuboid::new(t * 1.2, WALL_HOLE_H, 0.06))), MeshMaterial3d(edge.clone()), Transform::from_translation(w(x - side * 0.01, sy * (GOAL_HALF_W - WALL_HOLE_W), GOAL_H - WALL_HOLE_H / 2.0))))
+            .id();
+        st.1.push(e);
+    }
 }
 
 /// Szene gilt als bereit, wenn nach dem Aufbau einige Bilder flüssig gerendert wurden
@@ -820,6 +895,17 @@ pub(crate) fn camera_system(
         cam.pos.z = cam.pos.z.clamp(-(HALF_W + 3.5), HALF_W + 3.5);
     }
     *tf = Transform::from_translation(cam.pos).looking_at(cam.look, Vec3::Y);
+    // Blickrichtung auf dem Platz (für die Stick-Richtung); von oben: „oben“ im Bild
+    {
+        let f = tf.forward();
+        let mut v = Vec2::new(f.x, -f.z);
+        if v.length() < 0.2 {
+            let u = tf.up();
+            v = Vec2::new(u.x, -u.z);
+        }
+        let v = v.normalize_or(Vec2::Y);
+        bridge::with(|b| b.cam_fwd = [v.x, v.y]);
+    }
 }
 
 /// Wetter-Einstellungen für die Szene

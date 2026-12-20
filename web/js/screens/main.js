@@ -1,4 +1,6 @@
 // Hauptmenü, Einstellungen (inkl. Tastenbelegung) und Datenverwaltung.
+import * as training from '../training.js';
+import { startMatch } from '../game.js';
 import * as diag from '../diag.js';
 import { legend, hint } from '../hints.js';
 import { html, raw, register, show, rerender, back, actor, control } from '../ui.js';
@@ -50,6 +52,7 @@ register('main', {
         <button class="mode-tile soon" data-mode="solo" data-key="m-solo">
           <span class="msr">person</span><b>Solo</b><small>Karriere / Saison – kommt bald</small></button>
       </div>
+      ${raw(training.menuHtml())}
       <nav class="menu-list small">
         <button class="button" data-shape="full" data-go="data" data-key="m-data"><span class="msr">database</span> Teams &amp; Daten</button>
         <button class="button" data-shape="full" data-go="editor" data-key="m-editor"><span class="msr">face</span> Spieler-Editor</button>
@@ -69,6 +72,8 @@ register('main', {
         if (m.dataset.mode === 'online') { control.lead = dev; return show('online'); }
         return banner('Der Solo-Modus kommt in einer späteren Version.', 'info');
       }
+      const tr = e.target.closest('[data-training]');
+      if (tr) { control.lead = dev; return training.startTraining(tr.dataset.training, dev, startMatch); }
       const b = e.target.closest('[data-go]');
       if (b) { control.lead = dev; show(b.dataset.go); }
     });
@@ -91,6 +96,7 @@ register('settings', {
         <label>Kamera <select data-set="camera" class="select">${Object.entries(cams).map(([k, v]) => html`<option value="${k}" ${settings.camera === k ? 'selected' : ''}>${v}</option>`)}</select></label>
         <label>Grafikqualität <select data-set="quality" class="select">${['Niedrig', 'Mittel', 'Hoch'].map((v, i) => html`<option value="${i}" ${Number(settings.quality) === i ? 'selected' : ''}>${v}</option>`)}</select></label>
         <label>Auflösung (weniger = schneller) <select data-set="renderScale" class="select">${[[1, '100 %'], [0.85, '85 %'], [0.75, '75 %'], [0.6, '60 %'], [0.5, '50 %']].map(([v, l]) => html`<option value="${v}" ${Number(settings.renderScale ?? 1) === v ? 'selected' : ''}>${l}</option>`)}</select></label>
+        <label>Stick „nach vorne“ <select data-set="stickMode" class="select">${[['attack', 'immer Richtung gegnerisches Tor'], ['camera', 'in Blickrichtung der Kamera (Bildschirm)']].map(([v, l]) => html`<option value="${v}" ${(settings.stickMode || 'attack') === v ? 'selected' : ''}>${l}</option>`)}</select></label>
         <label>Radar (Spielfeld unten rechts) <select data-set="radar" class="select">${[['on', 'einblenden'], ['off', 'ausblenden']].map(([v, l]) => html`<option value="${v}" ${(settings.radar || 'on') === v ? 'selected' : ''}>${l}</option>`)}</select></label>
         <label>Kommentator <select data-set="commentary" class="select">${[['voice', 'Sprache + Untertitel'], ['text', 'Nur Untertitel'], ['off', 'Aus']].map(([v, l]) => html`<option value="${v}" ${(settings.commentary || 'voice') === v ? 'selected' : ''}>${l}</option>`)}</select></label>
         <label>Kommentatoren <select data-set="commentaryDuo" class="select">${Object.entries(commentary.DUOS).map(([k, d]) => html`<option value="${k}" ${(settings.commentaryDuo || 'mf') === k ? 'selected' : ''}>${d.label}${k === 'mf' ? ' (Standard)' : ''}</option>`)}</select></label>
@@ -101,6 +107,7 @@ register('settings', {
         <button class="button" data-say data-key="say"><span class="msr">record_voice_over</span> Stimme testen</button>
         <label>Lautstärke <input type="range" min="0" max="1" step="0.05" value="${audio.getVolume()}" data-volume></label>
         <label>Musik <input type="range" min="0" max="1" step="0.05" value="${audio.getMusicVolume()}" data-music></label>
+        <label class="check"><input type="checkbox" data-crowd ${audio.crowdEnabled() ? 'checked' : ''}> Publikum (Rauschen, Raunen, Gesänge – noch synthetisch)</label>
         <label class="check"><input type="checkbox" data-splash ${splashEnabled() ? 'checked' : ''}> Start-Intro mit Erkennungsmelodie</label>
         <button class="button" data-jingle data-key="jingle"><span class="msr">music_note</span> Melodie anhören</button>
         <label>Test-Protokoll (für die Fehlersuche) <select data-diag class="select">${[['off', 'aus'], ['on', 'an – jede Sitzung mitschreiben']].map(([v, l]) => html`<option value="${v}" ${(settings.diagLog || 'off') === v ? 'selected' : ''}>${l}</option>`)}</select></label>
@@ -131,9 +138,11 @@ register('settings', {
       engine.setCamera(settings.camera);
       engine.setQuality(Number(settings.quality));
       engine.setRenderScale(Number(settings.renderScale ?? 1));
+      engine.setStickMode(settings.stickMode || 'attack');
     }));
     el.querySelector('[data-volume]')?.addEventListener('input', (e) => audio.setVolume(Number(e.target.value)));
     el.querySelector('[data-music]')?.addEventListener('input', (e) => audio.setMusicVolume(Number(e.target.value)));
+    el.querySelector('[data-crowd]')?.addEventListener('change', (e) => audio.setCrowd(e.target.checked));
     el.querySelector('[data-splash]')?.addEventListener('change', (e) => setSplashEnabled(e.target.checked));
     el.querySelector('[data-diag]')?.addEventListener('change', (e) => { settings.diagLog = e.target.value; saveSettings(); diag.apply(); rerender(); });
     // natürliche Stimmen (Piper) – die Desktop-App richtet sie selbst ein

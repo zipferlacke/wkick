@@ -328,11 +328,11 @@ function teamPanel(s) {
   const off = ok || locked ? 'disabled' : '';
   const who = flow.humans[s] ? ownerNames(s) : 'Computer';
   const stepper = (field, label, value) => html`
-    <button class="stepper" data-stepper data-field="${field}" data-key="s${s}-${field}" ${off}>
+    <button class="stepper" data-stepper data-direct data-field="${field}" data-key="s${s}-${field}" ${off}>
       <span class="msr">chevron_left</span><span class="st-body"><small>${label}</small><b>${value}</b></span><span class="msr">chevron_right</span></button>`;
   return html`<div class="side-panel card ${ok ? 'confirmed' : ''}" data-side="${s}">
     <h3>${SIDE_NAMES[s]} <small>· ${who}${!flow.humans[s] ? (locked ? ' – änderbar, wenn deine Seite bestätigt ist' : ' (Vorschlag – änderbar)') : ''}</small></h3>
-    <button class="team-hero" data-stepper data-field="team" data-key="s${s}-team" ${off} autofocus>
+    <button class="team-hero" data-stepper data-direct data-field="team" data-key="s${s}-team" ${off} autofocus>
       <span class="msr arrow">chevron_left</span>
       <span class="hero-body">${raw(t ? crest(t, season, 128) : '')}<b>${t?.name || '–'}</b></span>
       <span class="msr arrow">chevron_right</span></button>

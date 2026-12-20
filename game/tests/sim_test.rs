@@ -61,6 +61,7 @@ pub fn run(weather: WeatherKind, intensity: f32, seed: u64) -> Match {
         seed,
         difficulty: 0.7,
         controllers: vec![],
+        training: None,
     };
     let mut m = Match::new(cfg);
     let mut steps = 0;

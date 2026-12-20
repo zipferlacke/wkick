@@ -1,4 +1,5 @@
 // Spielablauf im Browser: Eingaben ans Spiel, Anzeige, Ton, Pause, Online-Sync.
+import * as training from './training.js';
 import * as diag from './diag.js';
 import { engine } from './engine.js';
 import { input } from './input.js';
@@ -49,6 +50,7 @@ export async function startMatch(cfg, { mode = 'local', assignments = [], sessio
   audio.unlock();
   engine.setCamera(settings.camera);
   engine.setQuality(settings.quality);
+  engine.setStickMode(settings.stickMode || 'attack');
   diag.log('match_start', { mode, home: cfg.home?.name, away: cfg.away?.name, rules: cfg.rules, weather: cfg.weather, assignments: assignments.map((a) => ({ device: a.device, team: a.team })) });
   engine.startMatch(cfg, mode === 'guest');
   if (mode !== 'guest') engine.setPaused(true);
@@ -74,8 +76,11 @@ export async function startMatch(cfg, { mode = 'local', assignments = [], sessio
   });
   input.mode = 'game';
   audio.music(null);
-  commentary.start(cfg);
-  setTimeout(() => commentary.intro(), 600);
+  // im Training kein Kommentar
+  if (!cfg.training) {
+    commentary.start(cfg);
+    setTimeout(() => commentary.intro(), 600);
+  }
   audio.crowdStart();
   audio.whistle('short');
 }
@@ -221,7 +226,7 @@ function frame() {
 
   // Zustand lesen
   const h = engine.hud();
-  if (h) { match.hud = h; hud.update(h); if (!match.paused) commentary.tick(h); }
+  if (h) { match.hud = h; hud.update(h); training.hud(h); if (!match.paused && !match.cfg?.training) commentary.tick(h); }
   // ab und zu stimmen die Fans einen Gesang an
   if (!match.paused && Math.random() < 1 / (60 * 55)) audio.chant(0.8);
   if (!match.paused) interrupt.tick();

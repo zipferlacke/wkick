@@ -70,6 +70,8 @@ export const engine = {
   setRenderScale(f) { call('set_render_scale', f); },
   /** Test-Protokoll der Engine ein/aus, neue Zeilen abholen (JSON je Zeile) */
   setDiag(on) { call('set_diag', !!on); },
+  /** Stick „nach oben“: 'attack' = aufs gegnerische Tor, 'camera' = in Blickrichtung der Kamera */
+  setStickMode(m) { call('set_stick_mode', m); },
   diag() { return call('take_diag') || ''; },
   version() { return call('version') || ''; },
   /** Stimmung im Stadion 0..1 (aus der Spielsituation) */

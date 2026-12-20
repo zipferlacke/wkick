@@ -101,6 +101,8 @@ async function renderScreen() {
   // gleicher Bildschirm: Element bleibt im DOM → keine Einblend-Animation, kein Flackern
   const fresh = c.el.parentNode !== r;
   if (fresh) r.replaceChildren();
+  // Fokus über das Neuzeichnen behalten (sonst sprang er nach jeder Änderung an den Anfang)
+  const keepKey = !fresh && c.el.contains(document.activeElement) ? document.activeElement?.dataset?.key : null;
   c.el.innerHTML = html;
   // Reiterleisten: Tastensymbole für vorher/nächster Reiter an die Enden
   c.el.querySelectorAll('.tabs').forEach((t) => {
@@ -114,10 +116,28 @@ async function renderScreen() {
   if (d.mount) await d.mount(c.el, c.params);
   input.virtual = !!d.split;
   paintGlyphs(c.el);
+  if (editingKey) c.el.querySelector(`[data-key="${CSS.escape(editingKey)}"]`)?.classList.add('editing');
   if (d.split) {
     document.activeElement?.blur?.();
     paintCursors();
-  } else if (!c.el.contains(document.activeElement)) focusFirst(c.el);
+  } else if (!c.el.contains(document.activeElement)) {
+    const keep = keepKey && c.el.querySelector(`[data-key="${CSS.escape(keepKey)}"]`);
+    if (keep && !keep.disabled) keep.focus({ preventScroll: true });
+    else focusFirst(c.el);
+  }
+}
+
+/**
+ * Wähler (< Wert >) mit dem Controller/der Tastatur: erst Bestätigen = bearbeiten (farbiger Rand),
+ * dann links/rechts ändert den Wert, Bestätigen oder Zurück = fertig. So kommt man mit links/rechts
+ * auch in die Nachbarspalte. Mit `data-direct` (z. B. Teamwahl) ändert links/rechts sofort.
+ */
+let editingKey = null;
+const needsEdit = (a) => a?.matches?.('[data-stepper]') && !a.closest('[data-direct]') && !a.hasAttribute('data-direct');
+function setEditing(el, on) {
+  document.querySelectorAll('.editing').forEach((e) => e.classList.remove('editing'));
+  editingKey = on && el ? keyOf(el) : null;
+  if (on && el) el.classList.add('editing');
 }
 
 export async function back() {
@@ -224,6 +244,7 @@ function moveVirtual(device, dir) {
   if (valueStep(a, dir)) return;
   const best = nearest(a, scopeEls(device), dir);
   if (best) {
+    setEditing(null, false);
     cursors.set(device, keyOf(best));
     best.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     paintCursors();
@@ -236,6 +257,7 @@ function moveVirtual(device, dir) {
 function valueStep(a, dir) {
   if (dir !== 'left' && dir !== 'right') return false;
   if (!a.matches('input[type=range], select, [data-stepper]')) return false;
+  if (needsEdit(a) && !a.classList.contains('editing')) return false;
   const d = dir === 'right' ? 1 : -1;
   if (a.tagName === 'SELECT') {
     const n = a.options.length;
@@ -252,20 +274,36 @@ function valueStep(a, dir) {
   return true;
 }
 
+/**
+ * nächstes Element in einer Richtung: Abstand der Kanten (nicht der Mitten), und wer sich in der
+ * Querrichtung mit dem aktuellen Element überlappt, kommt zuerst – so geht es in Kachel-/Spalten-
+ * Layouts zeilen- bzw. spaltenweise weiter statt quer zu springen
+ */
 function nearest(a, els, dir) {
   const r = a.getBoundingClientRect();
-  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  const vert = dir === 'up' || dir === 'down';
   let best = null, bestScore = Infinity;
   for (const e of els) {
     if (e === a) continue;
     const q = e.getBoundingClientRect();
-    const ex = q.left + q.width / 2, ey = q.top + q.height / 2;
-    const dx = ex - cx, dy = ey - cy;
-    const ok = { up: dy < -4, down: dy > 4, left: dx < -4, right: dx > 4 }[dir];
-    if (!ok) continue;
-    const main = dir === 'up' || dir === 'down' ? Math.abs(dy) : Math.abs(dx);
-    const cross = dir === 'up' || dir === 'down' ? Math.abs(dx) : Math.abs(dy);
-    const score = main + cross * 2.5;
+    if (!q.width && !q.height) continue;
+    let main;
+    if (dir === 'up') main = r.top - q.bottom;
+    else if (dir === 'down') main = q.top - r.bottom;
+    else if (dir === 'left') main = r.left - q.right;
+    else main = q.left - r.right;
+    // auch leicht überlappende Nachbarn zulassen, aber nicht in die Gegenrichtung
+    const centerOk = { up: q.top + q.height / 2 < r.top + r.height / 2 - 4, down: q.top + q.height / 2 > r.top + r.height / 2 + 4,
+      left: q.left + q.width / 2 < r.left + r.width / 2 - 4, right: q.left + q.width / 2 > r.left + r.width / 2 + 4 }[dir];
+    if (!centerOk || main < -8) continue;
+    main = Math.max(0, main);
+    const lo = vert ? Math.max(r.left, q.left) : Math.max(r.top, q.top);
+    const hi = vert ? Math.min(r.right, q.right) : Math.min(r.bottom, q.bottom);
+    const overlap = hi - lo;
+    const ca = vert ? r.left + r.width / 2 : r.top + r.height / 2;
+    const cb = vert ? q.left + q.width / 2 : q.top + q.height / 2;
+    const cross = overlap > 0 ? Math.abs(cb - ca) * 0.15 : Math.abs(cb - ca) * 2.5 + 200;
+    const score = main + cross;
     if (score < bestScore) { bestScore = score; best = e; }
   }
   return best;
@@ -279,11 +317,12 @@ function moveFocus(dir) {
   if (!els.includes(a)) { els[0]?.focus(); return; }
   if (valueStep(a, dir)) return;
   const best = nearest(a, els, dir);
-  if (best) { best.focus(); best.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+  if (best) { setEditing(null, false); best.focus(); best.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
 }
 
 function clickAs(el, device) {
   if (!el) return;
+  if (needsEdit(el)) { setEditing(el, !el.classList.contains('editing')); return; }
   actor = { device, side: el.closest('[data-side]')?.dataset.side ?? null };
   if (el.matches('select, input[type=range]')) return; // werden mit links/rechts geändert
   el.click();
@@ -323,6 +362,8 @@ input.addEventListener('nav', async (e) => {
     if (dir === 'back') return dlg.querySelector('[data-action=cancel], button[value=cancel], .cancel')?.click() || dlg.close();
     return;
   }
+  // Bearbeiten eines Wählers beenden
+  if (dir === 'back' && editingKey) { setEditing(null, false); return; }
   if (d.onNav && (await d.onNav(e.detail)) === true) return;
 
   if (d.split) {

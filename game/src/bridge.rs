@@ -51,6 +51,10 @@ pub struct BridgeState {
     /// Test-Protokoll an, gesammelte Zeilen (JSON) für JS
     pub diag_on: bool,
     pub diag_out: Vec<String>,
+    /// Blickrichtung der Kamera auf dem Platz (Spielkoordinaten, normiert)
+    pub cam_fwd: [f32; 2],
+    /// Stick „nach oben“: 0 = in Blickrichtung der Kamera, 1 = aufs gegnerische Tor
+    pub stick_mode: u8,
 }
 
 /// Ladeschritt melden (erscheint im Ladebildschirm)
@@ -160,6 +164,13 @@ pub fn hud() -> String {
 #[wasm_bindgen]
 pub fn roster() -> String {
     with(|b| b.roster.clone())
+}
+
+/// Stick-Richtung: "camera" (oben = in die Bildtiefe, wie bisher bei der TV-Kamera) oder
+/// "attack" (oben = immer aufs gegnerische Tor, aus Sicht der eigenen Spieler)
+#[wasm_bindgen]
+pub fn set_stick_mode(mode: &str) {
+    with(|b| b.stick_mode = if mode == "attack" { 1 } else { 0 });
 }
 
 /// Test-Protokoll ein/aus (siehe sim::diag)
