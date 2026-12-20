@@ -42,6 +42,36 @@ export function deviceName(id, raw = '') {
   return `Controller ${n}${kind ? ' (' + kind + ')' : ''}`;
 }
 
+/**
+ * Controller auf die Standard-Belegung bringen (W3C „standard“: 0 A, 1 B, 2 X, 3 Y, 4 LB, 5 RB,
+ * 6 LT, 7 RT, 8 Back, 9 Start, 10/11 Sticks, 12–15 Steuerkreuz, 16 Guide; Achsen 0/1 links, 2/3 rechts).
+ * Meldet der Browser keine Standard-Zuordnung (Desktop-App unter Linux: WebKitGTK reicht die rohen
+ * Linux-Werte durch), gilt die übliche Linux-Reihenfolge eines Xbox-Controllers: Achsen 0/1 links,
+ * 2 LT, 3/4 rechts, 5 RT, 6/7 Steuerkreuz; Knöpfe 0 A, 1 B, 2 X, 3 Y, 4 LB, 5 RB, 6 Back, 7 Start,
+ * 8 Guide, 9/10 Sticks. Sonst lagen die Trigger auf der „rechten Stick“-Achse (Ruhe −1) und das
+ * Menü blätterte ständig nach links bzw. reagierte nicht auf den Stick.
+ */
+const LINUX_BTN = { 0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 8, 7: 9, 8: 16, 9: 10, 10: 11 };
+export function stdPad(gp) {
+  const on = (b) => !!b && (b.pressed || b.value > 0.5);
+  if (gp.mapping === 'standard' || gp.axes.length < 6) {
+    return { std: true, buttons: gp.buttons.map(on), axes: [gp.axes[0] || 0, gp.axes[1] || 0, gp.axes[2] || 0, gp.axes[3] || 0] };
+  }
+  const buttons = new Array(17).fill(false);
+  gp.buttons.forEach((b, i) => { if (on(b) && LINUX_BTN[i] != null) buttons[LINUX_BTN[i]] = true; });
+  // Trigger als Achse (−1 Ruhe … 1 gedrückt; manche melden 0 bis zur ersten Bewegung)
+  if ((gp.axes[2] ?? -1) > 0.3) buttons[6] = true;
+  if ((gp.axes[5] ?? -1) > 0.3) buttons[7] = true;
+  // Steuerkreuz als Achsen 6/7
+  if (gp.axes.length >= 8) {
+    if (gp.axes[6] < -0.5) buttons[14] = true;
+    if (gp.axes[6] > 0.5) buttons[15] = true;
+    if (gp.axes[7] < -0.5) buttons[12] = true;
+    if (gp.axes[7] > 0.5) buttons[13] = true;
+  }
+  return { std: false, buttons, axes: [gp.axes[0] || 0, gp.axes[1] || 0, gp.axes[3] || 0, gp.axes[4] || 0] };
+}
+
 class Device {
   constructor(id) {
     this.id = id;
@@ -213,10 +243,11 @@ export class Input extends EventTarget {
       const id = `gp${gp.index}`;
       let d = this.devices.get(id);
       if (!d) { d = new Device(id); d.name = gp.id; this.devices.set(id, d); this.emit('device', { id, name: gp.id, connected: true, listed: true }); }
-      const btn = (i) => gp.buttons[i] && (gp.buttons[i].pressed || gp.buttons[i].value > 0.5);
+      const sp = stdPad(gp);
+      const btn = (i) => !!sp.buttons[i];
       // eigene Belegung: Knopf abfangen
       if (this.padCapture && this.padCapture.id === id) {
-        const idx = gp.buttons.findIndex((b) => b && (b.pressed || b.value > 0.5));
+        const idx = sp.buttons.findIndex(Boolean);
         // erst alle Knöpfe loslassen (der Bestätigen-Knopf ist evtl. noch gedrückt)
         if (idx < 0) this.padCapture.armed = true;
         else if (this.padCapture.armed) { const c = this.padCapture; this.padCapture = null; c.resolve(idx); this.navRepeat.clear(); }
@@ -228,9 +259,9 @@ export class Input extends EventTarget {
       const fresh = raw & ~(d.raw || 0);
       d.raw = raw;
       if (fresh) for (let i = 0; i < 31; i++) if (fresh & (1 << i)) this.emit('padbutton', { device: id, button: i, mapping: gp.mapping, mode: this.mode });
-      let x = gp.axes[0] || 0, y = -(gp.axes[1] || 0);
+      let x = sp.axes[0], y = -sp.axes[1];
       // rechter Stick: Zielrichtung für Pass/Schuss
-      let ax = gp.axes[2] || 0, ay = -(gp.axes[3] || 0);
+      let ax = sp.axes[2], ay = -sp.axes[3];
       if (Math.hypot(ax, ay) < 0.25) { ax = 0; ay = 0; }
       d.aim = [ax, ay];
       const mag = Math.hypot(x, y);
@@ -257,14 +288,14 @@ export class Input extends EventTarget {
       if (dec && !d.declinePressed && this.mode === 'game') this.emit('quick', { device: id, kind: 'decline' });
       d.declinePressed = dec;
       if (d.held || mag > 0.3) d.lastActive = now;
-      if (this.mode === 'menu') this.gamepadNav(gp, id, x, y, btn, now);
+      if (this.mode === 'menu') this.gamepadNav(sp, id, x, y, btn, now);
     }
   }
 
-  gamepadNav(gp, id, x, y, btn, now) {
+  gamepadNav(sp, id, x, y, btn, now) {
     // rechter Stick blättert ebenfalls
     if (Math.abs(x) < 0.3 && Math.abs(y) < 0.3) {
-      const rx = gp.axes[2] || 0, ry = -(gp.axes[3] || 0);
+      const rx = sp.axes[2], ry = -sp.axes[3];
       if (Math.hypot(rx, ry) > 0.6) { x = rx; y = ry; }
     }
     const dirs = { up: y > 0.6, down: y < -0.6, left: x < -0.6, right: x > 0.6, confirm: btn(0), back: btn(1), x: btn(2), y: btn(3), tabPrev: btn(4), tabNext: btn(5) };

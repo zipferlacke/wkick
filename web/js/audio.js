@@ -13,6 +13,15 @@ function ensure() {
   master = ctx.createGain();
   master.gain.value = volume;
   master.connect(ctx.destination);
+  // Ton wird (wieder) erlaubt – z. B. nach der ersten Eingabe oder wenn das Fenster zurückkommt:
+  // gewünschte Musik nachholen
+  ctx.onstatechange = () => { if (ctx.state === 'running' && wanted && track?.name !== wanted) music(wanted); };
+  // Wächter: Musik soll laufen, Ton ist aber angehalten (Fenster war im Hintergrund, Autoplay) → erneut versuchen
+  setInterval(() => {
+    if (!wanted) return;
+    if (ctx.state !== 'running') ctx.resume().catch(() => {});
+    else if (track?.name !== wanted) music(wanted);
+  }, 2000);
   return ctx;
 }
 

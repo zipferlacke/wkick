@@ -6,7 +6,7 @@ import { startClassic } from './classic.js';
 import { controlsHtml, bindControls } from './controls.js';
 import { settingsForm, bindSettingsForm } from './setup.js';
 import { matchSettings, saveMatchSettings } from '../state.js';
-import { input, ACTION_LABELS, DEVICE_NAMES } from '../input.js';
+import { stdPad, input, ACTION_LABELS, DEVICE_NAMES } from '../input.js';
 import { settings, saveSettings } from '../state.js';
 import { engine, available } from '../engine.js';
 import * as data from '../data.js';
@@ -198,7 +198,7 @@ register('settings', {
         if (!raw0.isConnected) { clearInterval(t); input.removeEventListener('padbutton', onBtn); return; }
         const pads = [...(navigator.getGamepads?.() || [])].filter(Boolean);
         raw0.textContent = pads.length
-          ? pads.map((g) => `#${g.index} ${g.id}\n  Zuordnung: ${g.mapping || '(keine – nicht standard)'} · ${g.buttons.length} Knöpfe · ${g.axes.length} Achsen\n  gedrückt: ${g.buttons.map((b, i) => (b.pressed || b.value > 0.5 ? i : null)).filter((x) => x != null).join(', ') || '–'}\n  Achsen: ${g.axes.map((a) => a.toFixed(2)).join(' ')}`).join('\n\n')
+          ? pads.map((g) => `#${g.index} ${g.id}\n  Zuordnung: ${g.mapping || '(keine – nicht standard)'} · ${g.buttons.length} Knöpfe · ${g.axes.length} Achsen\n  gedrückt (roh): ${g.buttons.map((b, i) => (b.pressed || b.value > 0.5 ? i : null)).filter((x) => x != null).join(', ') || '–'}\n  Achsen (roh): ${g.axes.map((a) => a.toFixed(2)).join(' ')}\n  im Spiel: ${(() => { const sp = stdPad(g); const n = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'Back', 'Start', 'L-Stick', 'R-Stick', '↑', '↓', '←', '→', 'Guide']; return (sp.buttons.map((b, i) => (b ? n[i] || i : null)).filter(Boolean).join(', ') || '–') + ` · Stick links ${sp.axes[0].toFixed(1)}/${sp.axes[1].toFixed(1)} rechts ${sp.axes[2].toFixed(1)}/${sp.axes[3].toFixed(1)}`; })()}`).join('\n\n')
             + (last.length ? `\n\nzuletzt: ${last.join(' · ')}` : '')
           : 'kein Controller erkannt – einen Knopf drücken';
       }, 100);

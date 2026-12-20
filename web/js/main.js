@@ -52,6 +52,7 @@ async function boot() {
   const go = () => audio.unlockAndPlay();
   for (const ev of ['keydown', 'pointerdown', 'touchstart']) window.addEventListener(ev, go, { capture: true });
   input.addEventListener('nav', go);
+  input.addEventListener('padbutton', go);
   input.addEventListener('device', (e) => {
     if (e.detail.connected) banner(`Controller verbunden: ${e.detail.name}`, 'success', 2500);
   });

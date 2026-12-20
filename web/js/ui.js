@@ -57,6 +57,15 @@ const screens = {};
 const stack = [];
 const cursors = new Map(); // Gerät → data-key (nur geteilte Bildschirme)
 
+/**
+ * offener Dialog, der die Eingabe übernimmt. Nicht der Banner-Bereich von wuefl-libs: der ist ein
+ * dauerhaft offenes <dialog id="notification_wrapper"> – sonst galt nach der ersten Meldung immer
+ * „Dialog offen“, und nur noch der erste Controller durfte steuern (Controller-Sticks taten nichts).
+ */
+export function openDialog() {
+  return [...document.querySelectorAll('dialog[open]')].find((d) => d.id !== 'notification_wrapper' && !d.hasAttribute('popover')) || null;
+}
+
 export function register(name, def) { screens[name] = def; }
 export function current() { return stack[stack.length - 1]; }
 const def = () => screens[current()?.name] || {};
@@ -263,7 +272,7 @@ function nearest(a, els, dir) {
 }
 
 function moveFocus(dir) {
-  const scope = document.querySelector('dialog[open]') || current()?.el;
+  const scope = openDialog() || current()?.el;
   if (!scope) return;
   const els = focusables(scope);
   const a = document.activeElement;
@@ -304,7 +313,7 @@ input.addEventListener('nav', async (e) => {
   queueMicrotask(repaint);
   const { dir, device } = e.detail;
   const d = def();
-  const dlg = document.querySelector('dialog[open]');
+  const dlg = openDialog();
 
   // Dialoge: bedient der erste Controller (oder jeder, wenn keiner festgelegt)
   if (dlg) {
