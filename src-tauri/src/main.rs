@@ -7,7 +7,7 @@ mod tts;
 fn main() {
     tauri::Builder::default()
         .manage(tts::TtsState::default())
-        .invoke_handler(tauri::generate_handler![tts::tts_info, tts::tts_say, diag::diag_write])
+        .invoke_handler(tauri::generate_handler![tts::tts_info, tts::tts_say, tts::tts_install, tts::tts_install_status, diag::diag_write])
         .run(tauri::generate_context!())
         .expect("WKick konnte nicht gestartet werden");
 }

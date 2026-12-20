@@ -1,9 +1,10 @@
 // Einstiegspunkt: Ladebildschirm, Engine laden, Daten laden, Hauptmenü zeigen.
 import { init, engine } from './engine.js';
-import { settings } from './state.js';
+import { settings, saveSettings } from './state.js';
 import * as ui from './ui.js';
 import * as data from './data.js';
-import { banner } from './wuefl.js';
+import { banner, confirm } from './wuefl.js';
+import * as commentary from './commentary.js';
 import { input } from './input.js';
 import { bootLoader } from './loading.js';
 import * as audio from './audio.js';
@@ -44,6 +45,7 @@ async function boot() {
   await intro;
   await L.close();
   ui.show('main');
+  offerVoices();
   // Musik: sofort versuchen (Tauri erlaubt das meist), sonst bei der ersten Eingabe
   audio.music('menu');
   audio.unlockAndPlay();
@@ -53,6 +55,31 @@ async function boot() {
   input.addEventListener('device', (e) => {
     if (e.detail.connected) banner(`Controller verbunden: ${e.detail.name}`, 'success', 2500);
   });
+}
+
+/** Desktop-App ohne natürliche Stimmen: einmal anbieten, sie einzurichten (läuft im Hintergrund) */
+async function offerVoices() {
+  await commentary.ready();
+  if (!commentary.canInstall() || settings.commentary === 'off' || settings.ttsAsked) return;
+  if (!commentary.missingVoices().length) return;
+  await new Promise((r) => setTimeout(r, 1500));
+  settings.ttsAsked = true;
+  saveSettings();
+  const ok = await confirm('Kommentator-Stimmen einrichten?',
+    'Die App lädt einmalig die natürliche Sprachausgabe Piper und zwei deutsche Stimmen (Frau und Mann, etwa 250 MB). Ohne sie spricht die Systemstimme – die klingt oft englisch und abgehackt. Später geht das auch unter Einstellungen → Kommentatoren.',
+    'Einrichten', 'Später');
+  if (!ok) return;
+  banner('Stimmen werden im Hintergrund eingerichtet …', 'info', 4000);
+  let shown = 0;
+  try {
+    await commentary.installVoices((s) => {
+      const p = Math.floor((s.progress || 0) * 4);
+      if (p > shown && p < 4) { shown = p; banner(`Stimmen einrichten: ${Math.round(s.progress * 100)} % – ${s.step}`, 'info', 3000); }
+    });
+    banner('Natürliche Kommentator-Stimmen sind bereit', 'success', 4000);
+  } catch (e) {
+    banner('Stimmen einrichten fehlgeschlagen: ' + e.message, 'error', 9000);
+  }
 }
 
 boot().catch((e) => {

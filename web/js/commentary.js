@@ -33,6 +33,36 @@ export const enabled = () => settings.commentary !== 'off';
 
 // ------------------------------------------------------------------ Stimme
 
+/**
+ * Zwei Kommentatoren: „lead“ beschreibt das Spiel (Pässe, Schüsse, Tore, Fouls), „co“ ist die
+ * Expertin bzw. der Experte (Hintergrund, Saison, Anekdoten, Einordnung). Piper-Stimmen (deutsch):
+ * thorsten (m, hohe Qualität), kerstin (w), karlsson (m), ramona (w).
+ */
+export const DUOS = {
+  mf: { label: 'Mann & Frau', lead: 'de_DE-thorsten-high', co: 'de_DE-kerstin-medium' },
+  mm: { label: 'Zwei Männer', lead: 'de_DE-thorsten-high', co: 'de_DE-karlsson-low' },
+  ff: { label: 'Zwei Frauen', lead: 'de_DE-kerstin-medium', co: 'de_DE-ramona-low' },
+};
+export const duo = () => DUOS[settings.commentaryDuo] || DUOS.mf;
+/** Stimmen, die für die gewählten Kommentatoren noch fehlen */
+export function missingVoices(d = duo()) {
+  const have = voice.piperVoices();
+  return [d.lead, d.co].filter((v, i, a) => a.indexOf(v) === i && !have.includes(v));
+}
+/** Piper-Stimme für die Rolle (fehlt sie, eine vorhandene – zur Not dieselbe für beide) */
+function piperFor(role) {
+  const d = duo();
+  const have = voice.piperVoices();
+  const want = role === 'co' ? d.co : d.lead;
+  if (have.includes(want)) return want;
+  const other = have.find((v) => v !== (role === 'co' ? d.lead : d.co));
+  return other || have[0] || null;
+}
+export const canInstall = () => voice.canInstall();
+export async function installVoices(onProgress, voices = missingVoices()) {
+  await voice.install(voices.length ? voices : [duo().lead, duo().co], onProgress);
+}
+
 function voices() {
   try { return speechSynthesis.getVoices().filter((v) => /^de/i.test(v.lang)); } catch { return []; }
 }
@@ -43,6 +73,9 @@ export function voiceList() {
 /** Piper benutzen? (automatisch, wenn die Desktop-App es gefunden hat) */
 const usePiper = () => !!voice.piperVoice() && (!settings.commentaryVoice || settings.commentaryVoice.startsWith('Piper'));
 export const piperHint = () => voice.piperHint();
+export const piperVoices = () => voice.piperVoices();
+/** wartet, bis klar ist, ob natürliche Stimmen da sind */
+export const ready = () => voice.init();
 export const speechAvailable = () => typeof speechSynthesis !== 'undefined' || !!voice.piperVoice();
 
 function voice_() {
@@ -52,7 +85,7 @@ function voice_() {
     || vs[0] || null;
 }
 
-function say(text, prio = 1, mood = 'normal') {
+function say(text, prio = 1, mood = 'normal', role = 'lead') {
   if (!enabled() || !text) return false;
   const t = now();
   // nicht dazwischenreden – außer Wichtigeres (Tor, Elfmeter)
@@ -72,16 +105,16 @@ function say(text, prio = 1, mood = 'normal') {
   const volume = Number(settings.commentaryVolume ?? 0.9);
   if (usePiper()) {
     voice.invalidate();
-    voice.speakPiper(text, { prio, rate, volume, onStart: () => subtitle(text), onEnd: done }).then((ok) => {
-      if (!ok && speaking === me) webSpeech(text, mood, me, done);
+    voice.speakPiper(text, { prio, rate, volume, voice: piperFor(role), onStart: () => subtitle(text), onEnd: done }).then((ok) => {
+      if (!ok && speaking === me) webSpeech(text, mood, me, done, role);
     });
     return true;
   }
-  webSpeech(text, mood, me, done);
+  webSpeech(text, mood, me, done, role);
   return true;
 }
 
-function webSpeech(text, mood, me, done) {
+function webSpeech(text, mood, me, done, role = 'lead') {
   subtitle(text);
   if (typeof speechSynthesis === 'undefined') { setTimeout(done, 1200 + text.length * 55); return; }
   try {
@@ -90,10 +123,14 @@ function webSpeech(text, mood, me, done) {
     const u = new SpeechSynthesisUtterance(text);
     u.lang = 'de-DE';
     const v = voice_();
-    if (v) u.voice = v;
+    const vs = voices();
+    // zweite Stimme für die Expertin/den Experten, sonst dieselbe etwas anders gestimmt
+    const co = role === 'co' ? vs.find((x) => x !== v) : null;
+    if (co) u.voice = co;
+    else if (v) u.voice = v;
     u.volume = Number(settings.commentaryVolume ?? 0.9);
     u.rate = mood === 'goal' ? 1.18 : mood === 'hot' ? 1.1 : 1.0;
-    u.pitch = mood === 'goal' ? 1.15 : mood === 'hot' ? 1.05 : 1.0;
+    u.pitch = (mood === 'goal' ? 1.15 : mood === 'hot' ? 1.05 : 1.0) * (role === 'co' && !co ? (settings.commentaryDuo === 'mm' ? 0.85 : 1.25) : 1);
     utterances.add(u);
     u.onend = u.onerror = () => { utterances.delete(u); done(); };
     speechSynthesis.speak(u);
@@ -101,8 +138,8 @@ function webSpeech(text, mood, me, done) {
 }
 
 /** Zusatzsatz direkt nach dem laufenden (z. B. Saisontore nach einem Schuss) */
-function follow(text, prio = 1) {
-  if (text) after.push({ text, prio, t: now() });
+function follow(text, prio = 1, role = 'co') {
+  if (text) after.push({ text, prio, t: now(), role });
 }
 
 function subtitle(text) {
@@ -188,7 +225,7 @@ export function tick(hud) {
   if (after.length && !speaking && t - lastTalk > 0.5) {
     const x = after.shift();
     lastTalk = 0;
-    say(x.text, x.prio);
+    say(x.text, x.prio, 'normal', x.role || 'co');
     return;
   }
   if (t > fillerAt && t - lastTalk > 8 && !speaking) {
@@ -200,7 +237,7 @@ export function tick(hud) {
 function filler(hud) {
   // meist Hintergrundwissen (Vereine, Saison, Spieler), sonst Spielverlauf
   if (fx.idle.length && Math.random() < 0.65) {
-    say(fx.idle.shift(), 0);
+    say(fx.idle.shift(), 0, 'normal', 'co');
     return;
   }
   const total = poss[0] + poss[1];
@@ -217,7 +254,7 @@ function filler(hud) {
   if (hud.minute < 10) lines.push('Die Anfangsphase – beide Teams tasten sich noch ab.');
   if (weather && WEATHER[weather.kind]) lines.push(pick(WEATHER[weather.kind]));
   if (score[0] !== score[1]) lines.push(`Es steht ${stand()}.`);
-  if (lines.length) say(pick(lines), 0);
+  if (lines.length) say(pick(lines), 0, 'normal', Math.random() < 0.5 ? 'co' : 'lead');
 }
 
 const SET = {
@@ -337,4 +374,14 @@ export async function test() {
   const keep = settings.subtitles;
   say('Tooor! Was für ein Treffer! Es steht zwei zu eins!', 9, 'goal');
   settings.subtitles = keep;
+  // danach die zweite Stimme
+  const t0 = now();
+  const wait = setInterval(() => {
+    if (!speaking || now() - t0 > 12) {
+      clearInterval(wait);
+      lastTalk = 0;
+      speaking = null;
+      say('Und das war wirklich herausgespielt – schöner kann man das kaum machen.', 9, 'normal', 'co');
+    }
+  }, 200);
 }

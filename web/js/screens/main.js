@@ -93,7 +93,9 @@ register('settings', {
         <label>Auflösung (weniger = schneller) <select data-set="renderScale" class="select">${[[1, '100 %'], [0.85, '85 %'], [0.75, '75 %'], [0.6, '60 %'], [0.5, '50 %']].map(([v, l]) => html`<option value="${v}" ${Number(settings.renderScale ?? 1) === v ? 'selected' : ''}>${l}</option>`)}</select></label>
         <label>Radar (Spielfeld unten rechts) <select data-set="radar" class="select">${[['on', 'einblenden'], ['off', 'ausblenden']].map(([v, l]) => html`<option value="${v}" ${(settings.radar || 'on') === v ? 'selected' : ''}>${l}</option>`)}</select></label>
         <label>Kommentator <select data-set="commentary" class="select">${[['voice', 'Sprache + Untertitel'], ['text', 'Nur Untertitel'], ['off', 'Aus']].map(([v, l]) => html`<option value="${v}" ${(settings.commentary || 'voice') === v ? 'selected' : ''}>${l}</option>`)}</select></label>
-        <label>Stimme des Kommentators <select data-voice class="select"><option value="">automatisch</option></select></label>
+        <label>Kommentatoren <select data-set="commentaryDuo" class="select">${Object.entries(commentary.DUOS).map(([k, d]) => html`<option value="${k}" ${(settings.commentaryDuo || 'mf') === k ? 'selected' : ''}>${d.label}${k === 'mf' ? ' (Standard)' : ''}</option>`)}</select></label>
+        <div class="tts-setup" data-tts></div>
+        <label data-sysvoice>Systemstimme (ohne natürliche Stimmen) <select data-voice class="select"><option value="">automatisch</option></select></label>
         <small class="hint" data-voice-hint></small>
         <label>Lautstärke Kommentar <input type="range" min="0" max="1" step="0.05" value="${settings.commentaryVolume ?? 0.9}" data-set="commentaryVolume"></label>
         <button class="button" data-say data-key="say"><span class="msr">record_voice_over</span> Stimme testen</button>
@@ -130,6 +132,38 @@ register('settings', {
     el.querySelector('[data-music]')?.addEventListener('input', (e) => audio.setMusicVolume(Number(e.target.value)));
     el.querySelector('[data-splash]')?.addEventListener('change', (e) => setSplashEnabled(e.target.checked));
     el.querySelector('[data-diag]')?.addEventListener('change', (e) => { settings.diagLog = e.target.value; saveSettings(); diag.apply(); rerender(); });
+    // natürliche Stimmen (Piper) – die Desktop-App richtet sie selbst ein
+    const tts = el.querySelector('[data-tts]');
+    const fillTts = () => {
+      if (!tts) return;
+      if (!commentary.canInstall()) { tts.innerHTML = ''; return; }
+      const miss = commentary.missingVoices();
+      const d = commentary.duo();
+      tts.innerHTML = miss.length
+        ? `<p class="hint">Für die Kommentatoren fehlen noch natürliche Stimmen (${miss.join(', ')}). Ohne sie klingt die Systemstimme oft englisch und abgehackt.</p>
+           <button class="button hightlight" data-tts-install data-key="tts-inst"><span class="msr">download</span> Natürliche Stimmen einrichten (einmalig, ~${50 + miss.length * 70} MB)</button>
+           <progress class="tts-prog" max="1" value="0" hidden></progress><small class="hint" data-tts-step></small>`
+        : `<p class="hint"><span class="msr">check_circle</span> Natürliche Stimmen eingerichtet: ${d.lead.split('-')[1]} und ${d.co.split('-')[1]}.</p>`;
+      tts.querySelector('[data-tts-install]')?.addEventListener('click', async (e) => {
+        const b = e.currentTarget;
+        b.disabled = true;
+        const prog = tts.querySelector('.tts-prog');
+        const step = tts.querySelector('[data-tts-step]');
+        prog.hidden = false;
+        try {
+          await commentary.installVoices((s) => { prog.value = s.progress || 0; step.textContent = s.step || ''; });
+          banner('Natürliche Stimmen sind eingerichtet', 'success');
+          fillTts();
+          fillVoices();
+        } catch (err) {
+          b.disabled = false;
+          step.textContent = 'Fehler: ' + err.message;
+          banner('Stimmen einrichten fehlgeschlagen: ' + err.message, 'error', 8000);
+        }
+      });
+    };
+    commentary.ready().then(fillTts);
+    el.querySelector('[data-set="commentaryDuo"]')?.addEventListener('change', () => setTimeout(fillTts, 0));
     const vs = el.querySelector('[data-voice]');
     const fillVoices = () => {
       if (!vs) return;
@@ -139,7 +173,9 @@ register('settings', {
       else if (!names.length) vs.innerHTML = '<option value="">keine deutsche Stimme installiert</option>';
       // Desktop-App ohne Piper: Hinweis auf die natürliche Stimme
       const hint = el.querySelector('[data-voice-hint]');
-      if (hint) hint.textContent = commentary.piperHint() ? `Natürliche Stimme (Piper): ${commentary.piperHint()}` : '';
+      if (hint) hint.textContent = '';
+      const sys = el.querySelector('[data-sysvoice]');
+      if (sys) sys.hidden = commentary.piperVoices().length > 0;
     };
     fillVoices();
     try { speechSynthesis.addEventListener('voiceschanged', fillVoices, { once: true }); } catch { /* */ }

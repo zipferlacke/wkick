@@ -3,35 +3,55 @@
 import * as audio from './audio.js';
 
 const tauri = () => window.__TAURI_INTERNALS__?.invoke;
-let piper = null; // { voice } wenn verfügbar
+let piper = null; // { voice, voices, hint, canInstall } in der Desktop-App
 let checked = false;
 let current = null; // { src, gain, prio, done }
 let serial = 0;
 
 /** einmal nachsehen, ob die Desktop-App Piper gefunden hat */
-export async function init() {
-  if (checked) return piper;
+export async function init({ force = false } = {}) {
+  if (checked && !force) return piper;
   checked = true;
   const inv = tauri();
   if (!inv) return null;
   try {
     const i = await inv('tts_info');
-    piper = i?.available ? { voice: i.voice, hint: '' } : { voice: null, hint: i?.hint || '' };
+    piper = { voice: i?.available ? i.voice : null, voices: i?.available ? i.voices || [] : [], hint: i?.hint || '', canInstall: !!i?.can_install };
   } catch { piper = null; }
   return piper;
 }
 export const piperVoice = () => piper?.voice || null;
+export const piperVoices = () => piper?.voices || [];
 export const piperHint = () => piper?.hint || '';
+/** Desktop-App: kann Piper + Stimmen selbst einrichten */
+export const canInstall = () => !!piper?.canInstall;
+
+/** Stimmen einrichten (im Hintergrund), onProgress({ step, progress, error, done }) */
+export async function install(voices, onProgress = () => {}) {
+  const inv = tauri();
+  if (!inv) throw new Error('nur in der Desktop-App');
+  await inv('tts_install', { voices });
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 400));
+    const s = await inv('tts_install_status');
+    onProgress(s);
+    if (!s.running) {
+      await init({ force: true });
+      if (s.error) throw new Error(s.error);
+      return s;
+    }
+  }
+}
 
 /** Satz mit Piper sprechen. Liefert false, wenn Piper nicht geht (dann Web Speech nehmen). */
-export async function speakPiper(text, { prio = 1, rate = 1, volume = 0.9, stale = 3, onStart, onEnd } = {}) {
+export async function speakPiper(text, { prio = 1, rate = 1, volume = 0.9, stale = 3, onStart, onEnd, voice = null } = {}) {
   const inv = tauri();
   if (!inv || !piper?.voice) return false;
   const my = ++serial;
   const asked = performance.now() / 1000;
   let buf;
   try {
-    const r = await inv('tts_say', { text });
+    const r = await inv('tts_say', { text, voice });
     buf = r instanceof ArrayBuffer ? r : new Uint8Array(r).buffer;
   } catch (e) {
     console.warn('Piper:', e);
