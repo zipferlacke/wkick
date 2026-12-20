@@ -168,6 +168,10 @@ pub enum Command {
     },
     /// Spielunterbrechung (Flitzer, Pyro) überspringen – zählt, wenn alle Plätze zugestimmt haben
     SkipInterruption { slot: u8 },
+    /// Controller neu zuordnen (Pausenmenü): Mannschaften ohne Controller spielt der Computer
+    SetControllers { controllers: Vec<crate::data::ControllerAssign> },
+    /// Computer-Stärke 0..1
+    SetDifficulty { value: f32 },
 }
 
 pub struct Match {
@@ -383,30 +387,45 @@ impl Match {
                 }
             }
         }
-        for c in m.cfg.controllers.clone() {
-            if c.team < 2 {
-                let mut h = HumanCtl::new(c.slot, c.team);
-                h.assist = match c.assist.as_deref() {
-                    Some("manual") => 0,
-                    Some("auto") => 2,
-                    _ => 1,
-                };
-                h.hold_ball = c.hold_ball.unwrap_or(false);
-                match c.ball_mode.as_deref() {
-                    Some("hold") => h.hold_ball = true,
-                    Some("leave") => {
-                        h.hold_ball = false;
-                        h.leave_mode = true;
-                    }
-                    Some(_) => h.hold_ball = false,
-                    None => {}
-                }
-                m.controllers.push(h);
-                m.teams[c.team as usize].cpu = false;
-            }
-        }
+        let ctl = m.cfg.controllers.clone();
+        m.set_controllers(&ctl);
         m.start_kickoff(0);
         m
+    }
+
+    /// Controller zuordnen (auch während des Spiels): Plätze behalten ihren Zustand, neue kommen
+    /// dazu, entfernte fallen weg. Eine Mannschaft ohne Controller spielt der Computer.
+    pub fn set_controllers(&mut self, list: &[crate::data::ControllerAssign]) {
+        let old = std::mem::take(&mut self.controllers);
+        for c in list.iter().filter(|c| c.team < 2) {
+            let mut h = old.iter().find(|o| o.slot == c.slot && o.team == c.team).cloned().unwrap_or_else(|| HumanCtl::new(c.slot, c.team));
+            h.assist = match c.assist.as_deref() {
+                Some("manual") => 0,
+                Some("auto") => 2,
+                _ => 1,
+            };
+            h.hold_ball = c.hold_ball.unwrap_or(false);
+            h.leave_mode = false;
+            match c.ball_mode.as_deref() {
+                Some("hold") => h.hold_ball = true,
+                Some("leave") => {
+                    h.hold_ball = false;
+                    h.leave_mode = true;
+                }
+                Some(_) => h.hold_ball = false,
+                None => {}
+            }
+            self.controllers.push(h);
+        }
+        for t in 0..2 {
+            let human = self.controllers.iter().any(|h| h.team == t as u8);
+            self.teams[t].cpu = !human;
+            if !human {
+                self.gfm.tm[t].main_selected = None;
+            }
+            self.gfm.tm[t].switch_priority.clear();
+        }
+        self.cfg.controllers = list.to_vec();
     }
 
     // ---------------------------------------------------------------- Hilfen
@@ -802,6 +821,14 @@ impl Match {
                         c.hold_ball = hold;
                     }
                 }
+                Ok(())
+            }
+            Command::SetControllers { controllers } => {
+                self.set_controllers(&controllers);
+                Ok(())
+            }
+            Command::SetDifficulty { value } => {
+                self.cfg.difficulty = value.clamp(0.0, 1.0);
                 Ok(())
             }
             Command::SetAssist { slot, assist } => {

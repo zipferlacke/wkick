@@ -77,8 +77,16 @@ export function autoLineup(players, formation) {
 const USER_KEY = 'wkick.packs';
 let packs = [];
 
-export async function loadPacks() {
-  packs = [];
+// Pakete nur einmal laden (Teamwahl rendert bei jedem Blättern neu – früher wurde dabei jedes
+// Mal neu geladen und die Liste war kurz leer bzw. doppelt: Saison/Liga sprangen)
+let loading = null;
+export function loadPacks({ force = false } = {}) {
+  if (force || !loading) loading = fetchPacks();
+  return loading;
+}
+
+async function fetchPacks() {
+  const next = [];
   try {
     const idx = await (await fetch('data/index.json')).json();
     // eigene, nicht im Repo liegende Pakete (z. B. echte Ligen aus scripts/data/build_leagues.py)
@@ -92,11 +100,13 @@ export async function loadPacks() {
         p._builtin = true;
         p._file = f;
         p._base = f.includes('/') ? f.slice(0, f.lastIndexOf('/') + 1) : '';
-        packs.push(p);
+        next.push(p);
       } catch (e) { console.warn('Paket fehlt', f, e); }
     }
   } catch (e) { console.warn('data/index.json fehlt', e); }
-  for (const p of userPacks()) packs.push(p);
+  for (const p of userPacks()) next.push(p);
+  packs = next; // erst fertig geladen austauschen
+  teamCache = null;
   return packs;
 }
 
@@ -113,12 +123,12 @@ export function addPack(pack) {
   const list = userPacks().filter((p) => p.name !== pack.name);
   list.push(pack);
   saveUserPacks(list);
-  return loadPacks();
+  return loadPacks({ force: true });
 }
 
 export function removePack(name) {
   saveUserPacks(userPacks().filter((p) => p.name !== name));
-  return loadPacks();
+  return loadPacks({ force: true });
 }
 
 export function validatePack(p) {
@@ -179,10 +189,13 @@ export function parseCSV(text, packName) {
 }
 
 /** Alle Teams aus allen Paketen (flach) */
+let teamCache = null;
 export function allTeams() {
-  const out = [];
-  for (const p of packs) for (const t of p.teams) out.push({ ...t, pack: p.name, packBase: p._base || '' });
-  return out;
+  if (!teamCache) {
+    teamCache = [];
+    for (const p of packs) for (const t of p.teams) teamCache.push({ ...t, pack: p.name, packBase: p._base || '' });
+  }
+  return teamCache;
 }
 
 // ------------------------------------------------ Auswahl nach Land / Liga
@@ -226,7 +239,10 @@ export function suggestOpponent(sel) {
       const x = { teamId: t.id, pack: t.pack, season: s.season, kit: 'home' };
       // gleiche Saison bevorzugen – sonst springt die Jahreszahl beim Teamwechsel
       const dy = sel ? Math.abs(yearOf(s.season) - yearOf(sel.season)) : 0;
-      const d = Math.abs(teamStrength(x) - target) + dy * 8;
+      // gleiche Liga bevorzugen (Bundesliga gegen Bundesliga)
+      const st = sel && findTeam(sel.teamId, sel.pack);
+      const dl = st && teamLeague(st) !== teamLeague(t) ? 12 : 0;
+      const d = Math.abs(teamStrength(x) - target) + dy * 8 + dl;
       cands.push([d + Math.random() * 3, x]);
     }
   }

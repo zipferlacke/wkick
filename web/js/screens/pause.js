@@ -6,7 +6,7 @@ import { confirm, banner } from '../wuefl.js';
 import * as diag from '../diag.js';
 import { legend } from '../hints.js';
 import { input } from '../input.js';
-import { openTeamView, setLiveOwners } from './classic.js';
+import { openTeamView, setLiveOwners, openLiveSides } from './classic.js';
 import * as replay from '../replay.js';
 import { settings, saveSettings } from '../state.js';
 import * as hud from '../hud.js';
@@ -24,6 +24,7 @@ register('pause', {
         <button class="button hightlight" data-shape="full" data-act="resume" data-key="p-resume" autofocus><span class="msr">play_arrow</span> Fortsetzen</button>
         <button class="button" data-shape="full" data-act="team" data-key="p-team"><span class="msr">groups</span> Mannschaft – Aufstellung, Taktik, Wechsel</button>
         <button class="button" data-shape="full" data-act="settings" data-key="p-settings"><span class="msr">tune</span> Einstellungen &amp; Steuerung</button>
+        ${match.mode === 'local' ? raw(html`<button class="button" data-shape="full" data-act="sides" data-key="p-sides"><span class="msr">sports_esports</span> Controller &amp; Computer – Spieler dazu / weg</button>`) : ''}
         <button class="button" data-shape="full" data-act="highlights" data-key="p-hl" ${n ? '' : 'disabled'}><span class="msr">movie</span> Highlights ansehen ${n ? `(${n})` : '– noch keine'}</button>
         <button class="button" data-shape="full" data-act="stats" data-key="p-stats"><span class="msr">bar_chart</span> Statistik</button>
         <button class="button" data-shape="full" data-act="radar" data-key="p-radar"><span class="msr">radar</span> Radar ${settings.radar === 'off' ? 'einblenden' : 'ausblenden'}</button>
@@ -43,6 +44,7 @@ register('pause', {
         case 'resume': setPaused(false); break;
         case 'team': openTeamView('overview'); break;
         case 'settings': openTeamView('settings'); break;
+        case 'sides': openLiveSides(); break;
         case 'highlights': show('highlights'); break;
         case 'stats': show('stats'); break;
         case 'radar':

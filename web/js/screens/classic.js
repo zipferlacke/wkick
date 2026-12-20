@@ -684,6 +684,7 @@ function hubPanel(s, live) {
     const devs = control.owners[s].length ? control.owners[s] : [control.lead || 'kb1'];
     body = html`<p class="hint">${live && match.mode !== 'local' ? 'Regeländerungen muss dein Gegner bestätigen.' : 'Spielregeln gelten für beide Mannschaften.'}</p>
       <div class="settings-list">${settingsHtml(s, live)}</div>
+      ${live && match.mode === 'local' ? raw(html`<button class="button" data-shape="full" data-livesides data-key="s${s}-livesides"><span class="msr">sports_esports</span> Controller &amp; Computer – Spieler dazu / weg, Computer-Stärke</button>`) : ''}
       <h4><span class="msr">sports_esports</span> Steuerung ${devs.length > 1 ? '(jedes Gerät einzeln)' : ''}</h4>
       ${devs.map((d) => raw(controlsHtml(d, 's' + s + d)))}
       ${raw(legend([['back', flow.entry[s] === flow.view[s] ? (flow.done[s] ? 'Fertig – warte auf Gegner' : 'Fertig') : 'Übersicht', flow.entry[s] === flow.view[s] ? 'data-done' : `data-view="${flow.entry[s]}"`], ['nav', 'Bewegen'], ['confirm', 'Auswählen']], String(s)))}`;
@@ -800,6 +801,7 @@ register('hub', {
         show('main', {}, { replace: true });
       }
     }));
+    el.querySelectorAll('[data-livesides]').forEach((b) => b.addEventListener('click', () => { if (guard(b) != null) openLiveSides(); }));
     bindControls(el, () => rerender());
     // im Spiel: Kader regelmäßig auffrischen (Ausdauer, vorgemerkte Wechsel)
     if (live) this._t = setInterval(() => { if (match.mode !== 'guest') match.roster = engine.roster(); }, 1000);
@@ -828,6 +830,128 @@ export function setLiveOwners() {
     else control.owners[s] = s === match.myTeam ? input.list().map((d) => d.id) : [];
   }
 }
+
+// ------------------------------------------- im Spiel: Controller neu zuordnen
+
+const DIFFICULTY = { 0.15: 'Amateur', 0.4: 'Profi', 0.55: 'Weltklasse', 0.75: 'Legende', 0.95: 'Ultimativ' };
+const liveCtl = { side: new Map(), difficulty: 0.4 };
+
+/** Pausenmenü → „Controller & Computer“: Geräte auf Heim / – / Gast schieben, Computer-Stärke */
+export function openLiveSides() {
+  liveCtl.side = new Map();
+  for (const d of input.list().map((x) => x.id)) liveCtl.side.set(d, 0);
+  for (const a of match.assignments) liveCtl.side.set(a.device, a.team === 0 ? -1 : 1);
+  liveCtl.difficulty = Number(match.cfg?.difficulty ?? matchSettings.difficulty);
+  show('live-sides');
+}
+
+function liveRow(id) {
+  const s = liveCtl.side.get(id) ?? 0;
+  return html`<div class="device-row" data-dev="${id}" data-key="ldev-${id}" data-nav tabindex="0">
+    <b class="dev-nr"><span class="msr">${devIcon(id)}</span></b>
+    <span class="dev-track"><span class="dev pos${s}"><span class="msr">${devIcon(id)}</span> ${devName(id)}</span></span>
+    <span class="dev-tools"></span></div>`;
+}
+
+function liveSummary() {
+  const on = (v) => [...liveCtl.side].filter(([, x]) => x === v).map(([d]) => devName(d));
+  const txt = (a) => (a.length ? a.join(' + ') : `Computer (${DIFFICULTY[liveCtl.difficulty] || liveCtl.difficulty})`);
+  return html`<p><b>Heim:</b> ${txt(on(-1))} &nbsp; · &nbsp; <b>Gast:</b> ${txt(on(1))}</p>`;
+}
+
+function liveApply() {
+  // Plätze behalten (gleiches Gerät, gleiche Seite = gleicher Platz), neue Geräte bekommen freie
+  const used = new Set();
+  const next = [];
+  for (const [device, side] of liveCtl.side) {
+    if (!side) continue;
+    const team = side === -1 ? 0 : 1;
+    const old = match.assignments.find((a) => a.device === device && a.team === team);
+    if (old) { used.add(old.slot); next.push({ device, slot: old.slot, team }); }
+  }
+  let free = 0;
+  for (const [device, side] of liveCtl.side) {
+    if (!side || next.some((a) => a.device === device)) continue;
+    while (used.has(free)) free++;
+    used.add(free);
+    next.push({ device, slot: free++, team: side === -1 ? 0 : 1 });
+  }
+  const controllers = next.map((a) => ({ slot: a.slot, team: a.team, assist: settings.assist?.[a.device] || 'semi', hold_ball: ballModeOf(a.device) === 'hold', ball_mode: ballModeOf(a.device) }));
+  engine.command({ t: 'set_controllers', controllers });
+  engine.command({ t: 'set_difficulty', value: liveCtl.difficulty });
+  match.assignments = next;
+  if (match.cfg) { match.cfg.controllers = controllers; match.cfg.difficulty = liveCtl.difficulty; }
+  matchSettings.difficulty = liveCtl.difficulty;
+  saveMatchSettings();
+  for (const [d, side] of liveCtl.side) deviceSide.set(d, side);
+  setLiveOwners();
+  window.__wkickDiag?.('controllers', { assignments: next.map((a) => ({ device: a.device, slot: a.slot, team: a.team })), difficulty: liveCtl.difficulty });
+  banner(next.length ? 'Controller übernommen' : 'Beide Mannschaften spielt jetzt der Computer', 'success', 2200);
+  back();
+}
+
+register('live-sides', {
+  access: 'any',
+  render: () => {
+    const devs = [...liveCtl.side.keys()].filter((d) => input.list().some((x) => x.id === d));
+    for (const d of input.list().map((x) => x.id)) if (!liveCtl.side.has(d)) liveCtl.side.set(d, 0), devs.push(d);
+    return html`<h2><span class="msr">sports_esports</span> Controller &amp; Computer</h2>
+      <p class="hint">Jeder schiebt sein Gerät mit links / rechts auf eine Seite. Eine Seite ohne Gerät spielt der Computer –
+        alle in die Mitte = Computer gegen Computer. Neuer Controller: einstecken bzw. koppeln, er erscheint hier.</p>
+      <div class="sides card">
+        <div class="sides-head"><span></span><span><span class="msr">home</span> Heim</span><span>–</span><span><span class="msr">flight</span> Gast</span><span></span></div>
+        <div class="device-list">${devs.map((id) => raw(liveRow(id)))}</div>
+      </div>
+      <div class="sides-summary">${raw(liveSummary())}</div>
+      <div class="settings-list card">
+        <button class="stepper" data-stepper data-diff data-key="live-diff">
+          <span class="msr">chevron_left</span><span class="st-body"><small>Computer-Stärke (Angriff und Abwehr)</small><b>${DIFFICULTY[liveCtl.difficulty] || liveCtl.difficulty}</b></span><span class="msr">chevron_right</span></button>
+      </div>
+      <div class="wk-row">
+        <button class="button hightlight" data-apply autofocus><span class="msr">check</span> Übernehmen</button>
+        <button class="button" data-back><span class="msr">close</span> Abbrechen</button>
+      </div>
+      ${raw(legend([['back', 'Abbrechen', 'data-back'], ['nav', 'Eigenes Gerät verschieben'], ['confirm', 'Auswählen']]))}`;
+  },
+  mount(el) {
+    el.querySelector('.device-list').addEventListener('click', (e) => {
+      const r = e.target.closest('[data-dev]');
+      if (!r) return;
+      const tr = r.querySelector('.dev-track').getBoundingClientRect();
+      const third = (e.clientX - tr.left) / tr.width;
+      const id = r.dataset.dev;
+      const cur = liveCtl.side.get(id) ?? 0;
+      liveCtl.side.set(id, third < 1 / 3 ? -1 : third > 2 / 3 ? 1 : 0);
+      if (cur !== liveCtl.side.get(id)) rerender();
+    });
+    const diff = el.querySelector('[data-diff]');
+    const stepDiff = (d) => {
+      const keys = Object.keys(DIFFICULTY).map(Number);
+      const i = Math.max(0, keys.indexOf(liveCtl.difficulty));
+      liveCtl.difficulty = keys[Math.max(0, Math.min(keys.length - 1, i + d))];
+      rerender();
+    };
+    diff.addEventListener('step', (e) => stepDiff(e.detail));
+    diff.addEventListener('click', (e) => { const r = diff.getBoundingClientRect(); stepDiff(actor.device === 'mouse' && e.clientX < r.left + r.width / 2 ? -1 : 1); });
+    el.querySelector('[data-apply]').addEventListener('click', liveApply);
+    el.querySelectorAll('[data-back]').forEach((b) => b.addEventListener('click', () => back()));
+    const sig = () => input.list().map((d) => d.id).join();
+    this._n = sig();
+    this._devTimer = setInterval(() => { const n = sig(); if (n !== this._n) { this._n = n; rerender(); } }, 500);
+  },
+  unmount() { clearInterval(this._devTimer); },
+  onNav({ dir, device }) {
+    if (!device || device === 'mouse') return false;
+    // links/rechts schiebt das eigene Gerät – außer der Cursor steht auf der Computer-Stärke
+    if ((dir === 'left' || dir === 'right') && !document.activeElement?.matches?.('[data-diff]')) {
+      const cur = liveCtl.side.get(device) ?? 0;
+      const n = Math.max(-1, Math.min(1, cur + (dir === 'left' ? -1 : 1)));
+      if (n !== cur) { liveCtl.side.set(device, n); rerender(); }
+      return true;
+    }
+    return false;
+  },
+});
 
 /** Pausenmenü → geteilte Ansicht öffnen ('overview' = Mannschaft, 'settings' = Einstellungen) */
 export function openTeamView(start) {

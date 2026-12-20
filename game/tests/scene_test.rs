@@ -860,3 +860,36 @@ fn diag_log_play() {
     assert!(kinds.get("summary").copied().unwrap_or(0) >= 10);
     assert_eq!(kinds.get("backpass_hold"), None, "Torwart hat einen Rückpass aufgenommen");
 }
+
+/// Controller im laufenden Spiel ab- und wieder anmelden: Seite spielt dann der Computer
+#[test]
+fn controllers_live() {
+    let mut m = scene_match("play");
+    let mut d = Director::new("play");
+    d.start(&mut m);
+    let step = |m: &mut Match, secs: f32| {
+        for _ in 0..(secs / DT) as usize {
+            m.step(DT);
+        }
+    };
+    step(&mut m, 2.0);
+    assert!(!m.teams[0].cpu);
+    let a: wkick::data::ControllerAssign = serde_json::from_str(r#"{"slot":0,"team":0}"#).unwrap();
+    // alle weg: beide Mannschaften Computer, Spiel läuft weiter
+    m.command(Command::SetControllers { controllers: vec![] }).unwrap();
+    assert!(m.teams[0].cpu && m.teams[1].cpu && m.controllers.is_empty());
+    step(&mut m, 3.0);
+    // zwei Controller, je Seite einer
+    let b: wkick::data::ControllerAssign = serde_json::from_str(r#"{"slot":1,"team":1,"assist":"auto"}"#).unwrap();
+    m.command(Command::SetControllers { controllers: vec![a, b] }).unwrap();
+    assert!(!m.teams[0].cpu && !m.teams[1].cpu);
+    step(&mut m, 2.0);
+    assert!(m.controllers.iter().all(|c| c.active.is_some() || !matches!(m.phase, Phase::Play)), "Controller haben Spieler: {:?}", m.controllers.iter().map(|c| c.active).collect::<Vec<_>>());
+    assert_eq!(m.controllers[1].assist, 2);
+    m.command(Command::SetDifficulty { value: 0.95 }).unwrap();
+    assert!((m.cfg.difficulty - 0.95).abs() < 1e-6);
+    // per JSON wie aus dem Menü
+    let c: Command = serde_json::from_str(r#"{"t":"set_controllers","controllers":[{"slot":0,"team":1}]}"#).unwrap();
+    m.command(c).unwrap();
+    assert!(m.teams[0].cpu && !m.teams[1].cpu);
+}
