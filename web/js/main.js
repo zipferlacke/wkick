@@ -23,7 +23,7 @@ async function boot() {
   const intro = splash(); // läuft parallel zum Laden
   const L = bootLoader();
   L.step('Oberfläche laden (wuefl-libs, Schriften)', 0.01);
-  const fontOk = document.fonts.load('24px "Material Symbols Rounded"', 'home').then((f) => f.length > 0).catch(() => false);
+  const fontOk = document.fonts.load('24px "WKick Symbols"', 'home').then((f) => f.length > 0).catch(() => false);
   const cssOk = [...document.styleSheets].some((s) => (s.href || '').includes('wuefl-libs'));
   await init('#game', (text, p) => L.step(text, p));
   L.step(cssOk ? 'wuefl-libs geladen' : 'wuefl-libs nicht erreichbar – nutze eingebaute Stile', 0.87);

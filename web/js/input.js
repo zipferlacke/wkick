@@ -222,6 +222,12 @@ export class Input extends EventTarget {
         else if (this.padCapture.armed) { const c = this.padCapture; this.padCapture = null; c.resolve(idx); this.navRepeat.clear(); }
       }
       if (this.padCapture?.id === id) continue;
+      // jeder neu gedrückte Knopf (roh, ohne Belegung): zum Anmelden und für den Controller-Test
+      let raw = 0;
+      gp.buttons.forEach((b, i) => { if (i < 31 && b && (b.pressed || b.value > 0.5)) raw |= 1 << i; });
+      const fresh = raw & ~(d.raw || 0);
+      d.raw = raw;
+      if (fresh) for (let i = 0; i < 31; i++) if (fresh & (1 << i)) this.emit('padbutton', { device: id, button: i, mapping: gp.mapping, mode: this.mode });
       let x = gp.axes[0] || 0, y = -(gp.axes[1] || 0);
       // rechter Stick: Zielrichtung für Pass/Schuss
       let ax = gp.axes[2] || 0, ay = -(gp.axes[3] || 0);

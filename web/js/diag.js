@@ -5,6 +5,7 @@
 // Desktop-App: Datei je Sitzung in ~/.local/share/wkick/protokolle/, im Browser: zum Herunterladen.
 import { settings } from './state.js';
 import { engine } from './engine.js';
+import { input } from './input.js';
 
 const tauri = () => window.__TAURI_INTERNALS__?.invoke;
 let session = null; // { name, lines, pending, path }
@@ -107,6 +108,10 @@ export async function save() {
 }
 
 window.__wkickDiag = (k, d) => log(k, d);
+// Eingaben: Controller-Knöpfe roh, Menü-Navigation, Geräte
+input.addEventListener('padbutton', (e) => log('pad_button', e.detail));
+input.addEventListener('nav', (e) => log('nav', e.detail));
+input.addEventListener('device', (e) => log('device', e.detail));
 
 // JavaScript-Fehler und Warnungen mitschreiben
 window.addEventListener('error', (e) => log('js_error', { msg: String(e.message), at: `${e.filename}:${e.lineno}:${e.colno}` }));

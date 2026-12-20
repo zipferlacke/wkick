@@ -150,6 +150,9 @@ register('classic-sides', {
       stepDevice(id, third < 1 / 3 ? -1 : third > 2 / 3 ? 1 : -(deviceSide.get(id) ?? 0));
     });
     el.querySelectorAll('[data-join]').forEach((b) => b.addEventListener('click', () => joinDevice(b.dataset.join)));
+    // irgendein Knopf an einem noch nicht angemeldeten Controller meldet ihn an (falls „A“ anders belegt ist)
+    this._pad = (e) => { const { device } = e.detail; if (device?.startsWith('gp') && !visibleDevices().includes(device)) joinDevice(device); };
+    input.addEventListener('padbutton', this._pad);
     el.querySelector('[data-back]')?.addEventListener('click', () => back());
     el.querySelector('[data-next]').addEventListener('click', nextFromSides);
     const sig = () => visibleDevices().join() + '|' + input.list().length;
@@ -159,7 +162,7 @@ register('classic-sides', {
       if (n !== this._n) { this._n = n; rerender(); }
     }, 500);
   },
-  unmount() { clearInterval(this._devTimer); },
+  unmount() { clearInterval(this._devTimer); input.removeEventListener('padbutton', this._pad); },
   onNav({ dir, device }) {
     if (!device || device === 'mouse') return false;
     const visible = visibleDevices().includes(device);

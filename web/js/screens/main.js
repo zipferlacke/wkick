@@ -114,6 +114,10 @@ register('settings', {
       body = html`<p class="hint">Für jede Tastatur und jeden Controller: Profil (Belegung), eigene Tasten, Passhilfe und Ball-Modus.
         Dasselbe geht im Spiel im Pausenmenü unter „Einstellungen“.</p>
         <div class="controls-grid">${input.list().map((d) => raw(html`<div class="card">${raw(controlsHtml(d.id, 'm-' + d.id))}</div>`))}</div>
+        <div class="card pad-test"><h4><span class="msr">sports_esports</span> Controller-Test</h4>
+          <p class="hint">Zeigt, was der Controller wirklich meldet. Drück ein paar Knöpfe – Bestätigen sollte Knopf 0 sein (A / ✕).
+            Erscheint hier nichts, kommen die Eingaben nicht im Spiel an.</p>
+          <pre class="pad-raw" data-padraw>kein Controller erkannt – einen Knopf drücken</pre></div>
         <button class="button" data-reset-keys><span class="msr">restart_alt</span> Tastatur-Belegung zurücksetzen</button>`;
     }
     return html`<h2><span class="msr">settings</span> Einstellungen</h2>${raw(tabs)}${raw(body)}
@@ -185,6 +189,20 @@ register('settings', {
     if (settingsTab === 'rules') bindSettingsForm(el, matchSettings, (k, v) => { matchSettings[k] = v; saveMatchSettings(); });
     bindControls(el, () => rerender());
     el.querySelector('[data-reset-keys]')?.addEventListener('click', () => { input.resetBindings(); rerender(); });
+    const raw0 = el.querySelector('[data-padraw]');
+    if (raw0) {
+      const last = [];
+      const onBtn = (e) => { last.unshift(`${e.detail.device}: Knopf ${e.detail.button}`); last.length = Math.min(last.length, 6); };
+      input.addEventListener('padbutton', onBtn);
+      const t = setInterval(() => {
+        if (!raw0.isConnected) { clearInterval(t); input.removeEventListener('padbutton', onBtn); return; }
+        const pads = [...(navigator.getGamepads?.() || [])].filter(Boolean);
+        raw0.textContent = pads.length
+          ? pads.map((g) => `#${g.index} ${g.id}\n  Zuordnung: ${g.mapping || '(keine – nicht standard)'} · ${g.buttons.length} Knöpfe · ${g.axes.length} Achsen\n  gedrückt: ${g.buttons.map((b, i) => (b.pressed || b.value > 0.5 ? i : null)).filter((x) => x != null).join(', ') || '–'}\n  Achsen: ${g.axes.map((a) => a.toFixed(2)).join(' ')}`).join('\n\n')
+            + (last.length ? `\n\nzuletzt: ${last.join(' · ')}` : '')
+          : 'kein Controller erkannt – einen Knopf drücken';
+      }, 100);
+    }
     el.querySelector('[data-back]')?.addEventListener('click', () => back());
   },
 });
