@@ -98,6 +98,9 @@ function deviceRow(id, i, n) {
 }
 
 register('classic-sides', {
+  // jedes angemeldete Gerät darf hier navigieren (nicht nur Nr. 1) – sonst kam ein Controller als
+  // Nr. 2 nie zu „Weiter“, zum Verschieben der Reihenfolge oder zum Entfernen
+  access: 'any',
   render: () => {
     if (!deviceSide.has(control.lead)) deviceSide.set(control.lead, -1);
     const devs = visibleDevices();
@@ -134,7 +137,7 @@ register('classic-sides', {
         <button class="button hightlight" data-next autofocus>Weiter <span class="glyph-slot" data-act="confirm" data-for="lead"></span></button>
       </div>
       ${raw(legend([['back', 'Zurück', 'data-back'], ['nav', 'Eigenes Gerät verschieben'], ['tabPrev', 'Reihenfolge ↑'], ['tabNext', 'Reihenfolge ↓'], ['x', 'Entfernen']]))}
-      <p class="hint center">Mitspieler: Zurück am eigenen Gerät = aussteigen. Reihenfolge und Entfernen macht Nr. 1 (Zeile auswählen) – oder mit der Maus.</p>`;
+      <p class="hint center">Jedes Gerät: hoch / runter wählt eine Zeile oder einen Knopf, links / rechts schiebt das eigene Gerät. Zeile gewählt: Reihenfolge mit LB / RB, Entfernen mit X. Mitspieler: Zurück = aussteigen.</p>`;
   },
   mount(el) {
     el.querySelector('.device-list').addEventListener('click', (e) => {
@@ -172,10 +175,7 @@ register('classic-sides', {
       return true;
     }
     if (dir === 'left' || dir === 'right') { stepDevice(device, dir === 'left' ? -1 : 1); return true; }
-    if (device !== control.lead) {
-      if (dir === 'back') removeDevice(device); // Mitspieler steigt aus
-      return true;
-    }
+    if (device !== control.lead && dir === 'back') { removeDevice(device); return true; } // Mitspieler steigt aus
     const row = document.activeElement?.closest?.('.screen--classic-sides [data-dev]');
     if (dir === 'tabPrev' || dir === 'tabNext') { if (row) moveOrder(row.dataset.dev, dir === 'tabPrev' ? -1 : 1); return true; }
     if (dir === 'x') { if (row) removeDevice(row.dataset.dev); return true; }

@@ -20,18 +20,26 @@ register('pause', {
     return html`<div class="pause card">
       <h2><span class="msr">pause_circle</span> Pause</h2>
       ${h && r ? raw(html`<p class="score-line">${r.teams[0].name} <b>${h.score[0]} : ${h.score[1]}</b> ${r.teams[1].name} · ${h.minute}. Minute</p>`) : ''}
-      <nav class="menu-list">
-        <button class="button hightlight" data-shape="full" data-act="resume" data-key="p-resume" autofocus><span class="msr">play_arrow</span> Fortsetzen</button>
-        <button class="button" data-shape="full" data-act="team" data-key="p-team"><span class="msr">groups</span> Mannschaft – Aufstellung, Taktik, Wechsel</button>
-        <button class="button" data-shape="full" data-act="settings" data-key="p-settings"><span class="msr">tune</span> Einstellungen &amp; Steuerung</button>
-        ${match.mode === 'local' ? raw(html`<button class="button" data-shape="full" data-act="sides" data-key="p-sides"><span class="msr">sports_esports</span> Controller &amp; Computer – Spieler dazu / weg</button>`) : ''}
-        <button class="button" data-shape="full" data-act="highlights" data-key="p-hl" ${n ? '' : 'disabled'}><span class="msr">movie</span> Highlights ansehen ${n ? `(${n})` : '– noch keine'}</button>
-        <button class="button" data-shape="full" data-act="stats" data-key="p-stats"><span class="msr">bar_chart</span> Statistik</button>
-        <button class="button" data-shape="full" data-act="radar" data-key="p-radar"><span class="msr">radar</span> Radar ${settings.radar === 'off' ? 'einblenden' : 'ausblenden'}</button>
-        ${diag.enabled() ? raw(html`<button class="button" data-shape="full" data-act="mark" data-key="p-mark"><span class="msr">flag</span> Moment markieren (Test-Protokoll)</button>
-        <button class="button" data-shape="full" data-act="savelog" data-key="p-savelog"><span class="msr">save</span> Test-Protokoll speichern</button>`) : ''}
-        <button class="button" data-shape="full" data-act="quit" data-key="p-quit"><span class="msr">logout</span> Spiel beenden</button>
-      </nav>
+      <div class="pause-grid">
+        <button class="pause-tile big" data-act="team" data-key="p-team"><span class="msr">groups</span><b>Mannschaft</b><small>Aufstellung, Formation, Taktik, Wechsel</small></button>
+        <div class="pause-side">
+          <div class="pause-tiles">
+            <button class="pause-tile" data-act="settings" data-key="p-settings"><span class="msr">tune</span><b>Einstellungen &amp; Steuerung</b></button>
+            ${match.mode === 'local' ? raw(html`<button class="pause-tile" data-act="sides" data-key="p-sides"><span class="msr">sports_esports</span><b>Controller &amp; Computer</b><small>Spieler dazu / weg</small></button>`) : ''}
+          </div>
+          <nav class="pause-list">
+            <button class="button" data-shape="full" data-act="highlights" data-key="p-hl" ${n ? '' : 'disabled'}><span class="msr">movie</span> Highlights ${n ? `(${n})` : '– noch keine'}</button>
+            <button class="button" data-shape="full" data-act="stats" data-key="p-stats"><span class="msr">bar_chart</span> Statistik</button>
+            <button class="button" data-shape="full" data-act="radar" data-key="p-radar"><span class="msr">radar</span> Radar ${settings.radar === 'off' ? 'einblenden' : 'ausblenden'}</button>
+            ${diag.enabled() ? raw(html`<button class="button" data-shape="full" data-act="mark" data-key="p-mark"><span class="msr">flag</span> Moment markieren</button>
+            <button class="button" data-shape="full" data-act="savelog" data-key="p-savelog"><span class="msr">save</span> Test-Protokoll speichern</button>`) : ''}
+          </nav>
+        </div>
+        <div class="pause-bar">
+          <button class="button hightlight resume" data-act="resume" data-key="p-resume" autofocus><span class="msr">play_arrow</span> Fortsetzen</button>
+          <button class="button quit" data-act="quit" data-key="p-quit"><span class="msr">logout</span> Spiel beenden</button>
+        </div>
+      </div>
       ${raw(legend([['back', 'Fortsetzen', 'data-act="resume"'], ['nav', 'Bewegen'], ['confirm', 'Auswählen']]))}
     </div>`;
   },

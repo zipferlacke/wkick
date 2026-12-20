@@ -42,7 +42,8 @@ export function glyphHtml(action, device) {
       const b = input.bindings[device === 'kb2' ? 'kb2' : 'kb1'];
       return `<kbd class="glyph key">${[b.up, b.left, b.down, b.right].map(keyLabel).join('')}</kbd>`;
     }
-    return '<span class="glyph stick">L</span>';
+    // linker Stick oder Steuerkreuz (vorher nur „L“ – unklar)
+    return '<span class="glyph pill stick-pad"><span class="msr">joystick</span> / <span class="msr">gamepad</span></span>';
   }
   if (fam === 'kb') {
     const b = input.bindings[device === 'kb2' ? 'kb2' : 'kb1'];

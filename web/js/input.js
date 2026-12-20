@@ -20,8 +20,9 @@ const NUMPAD_ALT = { Numpad1: 'pass', Numpad2: 'shoot', Numpad3: 'lob', Numpad5:
 // Profile für Controller (Knopf-Nummern nach Standard-Gamepad-Layout:
 // 0 unten (A/✕), 1 rechts (B/○), 2 links (X/□), 3 oben (Y/△), 4 LB, 5 RB, 6 LT, 7 RT)
 export const PAD_PROFILES = {
-  standard: { name: 'FIFA Standard', map: { pass: 0, lob: 1, shoot: 2, through: 3, switch: 4, finesse: 5, skill: 6, sprint: 7 } },
-  alternativ: { name: 'Alternativ (Schuss rechts)', map: { pass: 0, shoot: 1, lob: 2, through: 3, switch: 4, sprint: 5, skill: 6, finesse: 7 } },
+  // wie FIFA: A Pass, B Schuss, X Flanke / hoher Ball, Y Steilpass, LB Wechsel, RB Finesse, LT Dribbeln, RT Sprint
+  standard: { name: 'FIFA Standard', map: { pass: 0, shoot: 1, lob: 2, through: 3, switch: 4, finesse: 5, skill: 6, sprint: 7 } },
+  alternativ: { name: 'Alternativ (Schuss auf X)', map: { pass: 0, lob: 1, shoot: 2, through: 3, switch: 4, sprint: 5, skill: 6, finesse: 7 } },
   nintendo: { name: 'Nintendo-Anordnung (A rechts)', map: { pass: 1, lob: 0, shoot: 3, through: 2, switch: 4, finesse: 5, skill: 6, sprint: 7 } },
   custom: { name: 'Eigene Belegung', map: null },
 };
