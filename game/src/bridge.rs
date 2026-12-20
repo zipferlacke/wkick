@@ -48,6 +48,9 @@ pub struct BridgeState {
     pub scene_ready: bool,
     /// Intro-Kamerafahrt aktiv
     pub intro: bool,
+    /// Test-Protokoll an, gesammelte Zeilen (JSON) für JS
+    pub diag_on: bool,
+    pub diag_out: Vec<String>,
 }
 
 /// Ladeschritt melden (erscheint im Ladebildschirm)
@@ -157,6 +160,23 @@ pub fn hud() -> String {
 #[wasm_bindgen]
 pub fn roster() -> String {
     with(|b| b.roster.clone())
+}
+
+/// Test-Protokoll ein/aus (siehe sim::diag)
+#[wasm_bindgen]
+pub fn set_diag(on: bool) {
+    with(|b| {
+        b.diag_on = on;
+        if !on {
+            b.diag_out.clear();
+        }
+    });
+}
+
+/// Protokollzeilen seit dem letzten Aufruf (je Zeile ein JSON-Objekt, getrennt durch \n)
+#[wasm_bindgen]
+pub fn take_diag() -> String {
+    with(|b| std::mem::take(&mut b.diag_out).join("\n"))
 }
 
 /// Ereignisse seit dem letzten Aufruf als JSON-Array

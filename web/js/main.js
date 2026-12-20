@@ -8,6 +8,7 @@ import { input } from './input.js';
 import { bootLoader } from './loading.js';
 import * as audio from './audio.js';
 import { splash } from './splash.js';
+import * as diag from './diag.js';
 import './screens/main.js';
 import './screens/team.js';
 import './screens/setup.js';
@@ -39,6 +40,7 @@ async function boot() {
   L.step('Fertig', 1);
   await new Promise((r) => setTimeout(r, 350));
   engine.setRenderScale(Number(settings.renderScale ?? 1));
+  diag.apply();
   await intro;
   await L.close();
   ui.show('main');

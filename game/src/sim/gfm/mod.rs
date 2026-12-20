@@ -312,6 +312,10 @@ pub struct GfTm {
     /// Menschen: zuletzt gewählter Spieler, Reihenfolge beim Wechseln (Index in controllers)
     pub main_selected: Option<usize>,
     pub switch_priority: VecDeque<usize>,
+    /// Rückpass-Regel: ein Mitspieler hat den Ball absichtlich mit dem Fuß (oder per Einwurf) zum
+    /// eigenen Torwart gespielt → der darf ihn nicht in die Hand nehmen, bis ein Gegner oder ein
+    /// Mitspieler mit Kopf/Brust ihn berührt
+    pub backpass: bool,
 }
 
 impl Default for GfTm {
@@ -339,6 +343,7 @@ impl Default for GfTm {
             tactics: team_ai::LiveTactics::default(),
             main_selected: None,
             switch_priority: VecDeque::new(),
+            backpass: false,
         }
     }
 }
@@ -666,6 +671,15 @@ impl Match {
     /// Team::SetLastTouchPlayer
     pub fn set_last_touch_player(&mut self, p: usize, tt: TouchType) {
         let team = self.players[p].team;
+        // Rückpass-Regel (WKick, GF kennt sie nicht)
+        if team < 2 {
+            self.gfm.tm[1 - team as usize].backpass = false;
+            let gk = self.gf_role(p) == GfRole::Gk;
+            let throw_in = self.gfm.in_set_piece && self.gfm.tm[team as usize].set_piece == GameMode::ThrowIn;
+            if !gk {
+                self.gfm.tm[team as usize].backpass = tt == TouchType::IntentionalKicked || throw_in;
+            }
+        }
         self.gfm.tm[team as usize].last_touch_player = Some(p);
         let n = self.players.len();
         let no = self.officials.len();
@@ -682,6 +696,12 @@ impl Match {
         self.ball.last_touch = Some(p);
         self.ball.last_touch_team = team;
         self.referee_ball_touched();
+    }
+
+    /// darf der Torwart `k` den Ball gerade nicht in die Hand nehmen (Rückpass)?
+    pub fn backpass_forbids(&self, k: usize) -> bool {
+        let t = self.players[k].team;
+        t < 2 && self.gfm.tm[t as usize].backpass && self.gfm.in_play && self.gf_role(k) == GfRole::Gk
     }
 
     /// Match::GetLastTouchTeam (Standard: erste Mannschaft)

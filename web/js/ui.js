@@ -64,6 +64,7 @@ const def = () => screens[current()?.name] || {};
 /** Bildschirm anzeigen. def = { render(params), mount(el, params), back(), unmount(), split, onNav(detail) } */
 export async function show(name, params = {}, { replace = false } = {}) {
   const prev = current();
+  window.__wkickDiag?.('screen', { from: prev?.name, to: name });
   if (prev && screens[prev.name].unmount) screens[prev.name].unmount(prev.el);
   if (replace) stack.pop();
   const el = document.createElement('section');

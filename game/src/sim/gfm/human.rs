@@ -438,7 +438,8 @@ impl Match {
         }
         // WKick: Mensch steuert den Torwart – Paraden macht er weiter selbst (wie die GF-KI),
         // laufen, rauskommen, Abwurf und Abschlag steuert der Mensch
-        if self.gf_role(i) == GfRole::Gk && self.gfm.in_play && !in_sp && self.gfm.retainer != Some(i) {
+        // Rückpass: kein Aufnehmen/Fangen – der Torwart nimmt den Ball wie ein Feldspieler an
+        if self.gf_role(i) == GfRole::Gk && self.gfm.in_play && !in_sp && self.gfm.retainer != Some(i) && !self.backpass_forbids(i) {
             self.keeper_deflect_command(i, q, false);
         }
         let st = self.gfm.pl[i].clone();
@@ -682,6 +683,18 @@ impl Match {
         {
             return;
         }
+        // Rückpass zum eigenen Torwart: Mensch übernimmt den Torwart, sobald er der nächste am Ball ist
+        if self.gfm.tm[team as usize].backpass {
+            if let Some(k) = self.keeper_of(team).filter(|&k| !self.is_human(k)) {
+                let des = self.designated_team(team);
+                let ttb_k = self.gfm.pl[k].ttb_ms;
+                let human_ttb = ctls.iter().filter_map(|&c| self.controllers[c].active).map(|p| self.gfm.pl[p].ttb_ms).min().unwrap_or(10000);
+                if des == k || ttb_k + 300 < human_ttb {
+                    self.select_player(team, k);
+                    return;
+                }
+            }
+        }
         let des = self.designated_team(team);
         let human_ttb = ctls.iter().filter_map(|&c| self.controllers[c].active).map(|p| self.gfm.pl[p].ttb_ms).min().unwrap_or(10000);
         if !self.is_human(des) && 3 * self.gfm.pl[des].ttb_ms < human_ttb && self.gf_role(des) != GfRole::Gk {
@@ -723,7 +736,7 @@ impl Match {
                 } else {
                     best_switch_target(self, team).filter(|&t| !self.is_human(t))
                 };
-                if target.map(|t| self.gf_role(t) == GfRole::Gk).unwrap_or(false) {
+                if target.map(|t| self.gf_role(t) == GfRole::Gk).unwrap_or(false) && !self.gfm.tm[team as usize].backpass {
                     target = None;
                 }
                 if let Some(t) = target {

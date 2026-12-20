@@ -44,6 +44,8 @@ pub struct Game {
     pub generation: u32,
     /// Wiederholung: eigene Anzeige-Simulation, gefüttert mit aufgezeichneten Zuständen
     pub replay: Option<Match>,
+    /// Test-Protokoll (nur wenn eingeschaltet)
+    pub diag: Option<crate::sim::diag::Diag>,
 }
 
 impl Game {
@@ -184,6 +186,7 @@ pub(crate) fn bridge_system(mut game: ResMut<Game>, mut fxq: ResMut<FxQueue>, ti
                 ));
                 m.remote = remote;
                 game.m = Some(m);
+                game.diag = None;
                 game.remote = remote;
                 game.acc = 0.0;
                 game.generation += 1;
@@ -229,6 +232,17 @@ pub(crate) fn bridge_system(mut game: ResMut<Game>, mut fxq: ResMut<FxQueue>, ti
     let frame = g.frame;
     let remote = g.remote;
     let dt = time.delta_secs().min(0.1);
+    // Entwicklung: WKICK_DIAG=datei.jsonl schaltet das Test-Protokoll an und schreibt es in die Datei
+    #[cfg(not(target_arch = "wasm32"))]
+    let diag_file = std::env::var("WKICK_DIAG").ok();
+    #[cfg(not(target_arch = "wasm32"))]
+    if diag_file.is_some() {
+        bridge::with(|b| b.diag_on = true);
+    }
+    let diag_on = bridge::with(|b| b.diag_on);
+    if diag_on != g.diag.is_some() {
+        g.diag = diag_on.then(Default::default);
+    }
     let Some(m) = g.m.as_mut() else { return };
     for (slot, pad) in pads {
         m.set_pad(slot, pad);
@@ -242,8 +256,14 @@ pub(crate) fn bridge_system(mut game: ResMut<Game>, mut fxq: ResMut<FxQueue>, ti
         let mut n = 0;
         while g.acc >= DT && n < 6 {
             m.step(DT);
+            if let Some(d) = g.diag.as_mut() {
+                d.after_step(m);
+            }
             g.acc -= DT;
             n += 1;
+        }
+        if let Some(d) = g.diag.as_mut() {
+            d.frame(m, dt, n);
         }
         if n == 6 {
             g.acc = 0.0;
@@ -251,7 +271,8 @@ pub(crate) fn bridge_system(mut game: ResMut<Game>, mut fxq: ResMut<FxQueue>, ti
     }
     // Ereignisse
     let mut evs = Vec::new();
-    for e in m.events.drain(..) {
+    let drained: Vec<_> = m.events.drain(..).collect();
+    for e in drained {
         if let crate::sim::events::GameEvent::Splash { x, y, v } = &e {
             fxq.splashes.push((w(*x, *y, 0.02), *v));
         }
@@ -259,6 +280,9 @@ pub(crate) fn bridge_system(mut game: ResMut<Game>, mut fxq: ResMut<FxQueue>, ti
             fxq.goal = true;
         }
         if let Ok(s) = serde_json::to_string(&e) {
+            if let Some(d) = g.diag.as_mut() {
+                d.event(m, &s);
+            }
             evs.push(s);
         }
     }
@@ -273,7 +297,22 @@ pub(crate) fn bridge_system(mut game: ResMut<Game>, mut fxq: ResMut<FxQueue>, ti
         None
     };
     let snap = if !remote { m.snapshot() } else { Vec::new() };
+    let diag_lines = g.diag.as_mut().map(|d| std::mem::take(&mut d.lines)).unwrap_or_default();
+    #[cfg(not(target_arch = "wasm32"))]
+    if let (Some(f), false) = (diag_file, diag_lines.is_empty()) {
+        use std::io::Write;
+        if let Ok(mut fh) = std::fs::OpenOptions::new().create(true).append(true).open(f) {
+            let _ = writeln!(fh, "{}", diag_lines.join("\n"));
+        }
+    }
     bridge::with(|b| {
+        if b.diag_on {
+            b.diag_out.extend(diag_lines);
+            if b.diag_out.len() > 20000 {
+                let cut = b.diag_out.len() - 20000;
+                b.diag_out.drain(..cut);
+            }
+        }
         b.events.extend(evs);
         // nicht unendlich wachsen lassen, falls JS nicht abholt
         if b.events.len() > 500 {

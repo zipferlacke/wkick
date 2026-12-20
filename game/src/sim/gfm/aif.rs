@@ -627,7 +627,8 @@ impl Match {
     /// FormationEntry.controllable (Torwart nur, wenn er den Ball hat).
     /// WKick: der Torwart ist auch wählbar, wenn es am eigenen Tor brennt (Wechsel-Taste).
     pub fn selectable(&self, p: usize) -> bool {
-        self.gf_role(p) != GfRole::Gk || self.gfm.retainer == Some(p) || self.keeper_danger(self.players[p].team)
+        let t = self.players[p].team;
+        self.gf_role(p) != GfRole::Gk || self.gfm.retainer == Some(p) || self.keeper_danger(t) || (t < 2 && self.gfm.tm[t as usize].backpass)
     }
 
     /// WKick: Ball (jetzt oder in 0,5 s) im Umkreis von 30 m ums eigene Tor

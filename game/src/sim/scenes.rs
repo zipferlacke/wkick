@@ -98,6 +98,7 @@ pub const SCENES: &[(&str, &str)] = &[
     ("juggle", "Hochhalten: Trick-Taste zweimal drücken und halten, erst im Stand, dann im Gehen"),
     ("juggle_volley", "Hochhalten, dann im richtigen Moment Schuss: Volley aufs Tor"),
     ("cross_volley", "Flanke von außen, der Stürmer nimmt den Ball direkt (Volley)"),
+    ("backpass", "Rückpass zum Torwart: Steuerung wechselt auf ihn, er darf den Ball nicht in die Hand nehmen"),
     ("keeper_out", "Torwart selbst steuern: Wechsel-Taste bei Gefahr, rauslaufen und Winkel verkürzen"),
     ("duel_yellow", "Zweikampf: Grätsche von hinten in die Beine – Foul, Freistoß (Gelb nur bei harter Grätsche)"),
     ("duel_red", "Zweikampf: Notbremse – Stürmer allein aufs Tor, von hinten umgegrätscht: Rot, Gang in die Kabine"),
@@ -175,7 +176,7 @@ pub fn humans_for(scene: &str) -> u8 {
     match scene {
         "attack_goal" | "attack_save" | "feint_shot" | "keeper_out" | "tricks" | "trick_duel" | "nutmeg" | "juggle" | "juggle_volley" | "cross_volley" => 1,
         "duel_clean" | "duel_yellow" | "duel_red" => 2,
-        "throwin" | "goalkick" | "freekick" | "freekick_far" | "corner" | "keeper" | "defend" | "play" => 1,
+        "throwin" | "goalkick" | "freekick" | "freekick_far" | "corner" | "keeper" | "defend" | "play" | "backpass" => 1,
         _ => 0,
     }
 }
@@ -317,6 +318,30 @@ impl Director {
             "streaker" => {
                 m.gf_play_now();
                 m.set_piece_direct(SetPieceKind::FreeKick, 0, Vec2::new(-dir * 12.0, 8.0));
+            }
+            "backpass" => {
+                // Innenverteidiger 24 m vor dem eigenen Tor spielt zurück zum Torwart
+                m.gf_play_now();
+                let a = m.teams[0].lineup[2].unwrap();
+                let k = m.keeper(0).unwrap();
+                place_rest_far(m, &[a, k]);
+                let own = -dir * HALF_L;
+                m.players[a].pos = Vec2::new(own + dir * 24.0, 3.0);
+                m.players[a].facing = if dir > 0.0 { std::f32::consts::PI } else { 0.0 };
+                m.players[k].pos = Vec2::new(own + dir * 3.0, 0.0);
+                for i in m.all_on_pitch() {
+                    if i != a && i != k && m.players[i].pos.distance(m.players[a].pos) < 18.0 {
+                        let away = (m.players[i].pos - m.players[a].pos).normalize_or(Vec2::Y);
+                        m.players[i].pos = m.players[a].pos + away * 20.0;
+                        m.players[i].pos.y = m.players[i].pos.y.clamp(-HALF_W + 1.0, HALF_W - 1.0);
+                    }
+                }
+                m.ball.place(m.players[a].foot_point());
+                m.ball.last_touch = Some(a);
+                m.ball.last_touch_team = 0;
+                m.controllers[0].active = Some(a);
+                m.gfm.passive = Some(1);
+                self.cast = vec![a, k];
             }
             "attack_goal" | "attack_save" => {
                 m.gf_play_now();
@@ -537,6 +562,38 @@ impl Director {
         let dir = m.teams[0].dir;
         let mut out = vec![];
         match self.scene.as_str() {
+            "backpass" => {
+                let (a, k) = (self.cast[0], self.cast[1]);
+                match self.stage {
+                    0 => {
+                        out.push((0, self.pad(0, Vec2::ZERO, 0)));
+                        if self.t > 0.5 {
+                            self.next("bereit");
+                        }
+                    }
+                    1 => {
+                        let to_k = (m.players[k].pos - m.players[a].pos).normalize_or_zero();
+                        if self.stage_t < 0.02 {
+                            self.press(0, B_PASS);
+                        }
+                        out.push((0, self.pad(0, to_k, if self.stage_t < 0.2 { 1 << B_PASS } else { 0 })));
+                        if self.stage_t > 0.3 {
+                            self.next("Rückpass zum Torwart");
+                        }
+                    }
+                    2 => {
+                        out.push((0, self.pad(0, Vec2::ZERO, 0)));
+                        if m.controllers[0].active == Some(k) && !self.log.iter().any(|l| l.contains("übernimmt")) {
+                            self.log.push(format!("{:.2}s Steuerung übernimmt Torwart", self.t));
+                        }
+                        if m.keeper_holding() == Some(k) {
+                            self.log.push(format!("{:.2}s FEHLER Torwart nimmt Rückpass auf", self.t));
+                            self.next("aufgenommen");
+                        }
+                    }
+                    _ => out.push((0, self.pad(0, Vec2::ZERO, 0))),
+                }
+            }
             "streaker" => {
                 if self.stage == 0 && self.t > 1.5 {
                     m.start_streaker();

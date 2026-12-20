@@ -1011,6 +1011,9 @@ impl Match {
         }
         let s = self.situation(i);
         let role = self.gf_role(i);
+        // Rückpass: Torwart spielt wie ein Feldspieler mit dem Fuß (nimmt den Ball nicht auf)
+        let backpass = role == GfRole::Gk && self.backpass_forbids(i);
+        let gk_feet = backpass && self.designated() == i;
         let mut raw_dir = self.gdir(i);
         let mut raw_vel = IDLE_VELOCITY;
         let mut manual_dir = self.gdir(i);
@@ -1156,14 +1159,14 @@ impl Match {
             let (d, v) = self.strategy_input(i, &s, img, kind);
             raw_dir = d;
             raw_vel = v;
-        } else if self.gfm.in_play && !self.gfm.in_set_piece && self.designated() == i && (self.human_count(team) == 0 || !self.is_human(i)) && role != GfRole::Gk {
+        } else if self.gfm.in_play && !self.gfm.in_set_piece && self.designated() == i && (self.human_count(team) == 0 || !self.is_human(i)) && (role != GfRole::Gk || gk_feet) {
             if self.gfm.pl[i].ttb_ms < 1000 {
                 let (d, v) = self.on_the_ball_commands(i, &s, q);
                 raw_dir = d;
                 raw_vel = v;
             }
             extra_haste = false;
-        } else if self.gfm.in_play && !self.gfm.in_set_piece && role == GfRole::Gk {
+        } else if self.gfm.in_play && !self.gfm.in_set_piece && role == GfRole::Gk && !gk_feet {
             self.goalie_bound_for_goal(i, img);
             let bound = self.gfm.pl[i].goalie_bound;
             if bound || self.designated() != i {
@@ -1172,7 +1175,7 @@ impl Match {
             let (d, v) = self.goalie_input(i, &s, img);
             manual_dir = d;
             manual_vel = v;
-            if !s.has_unique || s.possession_amount < 3.4 {
+            if (!s.has_unique || s.possession_amount < 3.4) && !backpass {
                 let only_pickup = !bound && s.possession_amount > 1.3;
                 self.keeper_deflect_command(i, q, only_pickup);
             }

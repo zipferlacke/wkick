@@ -1,4 +1,5 @@
 // Hauptmenü, Einstellungen (inkl. Tastenbelegung) und Datenverwaltung.
+import * as diag from '../diag.js';
 import { legend, hint } from '../hints.js';
 import { html, raw, register, show, rerender, back, actor, control } from '../ui.js';
 import { startClassic } from './classic.js';
@@ -100,6 +101,8 @@ register('settings', {
         <label>Musik <input type="range" min="0" max="1" step="0.05" value="${audio.getMusicVolume()}" data-music></label>
         <label class="check"><input type="checkbox" data-splash ${splashEnabled() ? 'checked' : ''}> Start-Intro mit Erkennungsmelodie</label>
         <button class="button" data-jingle data-key="jingle"><span class="msr">music_note</span> Melodie anhören</button>
+        <label>Test-Protokoll (für die Fehlersuche) <select data-diag class="select">${[['off', 'aus'], ['on', 'an – jede Sitzung mitschreiben']].map(([v, l]) => html`<option value="${v}" ${(settings.diagLog || 'off') === v ? 'selected' : ''}>${l}</option>`)}</select></label>
+        <small class="hint" data-diag-hint>${diag.enabled() ? (diag.path() ? `Datei: ${diag.path()}` : 'läuft – im Pausenmenü „Moment markieren“ (oder F8) und „Protokoll speichern“') : 'Schreibt Ruckler, Sprünge, Steuerungswechsel, Fehler und Ereignisse mit. Im Spiel: F8 markiert einen Moment.'}</small>
         <label>Spielername (online) <input type="text" data-set="playerName" value="${settings.playerName}" maxlength="24" placeholder="z. B. Florian"></label>
         <label>Lobby-Server (URL zu api.php) <input type="text" data-set="lobbyUrl" value="${settings.lobbyUrl}" placeholder="https://example.de/wkick/api.php"></label>
       </div>`;
@@ -126,6 +129,7 @@ register('settings', {
     el.querySelector('[data-volume]')?.addEventListener('input', (e) => audio.setVolume(Number(e.target.value)));
     el.querySelector('[data-music]')?.addEventListener('input', (e) => audio.setMusicVolume(Number(e.target.value)));
     el.querySelector('[data-splash]')?.addEventListener('change', (e) => setSplashEnabled(e.target.checked));
+    el.querySelector('[data-diag]')?.addEventListener('change', (e) => { settings.diagLog = e.target.value; saveSettings(); diag.apply(); rerender(); });
     const vs = el.querySelector('[data-voice]');
     const fillVoices = () => {
       if (!vs) return;

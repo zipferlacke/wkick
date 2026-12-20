@@ -818,3 +818,45 @@ fn cross_volley() {
     assert!(k.iter().any(|x| x.1 == "lob"), "Flanke");
     assert!(k.iter().any(|x| x.1 == "volley" || x.1 == "header_shot"), "direkt genommen");
 }
+
+
+/// Rückpass: der Torwart nimmt den Ball nicht auf, der Mensch bekommt den Torwart
+#[test]
+fn backpass_keeper() {
+    let r = run_scene("backpass", 5.0);
+    let (a, k) = (r.d.cast[0], r.d.cast[1]);
+    assert!(r.d.log.iter().any(|l| l.contains("Rückpass")), "Pass gespielt: {:?}", r.d.log);
+    assert!(!r.d.log.iter().any(|l| l.contains("FEHLER")), "Torwart hat aufgenommen: {:?}", r.d.log);
+    assert_ne!(r.m.keeper_holding(), Some(k));
+    assert!(r.d.log.iter().any(|l| l.contains("übernimmt")), "Steuerung nicht beim Torwart: {:?}", r.d.log);
+    assert!(r.m.ball.last_touch == Some(k) || r.m.ball.owner == Some(k), "Torwart am Ball (zuletzt: {:?}, a={a})", r.m.ball.last_touch);
+}
+
+
+/// Test-Protokoll: ein Stück normales Spiel – Zeilen sind gültiges JSON, kaum Auffälligkeiten
+#[test]
+fn diag_log_play() {
+    let mut m = scene_match("play");
+    let mut d = Director::new("play");
+    d.start(&mut m);
+    let mut diag = wkick::sim::diag::Diag::default();
+    for _ in 0..(60.0 / DT) as usize {
+        for (slot, pad) in d.tick(&mut m, DT) {
+            m.set_pad(slot, pad);
+        }
+        m.step(DT);
+        diag.after_step(&m);
+        diag.frame(&m, DT, 1);
+    }
+    let mut kinds = std::collections::BTreeMap::new();
+    for l in &diag.lines {
+        let v: serde_json::Value = serde_json::from_str(l).expect("JSON");
+        *kinds.entry(v["k"].as_str().unwrap().to_string()).or_insert(0) += 1;
+    }
+    println!("Protokoll: {kinds:?}");
+    for l in diag.lines.iter().filter(|l| l.contains("\"jump\"") || l.contains("ball_jump") || l.contains("backpass_hold")).take(15) {
+        println!("  {l}");
+    }
+    assert!(kinds.get("summary").copied().unwrap_or(0) >= 10);
+    assert_eq!(kinds.get("backpass_hold"), None, "Torwart hat einen Rückpass aufgenommen");
+}

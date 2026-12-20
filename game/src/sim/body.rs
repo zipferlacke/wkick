@@ -190,6 +190,9 @@ impl World for MatchWorld<'_> {
     fn ball_retainer(&self) -> Option<usize> {
         self.m.gfm.retainer
     }
+    fn backpass_forbids(&self, p: usize) -> bool {
+        self.is_player(p) && self.m.backpass_forbids(p)
+    }
     fn set_ball_retainer(&mut self, p: Option<usize>) {
         self.m.gfm.retainer = p;
         self.m.ball.held = p.is_some();

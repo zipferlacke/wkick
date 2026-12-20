@@ -4,6 +4,7 @@ pub mod anims;
 pub mod ball;
 pub mod body;
 pub mod control;
+pub mod diag;
 pub mod env;
 pub mod events;
 pub mod extras;

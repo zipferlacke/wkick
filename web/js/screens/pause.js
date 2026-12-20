@@ -2,7 +2,8 @@
 import { html, raw, register, show, back, rerender, hideAll } from '../ui.js';
 import { match, setPaused, stopMatch } from '../game.js';
 import { engine } from '../engine.js';
-import { confirm } from '../wuefl.js';
+import { confirm, banner } from '../wuefl.js';
+import * as diag from '../diag.js';
 import { legend } from '../hints.js';
 import { input } from '../input.js';
 import { openTeamView, setLiveOwners } from './classic.js';
@@ -26,6 +27,8 @@ register('pause', {
         <button class="button" data-shape="full" data-act="highlights" data-key="p-hl" ${n ? '' : 'disabled'}><span class="msr">movie</span> Highlights ansehen ${n ? `(${n})` : '– noch keine'}</button>
         <button class="button" data-shape="full" data-act="stats" data-key="p-stats"><span class="msr">bar_chart</span> Statistik</button>
         <button class="button" data-shape="full" data-act="radar" data-key="p-radar"><span class="msr">radar</span> Radar ${settings.radar === 'off' ? 'einblenden' : 'ausblenden'}</button>
+        ${diag.enabled() ? raw(html`<button class="button" data-shape="full" data-act="mark" data-key="p-mark"><span class="msr">flag</span> Moment markieren (Test-Protokoll)</button>
+        <button class="button" data-shape="full" data-act="savelog" data-key="p-savelog"><span class="msr">save</span> Test-Protokoll speichern</button>`) : ''}
         <button class="button" data-shape="full" data-act="quit" data-key="p-quit"><span class="msr">logout</span> Spiel beenden</button>
       </nav>
       ${raw(legend([['back', 'Fortsetzen', 'data-act="resume"'], ['nav', 'Bewegen'], ['confirm', 'Auswählen']]))}
@@ -48,6 +51,15 @@ register('pause', {
           hud.setRadar(settings.radar !== 'off');
           rerender();
           break;
+        case 'mark':
+          diag.mark('Pausenmenü');
+          banner('Moment markiert – kurz vor der Pause', 'info', 1800);
+          break;
+        case 'savelog': {
+          const p = await diag.save();
+          if (p) banner(`Test-Protokoll: ${p}`, 'success', 6000);
+          break;
+        }
         case 'quit':
           if (await confirm('Spiel beenden?', 'Das laufende Spiel wird abgebrochen.', 'Beenden', 'Weiterspielen', 'warning')) {
             stopMatch();

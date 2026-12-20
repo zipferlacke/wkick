@@ -1,4 +1,5 @@
 // Spielablauf im Browser: Eingaben ans Spiel, Anzeige, Ton, Pause, Online-Sync.
+import * as diag from './diag.js';
 import { engine } from './engine.js';
 import { input } from './input.js';
 import * as hud from './hud.js';
@@ -48,6 +49,7 @@ export async function startMatch(cfg, { mode = 'local', assignments = [], sessio
   audio.unlock();
   engine.setCamera(settings.camera);
   engine.setQuality(settings.quality);
+  diag.log('match_start', { mode, home: cfg.home?.name, away: cfg.away?.name, rules: cfg.rules, weather: cfg.weather, assignments: assignments.map((a) => ({ device: a.device, team: a.team })) });
   engine.startMatch(cfg, mode === 'guest');
   if (mode !== 'guest') engine.setPaused(true);
   engine.setIntro(true);
@@ -79,6 +81,7 @@ export async function startMatch(cfg, { mode = 'local', assignments = [], sessio
 }
 
 export function stopMatch() {
+  diag.log('match_end', { score: match.hud?.score, minute: match.hud?.minute });
   match.active = false;
   engine.endMatch();
   hud.unmount();
@@ -99,6 +102,7 @@ export function myTeams() {
 }
 
 export function setPaused(p, { remote = false } = {}) {
+  if (match.paused !== p) diag.log('pause', { on: p, remote });
   match.paused = p;
   if (match.mode !== 'guest') engine.setPaused(p);
   if (match.session && !remote) match.session.send({ t: 'pause', paused: p });

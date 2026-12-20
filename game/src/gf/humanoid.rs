@@ -211,6 +211,10 @@ pub trait World {
     fn ball_set_position(&mut self, pos: Vector3);
     fn ball_retainer(&self) -> Option<usize>;
     fn set_ball_retainer(&mut self, p: Option<usize>);
+    /// WKick: Rückpass-Regel – Torwart darf den Ball nicht aufnehmen
+    fn backpass_forbids(&self, _p: usize) -> bool {
+        false
+    }
     // --- Spiel
     fn actual_time_ms(&self) -> i64;
     fn is_in_play(&self) -> bool;
@@ -1567,7 +1571,7 @@ impl Humanoid {
             w.set_last_touch_player(p, TouchType::Accidental);
         } else if ft == FunctionType::Deflect {
             let mut can_retain = !c.variable("outgoing_retain_state").is_empty();
-            if w.ball_retainer().is_some() {
+            if w.ball_retainer().is_some() || w.backpass_forbids(p) {
                 can_retain = false;
             }
             let velo_diff = normalized_clamp((w.ball_movement() - w.player_movement(p)).length(), 0.0, 40.0);

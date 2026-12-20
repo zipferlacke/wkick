@@ -68,6 +68,10 @@ export const engine = {
   setCamera(m) { call('set_camera', m); },
   setQuality(q) { call('set_quality', q); },
   setRenderScale(f) { call('set_render_scale', f); },
+  /** Test-Protokoll der Engine ein/aus, neue Zeilen abholen (JSON je Zeile) */
+  setDiag(on) { call('set_diag', !!on); },
+  diag() { return call('take_diag') || ''; },
+  version() { return call('version') || ''; },
   /** Stimmung im Stadion 0..1 (aus der Spielsituation) */
   crowdLevel() { const v = call('crowd_level'); return typeof v === 'number' ? v : null; },
   /** gesteuerte Spieler auf dem Bildschirm (je 5 Werte: Platz, Team, x, y, sichtbar) */
